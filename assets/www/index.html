@@ -35,7 +35,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 #add{position:fixed;right:18px;bottom:22px;box-shadow:0 4px 14px #0005;z-index:2}
 </style>
 <main id="lib">
-  <div class="row"><svg viewBox="18 18 72 72" width="40" height="40" style="border-radius:11px;flex:none" aria-hidden="true"><path d="M0 0h108v108H0z" fill="#17324a"/><path d="M60,25a14,14 0 1,0 11,22a12,12 0 0,1 -11,-22z" fill="#f4c95d" stroke="none" stroke-width="0" stroke-linecap="round"/><path d="M54,56C46,50 35,49 27,51v26c8,-2 19,-1 27,5z" fill="#f7f5f0" stroke="none" stroke-width="0" stroke-linecap="round"/><path d="M54,56C62,50 73,49 81,51v26c-8,-2 -19,-1 -27,5z" fill="#dcd8cd" stroke="none" stroke-width="0" stroke-linecap="round"/><path d="M33,60c5,-0.600 10,0 15,2.200" fill="none" stroke="#f4c95d" stroke-width="3" stroke-linecap="round"/><path d="M33,67c5,-0.600 10,0 15,2.200M60,62.200c5,-2.200 10,-2.800 15,-2.200M60,69.200c5,-2.200 10,-2.800 15,-2.200" fill="none" stroke="#8d97a8" stroke-width="2" stroke-linecap="round"/></svg><h1 class="grow">Library</h1><span id="sync" class="dim" role="status"></span><button class="ic" id="libAa" aria-label="Display settings"></button></div>
+  <div class="row"><svg viewBox="18 18 72 72" width="40" height="40" style="border-radius:11px;flex:none" aria-hidden="true"><path d="M0 0h108v108H0z" fill="#14202e"/><path d="M54,74C47,67.500 38,65 29,66.500V50C38,48.500 47,51 54,57.500C61,51 70,48.500 79,50V66.500C70,65 61,67.500 54,74z" fill="#f3ead8"/><path d="M54,33.500a5.500,5.500 0 1,0 0.010,0z" fill="#f0b95a"/></svg><h1 class="grow">Library</h1><span id="sync" class="dim" role="status"></span><button class="ic" id="libAa" aria-label="Display settings"></button></div>
   <button id="now" hidden></button>
   <div id="grid"></div>
   <div id="empty" hidden>
@@ -62,7 +62,7 @@ mark{color:inherit;background:var(--h);border-radius:2px;padding:.08em 0;-webkit
 .y{--h:#f3d35b99}.b{--h:#8fc3ee99}.g{--h:#a5d68a99}.r{--h:#f2a19a99}[data-paper=night],[data-paper=black]{& .y{--h:#8a701a}& .b{--h:#275a80}& .g{--h:#3b6a2a}& .r{--h:#843c36}}
 #orig{position:absolute;inset:0;overflow:auto;touch-action:pan-x pan-y;display:flex}
 #stage{position:relative;margin:auto;flex:none}#stage canvas{display:block;width:100%;height:100%;mix-blend-mode:multiply}[data-paper=night] #stage canvas,[data-paper=black] #stage canvas{filter:invert(.9) hue-rotate(180deg);mix-blend-mode:screen}
-#stage svg{position:absolute;inset:0;width:100%;height:100%}#stage svg.draw{touch-action:none;cursor:crosshair}
+#stage svg{position:absolute;inset:0;width:100%;height:100%}#stage svg .pick{fill:var(--acc);opacity:.32}#stage svg.draw{touch-action:none;cursor:crosshair}
 #foot{display:flex;justify-content:space-between;gap:12px;padding:4px var(--m,22px) 12px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;flex:none;min-height:36px}
 #ribbon{position:absolute;right:16px;top:0;width:18px;height:30px;background:var(--acc);clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);z-index:1}
 .chrome{position:absolute;left:0;right:0;background:var(--card);z-index:5;transition:transform .18s,visibility .18s;box-shadow:0 0 12px #0002}

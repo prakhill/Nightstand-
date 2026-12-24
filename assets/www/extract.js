@@ -89,7 +89,8 @@ export class Extractor {
     const flush = () => { if (cur) blocks.push(cur); cur = null; };
     for (const p of pages) {
       const keep = p.rows.filter((r) => !(edge(p, r) && (seen.get(key(r)) >= 3 || /^[-–\s]*(page\s*)?(\d{1,4}|[ivxl]{1,6})(\s*(of|\/|\|)\s*\d+)?[-–\s]*$/i.test(r.t))));
-      if (keep.reduce((s, r) => s + r.t.length, 0) < 40) { flush(); prev = null; const f = await this.ink(p, 0, 0, p.W, p.H, true); if (f) blocks.push(f); continue; }
+      if (p.W > p.H * 1.05 || keep.reduce((s, r) => s + r.t.length, 0) < 40) { // slides and scans: show the page itself
+        flush(); prev = null; const f = await this.ink(p, 0, 0, p.W, p.H, true); if (f) blocks.push(f); continue; }
       const font = modeOf(keep.map((r) => [r.font, r.t.length]));
       const gaps = []; for (let i = 1; i < keep.length; i++) { const d = keep[i].y - keep[i - 1].y; if (keep[i].g === keep[i - 1].g && d > 2 && Math.abs(keep[i].size - body) < 1) gaps.push(d); }
       const lead = Math.min(pct(gaps, .4) || body * 1.3, body * 2.4);
@@ -131,12 +132,20 @@ export class Extractor {
     const { W, H, lim } = p, reg = [];
     const multi = (r) => /^[\s(₹$€£+-]*[\d.,]+\s*[)%]?$/.test(r.t) || r.segs.length >= 3 || (r.segs.length === 2 && /^[\s(₹$€£-]*[\d.,]+[\s)%a-z]*$/i.test(r.segs[1].t));
     const loose = (r) => multi(r) || r.segs.length > 1 || (r.t.length < 24 && r.x1 - r.x0 < .35 * W && !ends(r.t));
+    const math = (r) => { const w = r.t.split(/\s+/); return r.t.length < 110 && /[=∑∫√≤≥≈∼~±∂]/.test(r.t) && w.length > 2 && w.filter((x) => x.length < 3 || /[=()[\]\d+−\-*/^σμΔδλΦ]/.test(x)).length >= .6 * w.length; };
+    const bit = (r) => r.t.length < 9 && !/[a-z]{3}/i.test(r.t);
     for (let i = 0; i < rows.length; i++) {
-      if (!loose(rows[i])) continue;
-      let j = i, m = 0, last = -1, first = -1;
-      while (j < rows.length && loose(rows[j]) && rows[j].g === rows[i].g && (j === i || rows[j].y - rows[j - 1].y < H * .12)) { if (multi(rows[j])) { m++; last = j; if (first < 0) first = j; } j++; }
-      if (m >= 3) {
-        const e = Math.min(j - 1, last + 1), f = Math.max(i, first - 1), rs = rows.slice(f, e + 1);
+      if (!loose(rows[i]) && !math(rows[i])) continue;
+      if (math(rows[i]) || (bit(rows[i]) && rows[i + 1] && math(rows[i + 1]))) { // a displayed formula with its fractions and limits
+        let e = i; while (rows[e + 1] && rows[e + 1].g === rows[i].g && rows[e + 1].y - rows[e].y < 3 * rows[e].size && (math(rows[e + 1]) || bit(rows[e + 1]))) e++;
+        const rs = rows.slice(i, e + 1); reg.push({ i, j: e, x0: Math.min(...rs.map((r) => r.x0)) - 4, x1: Math.max(...rs.map((r) => r.x1)) + 4, y0: rows[i].y - rows[i].size * 1.15, y1: rows[e].y + rows[e].size * .5 }); i = e; continue;
+      }
+      let j = i, m = 0, last = -1, first = -1, wide = 0; const cols = []; // cols: where the table's later columns start
+      const under = (r) => r.segs.length === 1 && cols.some((x) => Math.abs(x - r.x0) < 5); // a wrapped line inside a cell
+      const pair = (r, k) => r.segs.length === 2 && [rows[k - 1], rows[k + 1], rows[k + 2]].some((q) => q && q.segs.length > 1 && q.segs.some((s) => Math.abs(s.x0 - r.segs[1].x0) < 5));
+      while (j < rows.length && (loose(rows[j]) || under(rows[j])) && rows[j].g === rows[i].g && (j === i || rows[j].y - rows[j - 1].y < H * .12)) { const r = rows[j]; if (multi(r) || pair(r, j)) { m++; last = j; if (first < 0) first = j; if (r.segs.length > 3) wide++; for (const s of r.segs.slice(1)) cols.push(s.x0); } else if (first >= 0 && under(r)) last = j; j++; }
+      if (m >= 3 || wide >= 2) {
+        const tail = rows[last + 1], e = last + 1 < j && (tail.segs.length > 1 || tail.y - rows[last].y < 1.6 * tail.size) ? last + 1 : last, f = (() => { let q = first; while (q > 0 && q > first - 3 && rows[q - 1].g === rows[first].g && rows[q].y - rows[q - 1].y < 2.2 * rows[q].size && (rows[q - 1].segs.length > 1 || (rows[q - 1].t.length < 24 && rows[q - 1].x0 > rows[first].x0 + 25))) q--; return q; })(), rs = rows.slice(f, e + 1);
         reg.push({ i: f, j: e, x0: Math.min(...rs.map((r) => r.x0)) - 4, x1: Math.max(...rs.map((r) => r.x1)) + 4, y0: rows[f].y - rows[f].size * 1.15, y1: rows[e].y + rows[e].size * .5 });
       }
       i = j - 1;
@@ -157,7 +166,7 @@ export class Extractor {
     }
     if (!reg.length) return rows;
     for (const r of reg) if (rows[r.i]?.g === 'F' && r.j >= r.i) { const a = rows[r.i - 1], b = rows[r.j + 1], top = a ? a.y + a.size * .5 : Math.max(H * .06, r.y0 - H * .1), bot = b ? b.y - b.size * 1.05 : Math.min(H * .93, r.y1 + H * .1);
-      const f = await this.ink(p, W * .02, Math.min(top, r.y0), W * .98, Math.max(bot, r.y1)); if (f) { r.y0 = Math.min(r.y0, f.y0); r.y1 = Math.max(r.y1, f.y1); r.x0 = Math.min(r.x0, f.x0); r.x1 = Math.max(r.x1, f.x1); } } // take in table borders
+      const f = await this.ink(p, W * .02, Math.min(top, r.y0), W * .98, Math.max(bot, r.y1)); if (f) { r.y0 = Math.max(top, Math.min(r.y0, f.y0)); r.y1 = Math.min(Math.max(bot, r.y1), Math.max(r.y1, f.y1)); r.x0 = Math.min(r.x0, f.x0); r.x1 = Math.max(r.x1, f.x1); } } // take in table borders
     reg.sort((a, b) => a.i - b.i || a.y0 - b.y0);
     const out = []; let i = 0;
     for (const r of reg) {

@@ -15,18 +15,27 @@ def tap(text, tries=8, exact=False):
             if (t == text if exact else text.lower() in t.lower()) and b[2] > b[0]: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', t); time.sleep(2); return True
         time.sleep(2)
     print('NOT FOUND', text, [t for t, _ in nodes() if t][:40]); shot('missing'); return False
-ok = True
+fails = []
+def check(name, good): print('CHECK', name, 'ok' if good else 'FAILED'); (None if good else fails.append(name)); return good
+def pdf(): adb('pull', '/sdcard/Download/one.pdf', 'shots/after.pdf'); return open('shots/after.pdf', 'rb').read()
+def texts(): return ' '.join(t for t, _ in nodes())
+A = 'in.prateek.nightstand/.MainActivity'
 print(adb('install', '-r', 'out/Nightstand.apk')); adb('push', 'test/one.pdf', '/sdcard/Download/one.pdf'); sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/one.pdf')
-adb('logcat', '-c'); sh('am start -W -n in.prateek.nightstand/.MainActivity'); time.sleep(12); shot('library')
-ok &= tap('Open PDF', exact=True); shot('sheet'); ok &= tap('Choose from Drive'); time.sleep(3); shot('picker')
-if not tap('one.pdf', 3): tap('Show roots', 2); tap('Downloads', 2); ok &= tap('one.pdf', 3)
-time.sleep(12); shot('book')
-word = next(((t, b) for t, b in nodes() if 'Working capital' in t), None); print('text', word and word[1])
-size = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]
-x, y = size[0] // 2, size[1] // 2
-sh(f'input swipe {x} {y} {x} {y} 1000'); time.sleep(3); shot('meaning'); ok &= tap('Underline'); shot('underlined')
-sh('input keyevent 4'); time.sleep(10); shot('saved')
-adb('pull', '/sdcard/Download/one.pdf', 'shots/after.pdf'); d = open('shots/after.pdf', 'rb').read(); good = b'NightstandMarks' in d and b'/Underline' in d
-print('SAVED IN ORIGINAL:', good, len(d)); ok &= good
+size = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]; x, y = size[0] // 2, size[1] // 2
+adb('logcat', '-c'); sh('am start -W -n ' + A); time.sleep(10); shot('library')
+tap('Open PDF', exact=True); tap('Choose from Drive'); time.sleep(3); shot('picker')
+check('pdf listed in Downloads', tap('one.pdf', 5)); time.sleep(8); shot('book'); check('book text shown', 'Working capital' in texts())
+sh(f'input swipe {x} {y} {x} {y} 1000'); time.sleep(3); shot('meaning'); t = texts(); check('meaning shown', re.search(r'\b(noun|verb|adjective|adverb)\b', t)); check('no Android copy bar over it', 'Read aloud' not in t and 'Select all' not in t)
+check('underline button', tap('Underline')); shot('underlined'); sh('input keyevent 4'); time.sleep(8); shot('saved')
+d = pdf(); check('underline saved inside the PDF', b'NightstandMarks' in d and b'/Underline' in d)
+# killed by Android while reading: comes back to the book, mark still there
+tap('Continue reading'); time.sleep(5); sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(9); shot('after-kill'); check('returns to the book after being killed', 'Working capital' in texts())
+# home button straight after marking: saved without closing the book
+sh(f'input swipe {x} {y+260} {x} {y+260} 1000'); time.sleep(3); tap('Highlight Yellow'); sh('input keyevent 3'); time.sleep(8); d = pdf(); check('saved when leaving the app', d.count(b'/Highlight') >= 1 and b'/Underline' in d)
+sh('am start -n ' + A); time.sleep(3); sh(f'input tap {x} {y}'); time.sleep(2); shot('menu'); check('menu opens', tap('Original page')); time.sleep(5); sh(f'input tap {x} {y+300}'); time.sleep(2); shot('original')
+sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); shot('landscape'); sh('settings put system user_rotation 0'); time.sleep(3)
+sh('input keyevent 4'); time.sleep(3); tap('Display settings'); tap('Night'); time.sleep(1); shot('night'); sh('input keyevent 4'); time.sleep(1)
+sh('cmd connectivity airplane-mode enable'); time.sleep(2); tap('Continue reading'); time.sleep(4); shot('no-internet'); check('opens with no internet', 'could not' not in texts().lower()); sh('cmd connectivity airplane-mode disable')
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|nightstand', l))[-60000:])
-print('RESULT', 'PASS' if ok else 'FAIL'); sys.exit(0 if ok else 1)
+check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
+print('RESULT', 'PASS' if not fails else 'FAIL ' + ', '.join(fails)); sys.exit(1 if fails else 0)

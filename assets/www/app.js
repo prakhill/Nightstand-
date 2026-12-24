@@ -49,11 +49,14 @@ function aaSheet() {
 /* ---------- PDF engine ---------- */
 let lib = null;
 const engine = async () => { if (!lib) { lib = await import('./pdf.min.js'); lib.GlobalWorkerOptions.workerSrc = new URL('./pdf.worker.min.js', import.meta.url).href; } return lib; };
+const PW = new Set(); // passwords typed since the app started, never stored
 async function openPdf(blob) {
   const L = await engine(), task = L.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false });
+  let tried = 0; const known = [...PW];
   task.onPassword = (set, why) => {
+    if (tried < known.length) return set(known[tried++]);
     const i = h('input', { type: 'password', 'aria-label': 'PDF password', autocomplete: 'off' }); let ok = false;
-    sheet(why === 2 ? 'Wrong password, try again' : 'This PDF is locked', h('p', { class: 'dim' }, 'Enter its password. It is used once and not saved.'), i, h('button', { class: 'btn', style: 'margin-top:14px;width:100%', onclick: () => { ok = true; closeSheet(); set(i.value); } }, 'Open'));
+    sheet(why === 2 ? 'Wrong password, try again' : 'This PDF is locked', h('p', { class: 'dim' }, 'Enter its password. It is used once and not saved.'), i, h('button', { class: 'btn', style: 'margin-top:14px;width:100%', onclick: () => { ok = true; closeSheet(); PW.add(i.value); set(i.value); } }, 'Open'));
     onClose = () => { if (!ok) task.destroy(); }; i.focus();
   };
   return task.promise;
@@ -85,7 +88,7 @@ function library() {
   }
   $('#grid').replaceChildren(...list.map(([id, b]) => {
     const cv = h('div', { class: 'cv' }); cover(id, cv);
-    const note = saving.has(id) ? 'Saving…' : unsaved(b) ? 'Not saved in PDF' : S.uploading.has(id) ? 'Uploading…' : b.err || (b.noCloud ? 'Device only' : b.opened ? pctOf(b) + '%' : 'New');
+    const note = saving.has(id) ? 'Saving…' : unsaved(b) ? 'Waiting to sync' : S.uploading.has(id) ? 'Uploading…' : b.err || (b.noCloud ? 'Device only' : b.opened ? pctOf(b) + '%' : 'New');
     return h('div', { class: 'bk' }, h('button', { class: 'open', onclick: () => openBook(id) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
   }));
 }
@@ -115,46 +118,62 @@ function fileSheet(at = null, q = '') {
   (async () => { if (fs.length) st.textContent = 'Reading your folders…'; let bad = ''; for (const f of fs) { if (at && f.uri !== at) continue; try { all.push(...await File.list(f.uri)); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
 }
 // brings a file in (or refreshes it): cleans out marks saved inside it and merges them with the ones held here
-async function refresh(id, uri, fresh) {
-  const r = await File.read(uri), b = S.books.get(id); if (b && b.drive.sha === r.sha && await S.getFile(id)) return null;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), mem = (k, v) => { try { localStorage.setItem(k, v); } catch { /* fine */ } };
+async function refresh(id, uri, quick) {
+  if (quick) { const m = await File.info(uri), k = S.books.get(id); if (k && !m.gone && m.mod && m.mod === k.drive.mod) return null; }
+  const m0 = await File.info(uri), r = await File.read(uri), b = S.books.get(id); if (b && b.drive.sha === r.sha && await S.getFile(id)) { if (b.drive.mod !== m0.mod) { b.drive.mod = m0.mod; await S.save0('books', id, b); } return null; }
   let s; try { s = await strip(r.blob); } catch { s = { blob: r.blob, marks: null }; }
   await S.putFile(id, s.blob);
   if (s.marks) {
     const inside = new Map(s.marks.list.map(({ id: k, ...m }) => [k.replace('@', id), { ...m, book: id }])), since = b?.drive.saved || 0;
-    for (const m of S.marksOf(id)) if (!inside.has(m.id) && (m.updated || 0) <= since) await S.remove0('marks', m.id); // removed on another device
+    if (b && (s.marks.at || 0) > since) for (const m of S.marksOf(id)) if (!inside.has(m.id) && (m.updated || 0) <= since) await S.remove0('marks', m.id); // removed on another device
     for (const [k, m] of inside) { const o = S.marks.get(k); if (!o || (o.updated || 0) < (m.updated || 0)) await S.save0('marks', k, m, true); }
   }
-  if (b) { b.drive.sha = r.sha; b.size = s.blob.size; await S.save0('books', id, b); }
+  if (b) { b.drive.sha = r.sha; b.drive.mod = m0.mod; if ((s.marks?.at || 0) < (b.drive.saved || 0) && S.marksOf(id).length) b.chg = Date.now(); b.size = s.blob.size; await S.save0('books', id, b); }
   return { ...r, ...s };
 }
+async function slides(pdf) { const v = (await pdf.getPage(Math.min(2, pdf.numPages))).getViewport({ scale: 1 }); return v.width > v.height * 1.05; }
 async function openFile(f, quiet) {
-  const id = idFor(f.uri); if (R.id) closeBook(); if (S.books.has(id)) { const b = S.books.get(id); delete b.drive.off; return quiet ? null : openBook(id); }
+  const id = idFor(f.uri); if (R.id) closeBook(); if (S.books.has(id)) { const b = S.books.get(id), m = await File.info(f.uri); if (m.write) { delete b.drive.off; if (S.marksOf(id).length && !b.drive.saved) b.chg = Date.now(); } return quiet ? null : openBook(id); }
   toast('Opening ' + f.name);
   try {
-    const m = await File.info(f.uri), r = await refresh(id, f.uri), pdf = await openPdf(r.blob); await makeCover(id, pdf).catch(() => {});
-    await S.save0('books', id, { title: f.name.replace(/\.pdf$/i, ''), pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: r.marks?.pct || 0, pos: r.marks?.pos || { p: 1, o: 0 }, drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, saved: Date.now(), ...(m.write ? {} : { off: 'readonly' }) } });
-    pdf.destroy(); if (!quiet) openBook(id);
+    const m = await File.info(f.uri), r = await refresh(id, f.uri), twin = [...S.books].find(([k, o]) => k !== id && o.drive?.sha === r.sha);
+    if (twin && !(m.write && twin[1].drive.off)) { await S.dropFile(id); for (const x of S.marksOf(id)) await S.remove0('marks', x.id); return quiet ? null : openBook(twin[0]); } // the same file, already here
+    const pdf = await openPdf(r.blob); await makeCover(id, pdf).catch(() => {});
+    await S.save0('books', id, { title: f.name.replace(/\.pdf$/i, ''), pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: r.marks?.pct || 0, pos: r.marks?.pos || { p: 1, o: 0 }, mode: await slides(pdf) ? 'page' : 'book', drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), ...(m.write ? {} : { off: 'readonly' }) } });
+    pdf.destroy(); if (twin) await adopt(twin[0], id); if (!quiet) openBook(id);
   } catch (e) { console.error(e); sheet('Could not open this PDF', h('p', {}, e?.name === 'InvalidPDFException' ? 'This file is not a readable PDF.' : File.why(e)), h('button', { class: 'btn', onclick: () => fileSheet() }, 'Choose another')); }
+}
+// the same PDF picked again with permission to edit: move its marks over from the read-only copy
+async function adopt(from, to) {
+  const o = S.books.get(from), n = S.books.get(to); for (const { id: k, ...m } of S.marksOf(from)) await S.save0('marks', k.includes(from) ? k.replace(from, to) : S.id(), { ...m, book: to });
+  Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, opened: o.opened, mode: o.mode }); if (S.marksOf(to).length) n.chg = Date.now() + 1; await S.save0('books', to, n);
+  for (const m of S.marksOf(from)) await S.remove0('marks', m.id); await S.remove0('books', from); await S.dropFile(from); await S.dropFile('cover:' + from);
+}
+function readOnlySheet(id) {
+  const b = S.books.get(id); sheet('This copy is read-only', h('p', {}, 'Android opened this PDF for reading only. That happens with files picked from “Recent” or sent by another app. Your marks are kept in the app, but not inside the PDF.'), h('p', { class: 'dim' }, `To save inside it, choose “${b.drive.title}” again from its own folder, such as Downloads, or from Google Drive.`),
+    h('button', { class: 'btn', style: 'width:100%', onclick: async () => { const l = await File.pick(false).catch(() => []); if (l.length) { closeSheet(); openFile(l[0]); } } }, 'Choose it again'), h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: closeSheet }, 'Keep reading'));
 }
 window.__view = (f) => { if (!f.gone) openFile(f); };
 async function saveDrive(id, loud, again) {
-  const b = S.books.get(id); if (!b?.drive || (saving.has(id) && !again)) return; saving.add(id); if (!R.id) library(); const at = Date.now(); let pdf = null;
+  const b = S.books.get(id); if (!b?.drive || (saving.has(id) && !again)) return; if (b.drive.off === 'readonly') { if (loud) readOnlySheet(id); return; } saving.add(id); if (!R.id) library(); const at = Date.now(); let pdf = null;
   try {
     const all = S.marksOf(id), base = await S.file(id); pdf = await openPdf(base);
-    const keep = { v: 1, pos: b.pos, pct: b.pct, list: all.map(({ book, ...m }) => ({ ...m, id: m.id.replace(id, '@') })) };
+    const keep = { v: 1, at, pos: b.pos, pct: b.pct, list: all.map(({ book, ...m }) => ({ ...m, id: m.id.replace(id, '@') })) };
     const out = await annotated(base, pdf, new Extractor(pdf, lib), all.filter((m) => m.t === 'hl' || m.t === 'note' || (m.t === 'ink' && m.s?.length)), keep);
-    const r = await File.write(b.drive.uri, out, b.drive.sha), n = S.books.get(id); if (n) { const { off, ...d } = n.drive; n.drive = { ...d, sha: r.sha, saved: at }; await S.save0('books', id, n); }
-    toast('Saved in the PDF');
+    const r = await File.write(b.drive.uri, out, b.drive.sha), n = S.books.get(id); if (n) { const { off, ...d } = n.drive; n.drive = { ...d, sha: r.sha, mod: r.mod, saved: at }; await S.save0('books', id, n); }
+    if (!document.hidden) toast('Saved in the PDF');
   } catch (e) {
     pdf?.destroy(); pdf = null;
     if (e?.code === 'changed' && !again) { try { await refresh(id, b.drive.uri); } catch { /* the retry reports it */ } return saveDrive(id, loud, true); }
     console.warn(e); if (['readonly', 'signed', 'locked'].includes(e?.code)) { b.drive.off = e.code; S.save0('books', id, b); }
-    loud ? sheet('Not saved in the PDF', h('p', {}, File.why(e)), h('p', { class: 'dim' }, 'Your notes are safe in the app.')) : toast('Not saved in the PDF yet. Your notes are safe in the app.');
+    loud ? sheet('Not saved in the PDF', h('p', {}, File.why(e)), h('p', { class: 'dim' }, 'Your notes are safe in the app.')) : toast(['signed', 'locked'].includes(e?.code) ? File.why(e) + ' Your notes are kept in the app.' : 'Saved on this device. It will go into the PDF when the file can be reached.');
   }
-  pdf?.destroy(); saving.delete(id); if (!R.id) library();
+  pdf?.destroy(); saving.delete(id); if (!R.id) library(); const z = S.books.get(id);
+  if (z && z.drive.saved === at && unsaved(z) && R.id !== id) return saveDrive(id); // marked again while it was saving
 }
 { // any change to a highlight, note or drawing marks the book as needing a Drive save
-  const touch = (m) => { const b = m && m.t !== 'bm' && S.books.get(m.book); if (b?.drive) { b.chg = Date.now(); S.save('books', m.book, b); } }, sv = S.save.bind(S), rm = S.remove.bind(S); S.save0 = sv; S.remove0 = rm;
+  const touch = (m) => { const b = m && m.t !== 'bm' && S.books.get(m.book); if (b?.drive) { if (b.drive.off === 'readonly' && !b.drive.told) { b.drive.told = 1; setTimeout(() => { if (R.id === m.book && $('#sheet').hidden) readOnlySheet(m.book); }, 700); } b.chg = Date.now(); S.save('books', m.book, b); } }, sv = S.save.bind(S), rm = S.remove.bind(S); S.save0 = sv; S.remove0 = rm;
   S.save = (c, id, d) => { const r = sv(c, id, d); if (c === 'marks') touch(d); return r; };
   S.remove = (c, id) => { const m = c === 'marks' && S.marks.get(id), r = rm(c, id); touch(m); return r; };
 }
@@ -167,23 +186,24 @@ const wait = (m) => { $('#wait').hidden = !m; if (m) $('#wait').replaceChildren(
 async function openBook(id) {
   if (R.id) return; const b = S.books.get(id); if (!b) return;
   Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], tool: null, toc: [], z: 1 });
-  $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean'); wait('Opening…'); flow.replaceChildren(); $('#fl').textContent = $('#fr').textContent = '';
+  $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean'); wait(saving.has(id) ? 'Finishing the last save…' : 'Opening…'); flow.replaceChildren(); $('#fl').textContent = $('#fr').textContent = '';
   try { localStorage.setItem('ns-last', id); } catch { /* fine */ }
   if (location.hash !== '#reading') location.hash = 'reading';
   chrome();
   try {
-    const u = b.drive?.uri; if (u) await refresh(id, u).catch(async (e) => { if (!await S.getFile(id)) throw new Error(File.why(e)); toast('Showing the last copy. The original could not be reached.'); }); if (R.id !== id) return;
+    for (let i = 0; saving.has(id) && i < 300; i++) await sleep(100); if (R.id !== id) return;
+    const u = b.drive?.uri, have = !!(u && await S.getFile(id)); if (u) await (have ? Promise.race([refresh(id, u, true), sleep(12000).then(() => { throw { code: 'read' }; })]) : refresh(id, u)).catch(async (e) => { if (!await S.getFile(id)) throw new Error(File.why(e)); toast('Showing the last copy. The original could not be reached.'); }); if (R.id !== id) return;
     if (b.pos) R.pos = { ...b.pos }; const f = await S.file(id), pdf = await openPdf(f); if (R.id !== id) return pdf.destroy();
     R.pdf = pdf; R.x = new Extractor(pdf, lib); R.N = pdf.numPages; R.pos.p = Math.min(R.pos.p, R.N); $('#scrub').max = R.N;
     if (!await S.getFile('cover:' + id)) makeCover(id, pdf).catch(() => {});
     b.opened = Date.now(); S.save('books', id, b); outline(id);
-    await setMode(R.mode);
+    await setMode(R.mode); mem('ns-open', '1');
     let seen; try { seen = localStorage.getItem('ns-tip'); localStorage.setItem('ns-tip', 1); } catch { seen = 1; }
     if (!seen) toast('Tap the right or left edge to turn the page, the middle for the menu');
   } catch (e) { if (R.id === id) { wait(h('div', {}, h('p', {}, e?.name ? (e.name === 'Error' ? e.message : 'This PDF could not be opened.') : 'This PDF could not be opened.'), h('button', { class: 'btn', onclick: closeBook }, 'Back to library'))); console.error(e); } }
 }
 function closeBook() {
-  if (!R.id) return; const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  if (!R.id) return; mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; wait(''); flow.replaceChildren(); library();
   if (location.hash === '#reading') history.back();
   if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was);
@@ -328,7 +348,7 @@ addEventListener('keydown', (e) => { if (!R.id || !$('#sheet').hidden || /INPUT|
 
 /* highlights and notes */
 const hasSel = () => { const s = getSelection(); return s && !s.isCollapsed && flow.contains(s.anchorNode); };
-function clearSel() { $('#sel').hidden = true; hideDef(); const s = getSelection(); if (s && flow.contains(s.anchorNode)) s.removeAllRanges(); }
+function clearSel() { $('#sel').hidden = true; pick = null; svg.querySelectorAll('.pick').forEach((x) => x.remove()); hideDef(); const s = getSelection(); if (s && flow.contains(s.anchorNode)) s.removeAllRanges(); }
 function nodeAt(span, off) { const w = document.createTreeWalker(span, 4); let n, l = null; while ((n = w.nextNode())) { l = n; if (off < n.length) return [n, off]; off -= n.length; } return [l, l ? l.length : 0]; }
 function selRange() {
   if (!hasSel()) return null; const r = getSelection().getRangeAt(0); let a = null, z = null, q = '';
@@ -339,10 +359,10 @@ function selRange() {
   return a && q.trim() ? { p: a[0], o: a[1], p2: z[0], o2: z[1], q: q.trim().slice(0, 4000) } : null;
 }
 const COL = { y: 'Yellow', b: 'Blue', g: 'Green', r: 'Red' }; let held = null;
-function addHl(c, u) { const r = selRange() || held; if (!r) return; const id = S.id(); S.save('marks', id, { t: 'hl', book: R.id, ...r, c, ...(u ? { u: true } : {}), n: '', at: Date.now() }); clearSel(); paintMarks(); return id; }
+function addHl(c, u) { const r = selRange() || held; if (!r) return; const id = S.id(); S.save('marks', id, { t: 'hl', book: R.id, ...r, c, ...(u ? { u: true } : {}), n: '', at: Date.now() }); clearSel(); paintMarks(); if (R.mode === 'page') drawInk(); return id; }
 const press = (e) => e.preventDefault(); // keep the selection while a button is pressed
 $('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'dot ' + c, 'aria-label': 'Highlight ' + l, onpointerdown: press, onmousedown: press, onclick: () => addHl(c) })), h('button', { class: 't', style: 'text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:#d1382c;text-underline-offset:4px;font-size:19px', 'aria-label': 'Underline', onpointerdown: press, onmousedown: press, onclick: () => addHl('r', true) }, 'U'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const id = addHl('y'); if (id) noteSheet(id, true); } }, 'Note'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (selRange() || held)?.q; clearSel(); if (q) copy(q); } }, 'Copy'));
-let selT; document.addEventListener('selectionchange', () => { clearTimeout(selT); selT = setTimeout(() => { const r = R.id && R.mode === 'book' ? selRange() : null; if (r) held = r; $('#sel').hidden = !r; if (r) { $('#rd').classList.add('clean'); defineSel(r); } else if (R.mode === 'book') hideDef(); }, 180); });
+let selT; document.addEventListener('selectionchange', () => { clearTimeout(selT); selT = setTimeout(() => { if (R.mode === 'page') return; const r = R.id && R.mode === 'book' ? selRange() : null; if (r) held = r; $('#sel').hidden = !r; if (r) { $('#rd').classList.add('clean'); defineSel(r); } else if (R.mode === 'book') hideDef(); }, 180); });
 
 /* dictionary: hold a word to see its meaning */
 const POS = { n: 'noun', v: 'verb', a: 'adjective', r: 'adverb' }; let dRunW = 0, dKey = '';
@@ -363,11 +383,23 @@ async function define(word, text, i, at) {
   box.style.maxHeight = Math.min(260, Math.max(90, above ? up : down)) + 'px'; const bw = box.offsetWidth, bh = box.offsetHeight;
   box.style.left = Math.max(8, Math.min(v.width - bw - 8, (at.left + at.right) / 2 - v.left - bw / 2)) + 'px'; box.style.top = (above ? at.top - v.top - bh - 8 : at.bottom - v.top + 8) + 'px';
 }
+let pick = null; // text chosen on the original page: { raw, a, b }
+function showPick() {
+  svg.querySelectorAll('.pick').forEach((x) => x.remove()); if (!pick) return; const { raw, a, b } = pick, m = { p: raw.n, o: a, p2: raw.n, o2: b };
+  for (const [x, y, w, ht] of rects(raw, m)) { const e = document.createElementNS(ns, 'rect'); e.setAttribute('x', x); e.setAttribute('y', y); e.setAttribute('width', w); e.setAttribute('height', ht); e.setAttribute('class', 'pick'); svg.append(e); }
+  held = { ...m, q: raw.text.slice(a, b) }; $('#sel').hidden = false; $('#rd').classList.add('clean');
+}
+function stretch(cx, cy) { // drag after holding: extend to the word under the finger
+  if (!pick) return; const b = stage.getBoundingClientRect(), x = (cx - b.left) / b.width * R.pw, y = (cy - b.top) / b.height * R.ph, { raw } = pick; let r = null, best = 1e9;
+  for (const q of raw.rows) { const d = Math.abs(y - (q.y - q.size * .35)) + Math.max(0, q.x0 - x, x - q.x1) * .5; if (d < best) { best = d; r = q; } } if (!r) return;
+  let i = 0; for (const [k, l, px, w] of r.map) if (x >= px) i = k + Math.min(l, Math.floor((x - px) / (w || 1) * l)); let u = i, v = i; while (u > 0 && r.t[u - 1] !== ' ') u--; while (v < r.t.length && r.t[v] !== ' ') v++;
+  pick.a = Math.min(pick.from, r.o + u); pick.b = Math.max(pick.to, r.o + v); if (pick.b - pick.a > pick.to - pick.from) hideDef(); showPick();
+}
 async function defineAt(cx, cy) { // hold a word on the original page
   const raw = await R.x.raw(R.pos.p).catch(() => null), b = stage.getBoundingClientRect(); if (!raw || R.mode !== 'page') return; const x = (cx - b.left) / b.width * R.pw, y = (cy - b.top) / b.height * R.ph;
   const r = raw.rows.find((q) => y > q.y - q.size * 1.05 && y < q.y + q.size * .4 && x >= q.x0 - 2 && x <= q.x1 + 2), m = r?.map.find((q) => x >= q[2] - 1 && x <= q[2] + q[3] + 1); if (!m) return raw.rows.length ? null : toast('This page is a scan, so its words cannot be looked up.');
   let i = Math.min(r.t.length - 1, m[0] + Math.floor((x - m[2]) / m[3] * m[1])); const L = /[\p{L}\p{N}'’-]/u; if (!L.test(r.t[i] || '')) return; let j = i; while (i > 0 && L.test(r.t[i - 1])) i--; while (j < r.t.length && L.test(r.t[j])) j++;
-  navigator.vibrate?.(12); define(r.t.slice(i, j), raw.text, r.o + i, { left: cx - 20, right: cx + 20, top: cy - 16, bottom: cy + 14 });
+  pick = { raw, a: r.o + i, b: r.o + j, from: r.o + i, to: r.o + j }; showPick(); define(r.t.slice(i, j), raw.text, r.o + i, { left: cx - 20, right: cx + 20, top: cy - 16, bottom: cy + 14 });
 }
 const copy = (t) => { Native.copy(t); toast('Copied'); };
 function paintMarks() {
@@ -427,7 +459,7 @@ function findSheet() {
 /* original page view: exact layout, zoom, pen */
 const orig = $('#orig'), stage = $('#stage'), cv = stage.querySelector('canvas'), svg = stage.querySelector('svg'); let rTask = null, pgRun = 0;
 async function showPage() {
-  const run = ++pgRun, n = R.pos.p; hideDef(); if (R.shown !== n) { R.z = 1; orig.scrollTo(0, 0); } R.shown = n; status(); savePos();
+  const run = ++pgRun, n = R.pos.p; if (R.shown !== n) clearSel(); hideDef(); if (R.shown !== n) { R.z = 1; orig.scrollTo(0, 0); } R.shown = n; status(); savePos();
   try {
     const pg = await R.pdf.getPage(n); if (run !== pgRun) return; const v1 = pg.getViewport({ scale: 1 }); R.pw = v1.width; R.ph = v1.height; size();
     const w = stage.clientWidth, sc = Math.min(w * Math.min(3, devicePixelRatio || 1), 4000) / v1.width, v = pg.getViewport({ scale: sc }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
@@ -442,7 +474,7 @@ function pathEl(s) { const p = document.createElementNS(ns, 'path'); let d = '';
 async function drawInk() {
   if (!R.x || R.stroke) return; const n = R.pos.p, raw = await R.x.raw(n).catch(() => null); if (!R.x || n !== R.pos.p || R.stroke) return; svg.replaceChildren();
   if (raw) for (const m of S.marksOf(R.id, 'hl')) if (m.p <= n && m.p2 >= n) {
-    for (const [x0, y0, w, ht] of rects(raw, m)) { const b = document.createElementNS(ns, 'rect'); b.setAttribute('x', x0); b.setAttribute('y', m.u ? y0 + ht * .88 : y0); b.setAttribute('width', w); b.setAttribute('height', m.u ? 1.4 : ht); b.setAttribute('class', m.c); b.style.fill = m.u ? 'var(--l)' : 'var(--h)'; b.style.opacity = m.u ? 1 : .6; svg.append(b); } }
+    for (const [x0, y0, w, ht] of rects(raw, m)) { const b = document.createElementNS(ns, 'rect'); b.setAttribute('x', x0); b.setAttribute('y', m.u ? y0 + ht * .88 : y0); b.setAttribute('width', w); b.setAttribute('height', m.u ? 1.4 : ht); b.setAttribute('class', m.c); b.dataset.id = m.id; b.style.fill = m.u ? 'var(--l)' : 'var(--h)'; b.style.opacity = m.u ? 1 : .6; svg.append(b); } }
   for (const s of S.marks.get(inkId())?.s || []) svg.append(pathEl(s));
 }
 function setTool(t) {
@@ -461,15 +493,17 @@ svg.addEventListener('pointerup', endS); svg.addEventListener('pointercancel', e
 let pinch = null, tp = null, lastTap = 0, tapT;
 const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
 orig.addEventListener('touchstart', (e) => { if (e.touches.length === 2) { if (R.stroke) { R.stroke = null; R.sEl?.remove(); } const r = stage.getBoundingClientRect(), mx = (e.touches[0].clientX + e.touches[1].clientX) / 2, my = (e.touches[0].clientY + e.touches[1].clientY) / 2; pinch = { d: dist(e.touches), z: R.z, fx: (mx - r.left) / r.width, fy: (my - r.top) / r.height }; tp = null; } }, { passive: true });
-orig.addEventListener('touchmove', (e) => { if (!pinch || e.touches.length !== 2) return; e.preventDefault(); zoomTo(pinch.z * dist(e.touches) / pinch.d, pinch.fx, pinch.fy, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
+orig.addEventListener('touchmove', (e) => { if (hold) return e.preventDefault(); if (!pinch || e.touches.length !== 2) return; e.preventDefault(); zoomTo(pinch.z * dist(e.touches) / pinch.d, pinch.fx, pinch.fy, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
 orig.addEventListener('touchend', (e) => { if (pinch && !e.touches.length) { setTimeout(() => pinch = null, 50); showPage(); } });
 function zoomTo(z, fx, fy, cx, cy) { R.z = Math.max(1, Math.min(5, z)); size(); const r = stage.getBoundingClientRect(); orig.scrollLeft += r.left + fx * r.width - cx; orig.scrollTop += r.top + fy * r.height - cy; }
 orig.addEventListener('pointerdown', (e) => { if (!e.isPrimary || R.tool) return; const d = tp = { x: e.clientX, y: e.clientY, t: Date.now() };
-  setTimeout(() => { if (tp === d && !d.moved && !pinch) { tp = null; defineAt(d.x, d.y); } }, 520); });
+  setTimeout(() => { if (tp === d && !d.moved && !pinch) { tp = null; clearSel(); hold = true; defineAt(d.x, d.y); } }, 520); });
+let hold = false; for (const t of ['pointerup', 'pointercancel']) orig.addEventListener(t, () => { setTimeout(() => hold = false, 0); });
+orig.addEventListener('pointermove', (e) => { if (hold && pick) stretch(e.clientX, e.clientY); });
 orig.addEventListener('pointermove', (e) => { if (tp && Math.hypot(e.clientX - tp.x, e.clientY - tp.y) > 10) tp.moved = true; }); orig.addEventListener('scroll', () => { if (tp) tp.moved = true; }); orig.addEventListener('contextmenu', (e) => e.preventDefault());
 const swipe = (e) => { if (!tp || R.tool || pinch) return; const dx = e.clientX - tp.x, dy = e.clientY - tp.y, t = Date.now() - tp.t; tp = null;
   if (R.z < 1.05 && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) return turn(dx < 0 ? 1 : -1);
-  if (e.type !== 'pointerup' || t > 400 || Math.hypot(dx, dy) > 12) return; if (!$('#def').hidden) return hideDef(); const x = e.clientX / innerWidth, now = Date.now();
+  if (e.type !== 'pointerup' || t > 400 || Math.hypot(dx, dy) > 12) return; if (!$('#def').hidden || pick) return clearSel(); if (e.target.dataset?.id) return noteSheet(e.target.dataset.id); const x = e.clientX / innerWidth, now = Date.now();
   if (now - lastTap < 300) { clearTimeout(tapT); lastTap = 0; const r = stage.getBoundingClientRect(); zoomTo(R.z > 1.05 ? 1 : 2.2, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, e.clientX, e.clientY); return showPage(); }
   if (R.z < 1.05 && x < .2) return turn(-1); if (R.z < 1.05 && x > .8) return turn(1);
   lastTap = now; tapT = setTimeout(() => $('#rd').classList.toggle('clean'), 300); };
@@ -477,8 +511,11 @@ orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e)
 
 /* start */
 $('#libAa').append(icon('aa')); $('#libAa').onclick = aaSheet; display();
-S.boot().then(() => { Native.ready(); if (location.hash === '#reading') { let id; try { id = localStorage.getItem('ns-last'); } catch { id = null; } if (id && S.books.has(id)) openBook(id); } });
+S.boot().then(() => { let was = ''; try { was = localStorage.getItem('ns-open'); } catch { was = ''; } mem('ns-open', ''); if (location.hash) history.replaceState(null, '', location.pathname); Native.ready(); if (was) { let id; try { id = localStorage.getItem('ns-last'); } catch { id = null; } if (id && S.books.has(id) && !R.id) openBook(id); } });
 window.__ns = { R, S };
 window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (R.tool) setTool(null); else if (R.id) closeBook(); else return false; return true; };
-// a save that was cut off (app closed, no signal) is finished the next time the app opens
-setTimeout(async () => { if (R.id) return; for (const [id, b] of [...S.books]) if (unsaved(b) && !b.drive.off && !R.id) await saveDrive(id); }, 5000);
+// saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
+let pushing = false;
+async function pushAll() { if (pushing || navigator.onLine === false) return; pushing = true; try { for (const [id, b] of [...S.books]) if (unsaved(b) && !b.drive.off && R.id !== id) await saveDrive(id); } finally { pushing = false; } }
+setTimeout(pushAll, 4000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => unsaved(b) && !b.drive.off)) pushAll(); }, 120000);
+addEventListener('online', () => setTimeout(pushAll, 1500)); addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(pushAll, 1500); }); window.__online = () => setTimeout(pushAll, 1500);
