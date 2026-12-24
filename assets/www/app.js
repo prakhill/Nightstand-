@@ -25,9 +25,10 @@ function display() {
 
 /* ---------- sheets ---------- */
 let onClose = null;
-function sheet(title, ...kids) { closeSheet(); $('#sheet').replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), ib('x', 'Close', closeSheet)), ...kids.filter(Boolean)); $('#sheet').hidden = $('#back').hidden = false; $('#sheet').scrollTop = 0; }
+let opened = 0;
+function sheet(title, ...kids) { closeSheet(); opened = Date.now(); $('#sheet').replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), ib('x', 'Close', closeSheet)), ...kids.filter(Boolean)); $('#sheet').hidden = $('#back').hidden = false; $('#sheet').scrollTop = 0; }
 function closeSheet() { const f = onClose; onClose = null; $('#sheet').hidden = $('#back').hidden = true; f?.(); }
-$('#back').onclick = closeSheet;
+$('#back').onclick = () => { if (Date.now() - opened > 450) closeSheet(); }; // not the tap that opened it
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
 function aaSheet() {

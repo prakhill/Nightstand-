@@ -9,16 +9,21 @@ def nodes():
     sh('uiautomator dump /sdcard/u.xml'); t = sh('cat /sdcard/u.xml'); i = t.find('<?xml')
     try: return [(e.get('text') or e.get('content-desc') or '', list(map(int, re.findall(r'\d+', e.get('bounds'))))) for e in X.fromstring(t[i:t.rfind('>') + 1].encode()).iter('node')]
     except Exception as e: print('dump failed', e, t[:200]); return []
-def tap(text, tries=8, exact=False):
+def tap(text, tries=5, exact=False):
     for _ in range(tries):
         for t, b in nodes():
-            if (t == text if exact else text.lower() in t.lower()) and b[2] > b[0]: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', t); time.sleep(2); return True
+            if (t == text if exact else text.lower() in t.lower()) and b[2] > b[0]: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', t[:60]); time.sleep(2); return True
         time.sleep(2)
-    print('NOT FOUND', text, [t for t, _ in nodes() if t][:40]); shot('missing'); return False
+    print('NOT FOUND', text, [t[:40] for t, _ in nodes() if t][:25]); shot('missing'); return False
 fails = []
 def check(name, good): print('CHECK', name, 'ok' if good else 'FAILED'); (None if good else fails.append(name)); return good
 def pdf(): adb('pull', '/sdcard/Download/one.pdf', 'shots/after.pdf'); return open('shots/after.pdf', 'rb').read()
-def texts(): return ' '.join(t for t, _ in nodes())
+def texts(want=None):
+    for _ in range(6):
+        t = ' '.join(t for t, _ in nodes())
+        if not want or want in t: break
+        time.sleep(3)
+    return t
 A = 'in.prateek.nightstand/.MainActivity'
 print(adb('install', '-r', 'out/Nightstand.apk')); adb('push', 'test/one.pdf', '/sdcard/Download/one.pdf'); sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/one.pdf')
 size = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]; x, y = size[0] // 2, size[1] // 2
@@ -29,12 +34,12 @@ sh(f'input swipe {x} {y} {x} {y} 1000'); time.sleep(3); shot('meaning'); t = tex
 check('underline button', tap('Underline')); shot('underlined'); sh('input keyevent 4'); time.sleep(8); shot('saved')
 d = pdf(); check('underline saved inside the PDF', b'NightstandMarks' in d and b'/Underline' in d)
 # killed by Android while reading: comes back to the book, mark still there
-tap('Continue reading'); time.sleep(5); sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(9); shot('after-kill'); check('returns to the book after being killed', 'Working capital' in texts())
+tap('Continue reading'); time.sleep(5); sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(9); shot('after-kill'); check('returns to the book after being killed', 'Working capital' in texts('Working capital'))
 # home button straight after marking: saved without closing the book
 sh(f'input swipe {x} {y+260} {x} {y+260} 1000'); time.sleep(3); tap('Highlight Yellow'); sh('input keyevent 3'); time.sleep(8); d = pdf(); check('saved when leaving the app', d.count(b'/Highlight') >= 1 and b'/Underline' in d)
-sh('am start -n ' + A); time.sleep(3); sh(f'input tap {x} {y}'); time.sleep(2); shot('menu'); check('menu opens', tap('Original page')); time.sleep(5); sh(f'input tap {x} {y+300}'); time.sleep(2); shot('original')
-sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); shot('landscape'); sh('settings put system user_rotation 0'); time.sleep(3)
-sh('input keyevent 4'); time.sleep(3); tap('Display settings'); tap('Night'); time.sleep(1); shot('night'); sh('input keyevent 4'); time.sleep(1)
+sh('am start -n ' + A); time.sleep(3); sh(f'input tap {x} {y}'); time.sleep(2); shot('tap-mark'); check('tapping a mark opens it', tap('Done', 3, exact=True)); time.sleep(1); sh(f'input tap {x} {y+400}'); time.sleep(2); shot('menu'); check('menu opens', tap('Original page')); time.sleep(5); shot('original'); sh('input swipe 900 1200 200 1200 150'); time.sleep(4); shot('original-page-2'); tap('Page', 1)
+sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); shot('landscape'); sh('settings put system user_rotation 0'); time.sleep(3); shot('back-to-portrait')
+sh('input keyevent 4'); time.sleep(3); tap('Display settings'); tap('Night', exact=True); time.sleep(1); shot('night'); sh('input keyevent 4'); time.sleep(1)
 sh('cmd connectivity airplane-mode enable'); time.sleep(2); tap('Continue reading'); time.sleep(4); shot('no-internet'); check('opens with no internet', 'could not' not in texts().lower()); sh('cmd connectivity airplane-mode disable')
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|nightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
