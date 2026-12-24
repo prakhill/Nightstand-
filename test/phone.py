@@ -24,7 +24,7 @@ print(adb('install', '-r', 'out/Nightstand.apk')); adb('push', 'test/one.pdf', '
 size = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]; x, y = size[0] // 2, size[1] // 2
 adb('logcat', '-c'); sh('am start -W -n ' + A); time.sleep(10); shot('library')
 tap('Open PDF', exact=True); tap('Choose from Drive'); time.sleep(3); shot('picker')
-check('pdf listed in Downloads', tap('one.pdf', 5)); time.sleep(8); shot('book'); check('book text shown', 'Working capital' in texts())
+check('pdf listed in Downloads', tap('one.pdf', 5, exact=True)); time.sleep(8); shot('book'); check('book text shown', 'Working capital' in texts())
 sh(f'input swipe {x} {y} {x} {y} 1000'); time.sleep(3); shot('meaning'); t = texts(); check('meaning shown', re.search(r'\b(noun|verb|adjective|adverb)\b', t)); check('no Android copy bar over it', 'Read aloud' not in t and 'Select all' not in t)
 check('underline button', tap('Underline')); shot('underlined'); sh('input keyevent 4'); time.sleep(8); shot('saved')
 d = pdf(); check('underline saved inside the PDF', b'NightstandMarks' in d and b'/Underline' in d)

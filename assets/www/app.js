@@ -76,8 +76,9 @@ async function makeCover(id, pdf) {
 }
 const pctOf = (b) => b.done ? 100 : Math.floor((b.pct || 0) * 100);
 function library() {
-  const st = { connecting: 'Connecting…', synced: 'Synced', local: 'On this phone', offline: 'Offline, will sync later', full: 'Cloud notes full' };
-  $('#sync').textContent = saving.size ? 'Saving…' : S.uploading.size ? 'Uploading…' : st[S.state];
+  const st = { connecting: 'Connecting…', synced: 'Synced', local: File.web ? (File.cloud.connected() ? 'Synced' : 'Not connected') : 'On this phone', offline: 'Offline, will sync later', full: 'Cloud notes full' };
+  const left = [...S.books.values()].filter((b) => unsaved(b) && !b.drive.off).length, cut = File.web && File.cloud.linked() && !File.cloud.connected() && navigator.onLine !== false; $('#sync').onclick = cut ? () => File.cloud.connect() : null; $('#sync').style.textDecoration = cut ? 'underline' : '';
+  $('#sync').textContent = cut ? (left ? `Tap to sync ${left}` : 'Tap to reconnect') : navigator.onLine === false ? 'Offline' : left && !saving.size ? `${left} waiting to sync` : saving.size ? 'Saving…' : S.uploading.size ? 'Uploading…' : st[S.state];
   const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added));
   $('#empty').hidden = list.length > 0 || S.state === 'connecting';
   const first = list.find(([, b]) => b.opened); $('#now').hidden = !first;
@@ -108,13 +109,27 @@ const driveNote = (b) => `From ${b.drive.place}. ` + (b.drive.off ? File.why({ c
 const folders = () => S.marks.get('cfg-folders')?.folders || [], setFolders = (f) => S.save('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: f });
 const idFor = (uri) => { let a = 5381, b = 52711; for (let i = 0; i < uri.length; i++) { const c = uri.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 ^ c) >>> 0; } return 'n-' + a.toString(36) + b.toString(36); };
 let fRunN = 0;
+const connectButton = () => h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: () => File.cloud.connect() }, 'Connect Google Drive');
+// website: tick the Drive folders to show
+function foldersSheet(path = [], q = '', sel = new Map(folders().map((f) => [f.uri, f.name]))) {
+  const st = h('p', { class: 'dim', role: 'status' }, 'Loading your folders…'), out = h('div'), run = ++fRunN, save = h('button', { class: 'btn', style: 'width:100%;margin-top:14px;position:sticky;bottom:0' });
+  const count = () => { save.textContent = sel.size ? `Show ${sel.size === 1 ? 'this folder' : `these ${sel.size} folders`}` : 'Tick at least one folder'; save.disabled = !sel.size; save.style.opacity = sel.size ? 1 : .5; }; count();
+  save.onclick = async () => { await setFolders([...sel].map(([uri, name]) => ({ uri, name }))); fileSheet(); };
+  sheet('Choose your folders', h('p', { class: 'dim', style: 'margin:6px 0 0' }, 'Only the folders you tick will show.'), h('input', { type: 'search', placeholder: 'Find a folder', value: q, enterKeyHint: 'search', 'aria-label': 'Find a folder', style: 'margin-top:12px', onkeydown: (e) => { if (e.key === 'Enter') foldersSheet([], e.target.value.trim(), sel); } }), path.length ? h('button', { class: 'it', onclick: () => foldersSheet(path.slice(0, -1), '', sel) }, '← ' + path.at(-1).name) : null, st, out, save);
+  File.cloud.folders({ parent: path.at(-1)?.id, q }).then((l) => { if (run !== fRunN) return; st.textContent = l.length ? '' : 'No folders here.'; out.append(...l.map((f) => { const c = h('input', { type: 'checkbox', checked: sel.has(f.uri), style: 'width:24px;height:24px;min-height:0;flex:none;accent-color:var(--acc)', onchange: () => { c.checked ? sel.set(f.uri, f.name) : sel.delete(f.uri); count(); } }); return h('div', { class: 'row it', style: 'display:flex;padding:4px 0' }, h('label', { class: 'row grow', style: 'min-height:48px' }, c, f.name), h('button', { class: 'ic', 'aria-label': 'Open ' + f.name, onclick: () => foldersSheet([...path, f], '', sel) }, '›')); })); }, (e) => { if (run === fRunN) st.textContent = File.why(e); });
+}
 function fileSheet(at = null, q = '') {
+  if (File.web) {
+    if (!File.cloud.ready()) return sheet('Almost ready', h('p', {}, 'This website still needs its Google Drive key before it can open your PDFs.'));
+    if (!File.cloud.connected()) return sheet('Google Drive', h('p', {}, File.cloud.linked() ? 'Your Drive sign-in has run out. Books you have already opened still work, and waiting changes go out after you connect.' : 'Connect your Drive to open PDFs from it. Your highlights and notes are saved inside the same PDFs.'), connectButton());
+    if (!folders().length) return foldersSheet();
+  }
   const fs = folders(), run = ++fRunN, st = h('p', { class: 'dim', role: 'status' }), out = h('div'), all = [];
   const box = h('input', { type: 'search', placeholder: 'Search your folders', value: q, 'aria-label': 'Search your folders', style: 'margin-top:12px', oninput: () => draw() });
   const draw = () => { const t = box.value.trim().toLowerCase(), l = all.filter((f) => (f.name || '').toLowerCase().includes(t)).sort((x, y) => y.mod - x.mod); out.replaceChildren(...l.slice(0, 200).map((f) => h('button', { class: 'it', onclick: () => { closeSheet(); openFile(f); } }, h('span', { class: 'row' }, h('span', { class: 'grow' }, f.name), h('small', {}, f.size ? (f.size / 1048576).toFixed(1) + ' MB' : ''))))); if (fs.length && !l.length && !st.textContent) out.append(h('p', { class: 'dim' }, 'No PDFs here.')); };
-  sheet('Open PDF', h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: async () => { const l = await File.pick(false).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); if (l.length === 1) return openFile(l[0]); for (const f of l) await openFile(f, true); library(); } }, 'Choose from Drive, OneDrive or phone'),
+  sheet('Open PDF', File.web ? null : h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: async () => { const l = await File.pick(false).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); if (l.length === 1) return openFile(l[0]); for (const f of l) await openFile(f, true); library(); } }, 'Choose from Drive, OneDrive or phone'),
     fs.length ? box : null, fs.length ? h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip' + (at ? '' : ' on'), onclick: () => fileSheet() }, 'All'), ...fs.map((f) => h('button', { class: 'chip' + (at === f.uri ? ' on' : ''), onclick: () => fileSheet(f.uri) }, f.name))) : null, st, out,
-    h('div', { class: 'wrap', style: 'margin-top:14px' }, h('button', { class: 'chip', onclick: async () => { const l = await File.pick(true).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; await setFolders([...folders().filter((f) => f.uri !== l[0].uri), { uri: l[0].uri, name: l[0].name }]); fileSheet(l[0].uri); } }, 'Add a folder'), at ? h('button', { class: 'chip', onclick: async () => { await setFolders(folders().filter((f) => f.uri !== at)); fileSheet(); } }, 'Stop showing this folder') : null));
+    h('div', { class: 'wrap', style: 'margin-top:14px' }, File.web ? h('button', { class: 'chip', onclick: () => foldersSheet() }, 'Change folders') : h('button', { class: 'chip', onclick: async () => { const l = await File.pick(true).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; await setFolders([...folders().filter((f) => f.uri !== l[0].uri), { uri: l[0].uri, name: l[0].name }]); fileSheet(l[0].uri); } }, 'Add a folder'), at && !File.web ? h('button', { class: 'chip', onclick: async () => { await setFolders(folders().filter((f) => f.uri !== at)); fileSheet(); } }, 'Stop showing this folder') : null));
   (async () => { if (fs.length) st.textContent = 'Reading your folders…'; let bad = ''; for (const f of fs) { if (at && f.uri !== at) continue; try { all.push(...await File.list(f.uri)); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
 }
 // brings a file in (or refreshes it): cleans out marks saved inside it and merges them with the ones held here
@@ -134,7 +149,7 @@ async function refresh(id, uri, quick) {
 }
 async function slides(pdf) { const v = (await pdf.getPage(Math.min(2, pdf.numPages))).getViewport({ scale: 1 }); return v.width > v.height * 1.05; }
 async function openFile(f, quiet) {
-  const id = idFor(f.uri); if (R.id) closeBook(); if (S.books.has(id)) { const b = S.books.get(id), m = await File.info(f.uri); if (m.write) { delete b.drive.off; if (S.marksOf(id).length && !b.drive.saved) b.chg = Date.now(); } return quiet ? null : openBook(id); }
+  const id = idFor(f.uri); if (R.id) closeBook(); if (S.books.has(id)) { const b = S.books.get(id), m = await File.info(f.uri).catch(() => ({})); if (m.write) { delete b.drive.off; if (S.marksOf(id).length && !b.drive.saved) b.chg = Date.now(); } return quiet ? null : openBook(id); }
   toast('Opening ' + f.name);
   try {
     const m = await File.info(f.uri), r = await refresh(id, f.uri), twin = [...S.books].find(([k, o]) => k !== id && o.drive?.sha === r.sha);
@@ -379,9 +394,9 @@ async function define(word, text, i, at) {
   let res = null; try { res = await lookup(word, text.slice(0, i).match(/([\p{L}-]+)\s+$/u)?.[1], text.slice(i + word.length).match(/^\s+([\p{L}-]+)/u)?.[1]); } catch { /* files missing */ } if (run !== dRunW) return;
   const say = !res ? 'The dictionary could not load.' : !res.length ? 'No meaning found for this word.' : null;
   box.replaceChildren(...(say ? [h('b', {}, w), h('p', {}, say)] : res.slice(0, 2).flatMap(([head, parts]) => [h('b', {}, head), ...parts.slice(0, 2).map(([p, ...ss]) => h('div', {}, h('i', { class: 'dim' }, POS[p]), h('ol', {}, ...ss.slice(0, 2).map(([d]) => h('li', {}, d)))))])));
-  box.hidden = false; box.scrollTop = 0; const v = $('#rd').getBoundingClientRect(), up = at.top - v.top - 14, down = v.bottom - at.bottom - 100, above = up > 190 || up > down;
+  box.hidden = false; box.scrollTop = 0; const v = $('#rd').getBoundingClientRect(), ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), up = at.top - v.top - 14, down = v.bottom - at.bottom - 100, above = !(ios && down > 150) && (up > 190 || up > down); // Safari puts its own Copy bar above the word
   box.style.maxHeight = Math.min(260, Math.max(90, above ? up : down)) + 'px'; const bw = box.offsetWidth, bh = box.offsetHeight;
-  box.style.left = Math.max(8, Math.min(v.width - bw - 8, (at.left + at.right) / 2 - v.left - bw / 2)) + 'px'; box.style.top = (above ? at.top - v.top - bh - 8 : at.bottom - v.top + 8) + 'px';
+  box.style.left = Math.max(8, Math.min(v.width - bw - 8, (at.left + at.right) / 2 - v.left - bw / 2)) + 'px'; box.style.top = (above ? at.top - v.top - bh - 8 : at.bottom - v.top + (ios ? 26 : 8)) + 'px';
 }
 let pick = null; // text chosen on the original page: { raw, a, b }
 function showPick() {
@@ -474,7 +489,7 @@ function pathEl(s) { const p = document.createElementNS(ns, 'path'); let d = '';
 async function drawInk() {
   if (!R.x || R.stroke) return; const n = R.pos.p, raw = await R.x.raw(n).catch(() => null); if (!R.x || n !== R.pos.p || R.stroke) return; svg.replaceChildren();
   if (raw) for (const m of S.marksOf(R.id, 'hl')) if (m.p <= n && m.p2 >= n) {
-    for (const [x0, y0, w, ht] of rects(raw, m)) { const b = document.createElementNS(ns, 'rect'); b.setAttribute('x', x0); b.setAttribute('y', m.u ? y0 + ht * .88 : y0); b.setAttribute('width', w); b.setAttribute('height', m.u ? 1.4 : ht); b.setAttribute('class', m.c); b.dataset.id = m.id; b.style.fill = m.u ? 'var(--l)' : 'var(--h)'; b.style.opacity = m.u ? 1 : .6; svg.append(b); } }
+    for (const [x0, y0, w, ht] of rects(raw, m)) { const b = document.createElementNS(ns, 'rect'); b.setAttribute('x', x0); b.setAttribute('y', m.u ? y0 + ht * .88 : y0); b.setAttribute('width', w); b.setAttribute('height', m.u ? 1.4 : ht); b.setAttribute('class', m.c); const big = document.createElementNS(ns, 'rect'); for (const [k, v] of [['x', x0], ['y', y0 - 3], ['width', w], ['height', ht + 6], ['fill', 'transparent']]) big.setAttribute(k, v); big.dataset.id = m.id; svg.append(big); b.style.pointerEvents = 'none'; b.style.fill = m.u ? 'var(--l)' : 'var(--h)'; b.style.opacity = m.u ? 1 : .6; svg.append(b); } }
   for (const s of S.marks.get(inkId())?.s || []) svg.append(pathEl(s));
 }
 function setTool(t) {
@@ -511,11 +526,13 @@ orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e)
 
 /* start */
 $('#libAa').append(icon('aa')); $('#libAa').onclick = aaSheet; display();
-S.boot().then(() => { let was = ''; try { was = localStorage.getItem('ns-open'); } catch { was = ''; } mem('ns-open', ''); if (location.hash) history.replaceState(null, '', location.pathname); Native.ready(); if (was) { let id; try { id = localStorage.getItem('ns-last'); } catch { id = null; } if (id && S.books.has(id) && !R.id) openBook(id); } });
+if (File.web) { $('#empty p').textContent = 'From your Google Drive. Your highlights and notes are saved inside the same PDF.'; navigator.storage?.persist?.().catch(() => {}); if ('serviceWorker' in navigator && location.protocol === 'https:' || location.hostname === '127.0.0.1') navigator.serviceWorker?.register('sw.js').catch(() => {}); if (File.cloud.connected()) File.cloud.who().catch(() => {}); }
+S.boot().then(() => { if (File.web && File.cloud.renew()) return; let was = ''; try { was = localStorage.getItem('ns-open'); } catch { was = ''; } mem('ns-open', ''); if (location.hash) history.replaceState(null, '', location.pathname); Native.ready(); if (was) { let id; try { id = localStorage.getItem('ns-last'); } catch { id = null; } if (id && S.books.has(id) && !R.id) openBook(id); } });
 window.__ns = { R, S };
 window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (R.tool) setTool(null); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushing = false;
-async function pushAll() { if (pushing || navigator.onLine === false) return; pushing = true; try { for (const [id, b] of [...S.books]) if (unsaved(b) && !b.drive.off && R.id !== id) await saveDrive(id); } finally { pushing = false; } }
+addEventListener('offline', () => { if (!R.id) library(); }); addEventListener('online', () => { if (!R.id) library(); });
+async function pushAll() { if (pushing || navigator.onLine === false || (File.web && !File.cloud.connected())) return; pushing = true; try { for (const [id, b] of [...S.books]) if (unsaved(b) && !b.drive.off) await saveDrive(id); } finally { pushing = false; } }
 setTimeout(pushAll, 4000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => unsaved(b) && !b.drive.off)) pushAll(); }, 120000);
 addEventListener('online', () => setTimeout(pushAll, 1500)); addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(pushAll, 1500); }); window.__online = () => setTimeout(pushAll, 1500);

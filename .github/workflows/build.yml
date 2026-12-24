@@ -22,6 +22,14 @@ jobs:
         env: { GH_TOKEN: '${{ github.token }}' }
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: out/Nightstand.apk }
+  site:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd assets/www && sed -i "s/nightstand-VERSION/nightstand-${{ github.run_number }}/" sw.js && touch .nojekyll
+          git init -q -b gh-pages && git add -A && git -c user.name=ci -c user.email=ci@localhost commit -qm "Website ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" gh-pages
   phone:
     needs: apk
     runs-on: ubuntu-latest
