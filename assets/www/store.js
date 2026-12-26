@@ -6,8 +6,9 @@ async function open() {
   try { const r = indexedDB.open('nightstand', 1); r.onupgradeneeded = () => { r.result.createObjectStore('files'); r.result.createObjectStore('docs'); }; idb = await later(r); } catch { idb = null; }
 }
 const io = async (s, mode, f) => later(f(idb.transaction(s, mode).objectStore(s)));
-const put = async (s, k, v) => { if (idb) try { const r = await io(s, 'readwrite', (o) => o.put(v, k)); mem[s].delete(k); return r; } catch { S.tight = true; /* device full: keep in memory */ } mem[s].set(k, v); };
-const get = async (s, k) => { if (mem[s].has(k)) return mem[s].get(k); if (idb) try { return await io(s, 'readonly', (o) => o.get(k)); } catch { /* fall through */ } };
+const put = async (s, k, v) => { if (idb) try { const r = await io(s, 'readwrite', (o) => o.put(v, k)); mem[s].delete(k); return r; } catch { if (v instanceof Blob) try { const r = await raw(s, k, v); mem[s].delete(k); return r; } catch { /* full after all */ } S.tight = true; /* device full: keep in memory */ } mem[s].set(k, v); };
+const raw = async (s, k, v) => { const o = { bytes: await v.arrayBuffer(), type: v.type }; return io(s, 'readwrite', (x) => x.put(o, k)); }; // some Safaris refuse to store a file as such, but take its bytes
+const get = async (s, k) => { if (mem[s].has(k)) return mem[s].get(k); if (idb) try { const v = await io(s, 'readonly', (o) => o.get(k)); return v?.bytes instanceof ArrayBuffer ? new Blob([v.bytes], { type: v.type }) : v; } catch { /* fall through */ } };
 const drop = async (s, k) => { mem[s].delete(k); if (idb) try { await io(s, 'readwrite', (o) => o.delete(k)); } catch { /* ignore */ } };
 const KEEP = 20;
 

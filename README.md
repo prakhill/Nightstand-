@@ -3,6 +3,10 @@ A Kindle-style reader for Android. It opens PDF, EPUB and text files, and Word, 
 
 Your place, bookmarks, notes, shelves and reading days are the same on every device. They travel in one private file in your own Google Drive. There is no server.
 
+A book you open from the phone is copied into the `Nightstand` folder in your Drive at once (or when the internet is back). To switch this off, tap the sync line under *Library*.
+
+On an iPhone, open the website in Safari and choose *Share > Add to Home Screen*.
+
 ## One-time Google setup (about 10 minutes, free)
 Google only lets an app into your Drive after you register it. Do this in the Google account that owns the Drive.
 
