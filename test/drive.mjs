@@ -680,6 +680,14 @@ look: async () => {
   check('two quick swipes turn two pages', twice === '2,2,0', twice);
   await a.waitForTimeout(100);
 
+  // Kindle look and ink screens
+  for (const pp of ['kindle', 'ink']) {
+    await a.evaluate(() => document.querySelector('#rd').classList.remove('clean')); await a.click('#top button[aria-label="Display settings"]'); await a.click(`#sheet .sw button:has-text("${pp === 'ink' ? 'E-ink' : 'Kindle'}")`); await a.evaluate(() => __back()); await a.waitForTimeout(150); await shot(a, 'look-' + pp);
+    const r = await a.evaluate(async () => { const tm = await import('./turn.js'), was = __ns.R.page; const p = __ns.turn(1); const moving = document.querySelectorAll('.turn-layer').length; await p; const ok = __ns.R.page === was + 1; __ns.turn(-1); __turnDone(); const st = getComputedStyle(document.querySelector('#rd')); return { style: tm.effectiveStyle('paper'), moving, ok, anim: document.getAnimations().length, bg: getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() }; });
+    check(pp + (pp === 'ink' ? ': black on white and nothing moves' : ': grey page, pages still turn'), pp === 'ink' ? r.style === 'none' && !r.moving && r.ok && !r.anim && r.bg === '#fff' : r.style === 'paper' && r.ok, JSON.stringify(r));
+  }
+  await a.evaluate(() => document.querySelector('#rd').classList.remove('clean')); await a.click('#top button[aria-label="Display settings"]'); await a.click('#sheet .sw button:has-text("Paper")'); await a.evaluate(() => __back());
+
   // Text selection still works
   const selOk = await a.evaluate(() => {
     const sp = window.__ns.R.spans.find((s) => s._t && s._t.length > 20);

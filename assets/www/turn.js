@@ -1,6 +1,6 @@
 // Real-paper page turn: perpendicular-bisector fold geometry (diagonal from corner, straight from middle),
 // mirrored paper back, inner fold shadow + outer cast shadow, compositor-only Slide fallback, freed after every turn.
-const REDUCE = () => matchMedia('(prefers-reduced-motion:reduce)').matches;
+const REDUCE = () => document.documentElement.dataset.paper === 'ink' || matchMedia('(prefers-reduced-motion:reduce)').matches;
 const EASE = (t) => 1 - Math.pow(1 - t, 3);
 
 let active = null;
@@ -79,6 +79,7 @@ function paperPalette() {
   const p = document.documentElement.dataset.paper || 'paper';
   if (p === 'black') return { back: '#141416', back2: '#0c0c0e', outer: 'rgba(0,0,0,0.82)', inner: 'rgba(255,255,255,0.08)', edge: 'rgba(255,255,255,0.12)' };
   if (p === 'night') return { back: '#24262a', back2: '#1b1d20', outer: 'rgba(0,0,0,0.65)', inner: 'rgba(0,0,0,0.42)', edge: 'rgba(255,255,255,0.07)' };
+  if (p === 'kindle') return { back: '#d5d4ce', back2: '#c9c8c2', outer: 'rgba(0,0,0,0.32)', inner: 'rgba(0,0,0,0.2)', edge: 'rgba(255,255,255,0.45)' };
   if (p === 'sepia') return { back: '#e9d8b4', back2: '#dfd0a8', outer: 'rgba(54,38,16,0.34)', inner: 'rgba(54,38,16,0.22)', edge: 'rgba(255,250,240,0.45)' };
   if (p === 'white') return { back: '#f3f3f1', back2: '#e7e7e4', outer: 'rgba(0,0,0,0.28)', inner: 'rgba(0,0,0,0.18)', edge: 'rgba(255,255,255,0.7)' };
   return { back: '#e4e1d8', back2: '#d8d4c8', outer: 'rgba(29,28,26,0.30)', inner: 'rgba(29,28,26,0.18)', edge: 'rgba(255,255,255,0.5)' };

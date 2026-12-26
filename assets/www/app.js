@@ -26,10 +26,12 @@ let tt; const toast = (m) => { $('#toast').textContent = m; $('#toast').hidden =
 
 /* ---------- display settings (kept per device: a phone and a tablet want different sizes) ---------- */
 const FONTS = { Literata: 'Literata,serif', Merriweather: 'Merriweather,serif', Lora: 'Lora,serif', Atkinson: '"Atkinson Hyperlegible",sans-serif', System: 'system-ui,sans-serif' };
-const PAPERS = { paper: ['Paper', '#eceae4', '#1d1c1a'], white: ['White', '#fff', '#141414'], sepia: ['Sepia', '#f1e4c8', '#46351f'], night: ['Night', '#1b1c1e', '#c9c6bf'], black: ['Black', '#000', '#b3b0a9'] };
+const PAPERS = { paper: ['Paper', '#eceae4', '#1d1c1a'], white: ['White', '#fff', '#141414'], sepia: ['Sepia', '#f1e4c8', '#46351f'], night: ['Night', '#1b1c1e', '#c9c6bf'], black: ['Black', '#000', '#b3b0a9'], kindle: ['Kindle', '#dddcd6', '#1c1c1c'], ink: ['E-ink', '#fff', '#000'] };
+// no movement at all: asked for in Android, or an ink screen, where every step of an animation leaves a smear
+const stillScreen = () => P.paper === 'ink' || matchMedia('(prefers-reduced-motion:reduce)').matches;
 const smallScreen = Math.min(innerWidth, innerHeight) < 500;
 let P = { paper: matchMedia('(prefers-color-scheme:dark)').matches ? 'night' : 'paper', font: 'Literata', size: smallScreen ? 18 : 19, lh: 1.6, m: smallScreen ? 20 : 26, just: true, dim: 0, warm: 0, turn: 'paper', haptic: true };
-const hapticTick = () => { if (P.haptic && !matchMedia('(prefers-reduced-motion:reduce)').matches) try { navigator.vibrate?.(8); } catch { /* fine */ } };
+const hapticTick = () => { if (P.haptic && !stillScreen()) try { navigator.vibrate?.(8); } catch { /* fine */ } };
 try { P = { ...P, ...JSON.parse(localStorage.getItem('ns-display') || '{}') }; } catch { /* defaults */ }
 function display(save) {
   root.dataset.paper = P.paper; const s = root.style;
@@ -85,6 +87,7 @@ function aaSheet() {
   const range = (k, l) => h('input', { type: 'range', min: 0, max: 1, step: .02, value: P[k], 'aria-label': l, oninput: (e) => upd(k, +e.target.value) });
   sheet('Display', lab('Page colour'),
     h('div', { class: 'sw' }, ...Object.entries(PAPERS).map(([k, [l, b, c]]) => h('button', { class: P.paper === k ? 'on' : '', style: `background:${b};color:${c}`, onclick: (e) => { [...e.target.parentNode.children].forEach((x) => x.classList.toggle('on', x === e.target)); upd('paper', k); } }, l))),
+    h('p', { class: 'dim', style: 'margin:8px 0 0;font-size:13px' }, 'Kindle looks like an e-reader on any screen. E-ink is for real ink screens: black on white, nothing moves.'),
     lab('Dim the screen'), range('dim', 'Dim'), lab('Warm light'), range('warm', 'Warmth'),
     lab('Text size'), h('div', { class: 'row' }, h('button', { class: 'chip grow', 'aria-label': 'Smaller text', onclick: () => step(-1) }, 'A−'), size, h('button', { class: 'chip grow', 'aria-label': 'Larger text', style: 'font-size:21px', onclick: () => step(1) }, 'A+')),
     lab('Font'), chips('font', Object.keys(FONTS).map((f) => [f, f, `font-family:${FONTS[f]}`])),
@@ -988,7 +991,7 @@ let activeMorph = null;
 function stopMorph() { if (activeMorph) { const m = activeMorph; activeMorph = null; m(); } }
 function morphBook(fromEl, opening) {
   stopMorph();
-  if (!fromEl || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  if (!fromEl || stillScreen()) return;
   const r = fromEl.getBoundingClientRect();
   if (!r.width || !r.height) return;
   const W = innerWidth || 1, H = innerHeight || 1;
@@ -1161,7 +1164,7 @@ function place() { // show the screen that holds R.pos
 let snapping = 0;
 function turnTo(n, smooth) {
   R.page = Math.max(0, Math.min(R.pages - 1, n)); turningUntil = Date.now() + 450; snapping = Date.now() + (smooth ? 420 : 60);
-  book.scrollTo({ left: R.page * R.W, behavior: smooth && !matchMedia('(prefers-reduced-motion:reduce)').matches ? 'smooth' : 'instant' });
+  book.scrollTo({ left: R.page * R.W, behavior: smooth && !stillScreen() ? 'smooth' : 'instant' });
   // first text on this screen is the reading position
   const L = book.getBoundingClientRect().left - book.scrollLeft + R.page * R.W; let a = 0, b = R.spans.length - 1;
   while (a < b) { const m = (a + b) >> 1, rs = R.spans[m].getClientRects(); (rs.length ? rs[rs.length - 1].right : 0) > L + 1 ? b = m : a = m + 1; }
@@ -1171,7 +1174,7 @@ function turnTo(n, smooth) {
 }
 let sT; book.addEventListener('scroll', () => { if (Date.now() < snapping || drag) return; clearTimeout(sT); sT = setTimeout(() => { if (!drag && R.id && R.W) book.scrollLeft = R.page * R.W; }, 120); });
 function celebrateFinish() {
-  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  if (stillScreen()) return;
   const el = document.createElement('div');
   el.className = 'celeb';
   const cols = ['#2b5876', '#d9a800', '#4c9a30', '#d1382c', '#8fb8d4'];
