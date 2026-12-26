@@ -50,9 +50,9 @@ function sheet(title, ...kids) {
   const sh = $('#sheet');
   sh.style.transform = '';
   sh.replaceChildren(h('div', { class: 'grab', 'aria-hidden': 'true' }), h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), ib('x', 'Close', closeSheet)), ...kids.filter(Boolean));
-  sh.hidden = $('#back').hidden = false; sh.scrollTop = 0;
+  sh.hidden = $('#back').hidden = false; sh.scrollTop = 0; $('#lib').inert = true; // nothing behind an open sheet can be reached
 }
-function closeSheet() { const f = onClose; onClose = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; sh.classList.remove('full'); f?.(); }
+function closeSheet() { const f = onClose; onClose = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; $('#lib').inert = false; sh.classList.remove('full'); f?.(); }
 // Pull down to close bottom sheet
 let shDrag = null;
 $('#sheet').addEventListener('pointerdown', (e) => {
