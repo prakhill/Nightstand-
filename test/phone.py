@@ -105,7 +105,7 @@ check('SyncService stopped after turning switch off', 'running=true' not in d_of
 if tap('Discover', 4):
     time.sleep(2); shot('discover')
     if tap('Books', 4, exact=True):
-        sh('uiautomator dump /sdcard/u.xml'); m = re.search(r'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml'))
+        sh('uiautomator dump /sdcard/u.xml'); m = (list(re.finditer(r'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml'))) or [None])[-1]  # the last one: the library's own box lies behind the sheet
         check('Discover has a search box', bool(m))
         if m:
             b = list(map(int, m.groups())); sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1)
@@ -118,6 +118,25 @@ if tap('Discover', 4):
     sh('input keyevent 4'); time.sleep(1)
 else:
     check('Discover button found', False)
+
+# Look: Shelf view, paper page turn swipe (mid-turn shot), and Understand this page sheet
+if not tap('Shelf', 3, exact=True): check('Shelf view is there', False)
+else:
+    time.sleep(1); shot('shelf')
+    tap('Covers', 3, exact=True); time.sleep(0.5)
+if not tap('Continue reading', 4): check('Continue reading is there', False)
+else:
+    time.sleep(2)
+    # Slow swipe to capture mid-turn screenshot
+    W, H = map(int, re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]); before = texts()
+    sh(f'input swipe {int(W*.85)} {int(H*.6)} {int(W*.2)} {int(H*.55)} 1500 &'); time.sleep(0.7); shot('midturn'); time.sleep(2)
+    sh(f'input tap {W//2} {H//2}'); time.sleep(1); check('a finger turns the page', texts() != before); shot('after-turn')
+    if not tap('Understand this page', 4): check('Understand this page is in the menu', False)
+    else:
+        time.sleep(1.5); shot('understand')
+        check('Understand sheet shows Key sentences', 'Key sentences' in texts('Key sentences') or 'picture' in texts())
+        sh('input keyevent 4'); time.sleep(0.5)
+    sh('input keyevent 4'); time.sleep(1)
 
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])

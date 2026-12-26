@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -580,6 +580,201 @@ async discover() { // Discover: search, papers, synced Read later, For you, rati
     const small = await p.evaluate(() => [...document.querySelectorAll('#sheet button')].filter((x) => x.offsetParent).some((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.width < 43 || r.height < 43); }));
     await shot(p, `discover-${tag}`);
     check(`discover ${tag}: no overflow and tap targets >= 44px`, !over && !small, `over=${over} small=${small}`);
+    await c.close();
+  }
+},
+look: async () => {
+  // 1. Page turn styles (paper, slide, none) forwards, backwards, 20 fast turns, cancelled drag, text selection, reduced motion
+  const a = await device('look-phone', { width: 393, height: 873 });
+  await a.evaluate(async () => {
+    const { S, openBook } = window.__ns;
+    // Create a multi-page plain text book with rich content (finance terms, dates, names)
+    const para = (i) => `Chapter ${Math.ceil(i / 4)}. In 2024, Warren Buffett explained that EBITDA and CAGR are crucial metrics for evaluating extraordinary businesses. However, therefore investors must understand the intrinsic principle of compounding over 20% annually. Paragraph ${i} demonstrates how liquidity and solvency differ fundamentally in modern accounting.\n\n`;
+    const body = Array.from({ length: 40 }, (_, i) => para(i + 1)).join('');
+    const id = 'look-book-1';
+    await S.putFile(id, new Blob([body], { type: 'text/plain' }));
+    S.save('books', id, { title: 'The Intelligent Investor', author: 'Benjamin Graham', shelf: 'Finance', size: body.length, pages: 1, added: Date.now(), drive: { off: 'text' } });
+    await openBook(id);
+  });
+  await a.waitForFunction(() => window.__ns.R.pages > 3);
+
+  for (const st of ['paper', 'slide', 'none']) {
+    await a.evaluate((s) => {
+      const p = JSON.parse(localStorage.getItem('ns-display') || '{}');
+      p.turn = s; localStorage.setItem('ns-display', JSON.stringify(p));
+    }, st);
+    // Reload display pref via aaSheet chip
+    await a.evaluate(() => { document.querySelector('#rd').classList.remove('clean'); });
+    await a.click('#top button[aria-label="Display settings"]');
+    await a.click(`#sheet button.chip:has-text("${st[0].toUpperCase() + st.slice(1)}")`);
+    await a.evaluate(() => __back());
+
+    const p0 = await a.evaluate(() => window.__ns.R.page);
+    await a.evaluate(() => window.__ns.turn(1));
+    await a.waitForTimeout(350);
+    const p1 = await a.evaluate(() => window.__ns.R.page);
+    await a.evaluate(() => window.__ns.turn(-1));
+    await a.waitForTimeout(350);
+    const p2 = await a.evaluate(() => window.__ns.R.page);
+    const leftLayers = await a.evaluate(() => document.querySelectorAll('.turn-layer').length);
+    check(`turn style ${st}: forward, backward, no leftover layers`, p1 === p0 + 1 && p2 === p0 && leftLayers === 0, `p0=${p0} p1=${p1} p2=${p2} layers=${leftLayers}`);
+  }
+
+  // 20 fast repeated turns must not queue up and must land on the exact page
+  await a.evaluate(async () => {
+    for (let i = 0; i < 10; i++) window.__ns.turn(1);
+    for (let i = 0; i < 10; i++) window.__ns.turn(-1);
+  });
+  await a.waitForTimeout(450);
+  const afterFast = await a.evaluate(() => ({ page: window.__ns.R.page, layers: document.querySelectorAll('.turn-layer').length }));
+  check('20 fast turns land on start page with 0 leftover layers', afterFast.page === 0 && afterFast.layers === 0, JSON.stringify(afterFast));
+
+  // Mid-turn screenshot (light paper + night paper)
+  await a.evaluate(async () => {
+    const tm = await import('./turn.js');
+    const book = document.querySelector('#book'), flow = document.querySelector('#flow'), view = document.querySelector('#view');
+    const front = tm.snapBook(book, flow, 0, book.clientWidth, null); book.scrollLeft = book.clientWidth;
+    const ctrl = tm.startTurn({ view, style: 'paper', dir: 1, front, grabY: 0.85 });
+    ctrl.set(0.45);
+  });
+  await shot(a, 'look-midturn-phone-paper');
+  await a.evaluate(async () => {
+    const tm = await import('./turn.js');
+    tm.finishNow();
+    document.documentElement.dataset.paper = 'night';
+    const book = document.querySelector('#book'), flow = document.querySelector('#flow'), view = document.querySelector('#view');
+    const front = tm.snapBook(book, flow, 0, book.clientWidth, null); book.scrollLeft = book.clientWidth;
+    const ctrl = tm.startTurn({ view, style: 'paper', dir: 1, front, grabY: 0.82 });
+    ctrl.set(0.48);
+  });
+  await shot(a, 'look-midturn-phone-night');
+  await a.evaluate(async () => { (await import('./turn.js')).finishNow(); document.querySelector('#book').scrollLeft = 0; document.documentElement.dataset.paper = 'paper'; });
+  // the sheet that turns must look exactly like the page it was made from
+  for (const n of [1, 2, 3]) {
+    await a.evaluate((k) => { while (__ns.R.page < k) { __ns.turn(1); __turnDone(); } }, n); await a.waitForTimeout(700);
+    const clip = { x: 0, y: 40, width: 393, height: 780 }, live = await a.screenshot({ clip });
+    await a.evaluate(async () => { const tm = await import('./turn.js'), b = document.querySelector('#book'); const s = window.__sn = tm.snapBook(b, document.querySelector('#flow'), __ns.R.page, b.clientWidth, null); s.classList.add('on'); document.querySelector('#view').append(s); b.style.opacity = 0; });
+    const copy = await a.screenshot({ clip }); await a.evaluate(() => { __sn.remove(); document.querySelector('#book').style.opacity = ''; });
+    check(`the turning sheet shows page ${n + 1} exactly`, live.equals(copy));
+  }
+  await a.evaluate(() => { while (__ns.R.page > 0) { __ns.turn(-1); __turnDone(); } }); await a.waitForTimeout(100);
+
+  // Cancelled drag stays on same page
+  const beforeDrag = await a.evaluate(() => window.__ns.R.page);
+  await a.evaluate(() => {
+    const b = document.querySelector('#book');
+    b.dispatchEvent(new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true, clientX: 340, clientY: 500, pointerType: 'touch' }));
+    b.dispatchEvent(new PointerEvent('pointermove', { pointerId: 1, isPrimary: true, clientX: 300, clientY: 500, pointerType: 'touch' }));
+    b.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1, isPrimary: true, clientX: 300, clientY: 500, pointerType: 'touch' }));
+  });
+  await a.waitForTimeout(300);
+  check('cancelled drag stays on same page', await a.evaluate(() => window.__ns.R.page) === beforeDrag);
+
+  // Text selection still works
+  const selOk = await a.evaluate(() => {
+    const sp = window.__ns.R.spans.find((s) => s._t && s._t.length > 20);
+    if (!sp || !sp.firstChild) return false;
+    const r = document.createRange(); r.setStart(sp.firstChild, 0); r.setEnd(sp.firstChild, 12);
+    const s = getSelection(); s.removeAllRanges(); s.addRange(r);
+    return !s.isCollapsed && s.toString().length >= 10;
+  });
+  check('text selection still works', selOk);
+  await a.evaluate(() => getSelection()?.removeAllRanges());
+
+  // Understand this page: exact quotes, known words, nothing sent without tap
+  const webBeforeUnd = webLog.length;
+  await a.evaluate(() => window.__ns.understandSheet());
+  await a.waitForSelector('#sheet h2:has-text("Understand this page")');
+  const undInfo = await a.evaluate(() => {
+    const txt = document.querySelector('#sheet').innerText;
+    const quotes = [...document.querySelectorAll('#sheet q')].map((q) => q.textContent);
+    return { txt, quotes };
+  });
+  await shot(a, 'look-understand-phone');
+  check('understand sheet has Key sentences, exact quotes, finance/hard words, and sends nothing without tap',
+    undInfo.txt.includes('Key sentences') && undInfo.quotes.length >= 2 && undInfo.txt.includes('EBITDA') && undInfo.txt.includes('Ask Gemini') && webLog.length === webBeforeUnd,
+    `quotes=${undInfo.quotes.length} webDelta=${webLog.length - webBeforeUnd}`);
+  await a.evaluate(() => __back());
+
+  // Close book and verify no morph layer left behind
+  await a.evaluate(() => __back());
+  await a.waitForTimeout(350);
+  check('close book leaves no morph layer behind', await a.evaluate(() => document.querySelectorAll('.book-morph').length === 0));
+
+  // 2. Shelf view with 300 books + windowing + real covers checks
+  await a.evaluate(() => {
+    const { S } = window.__ns;
+    for (let i = 0; i < 300; i++) {
+      S.save('books', 's300-' + i, { title: 'Book ' + i, shelf: ['Finance', 'Philosophy', 'Fiction'][i % 3], size: 50000, pages: 120, added: Date.now() - i * 1000, pct: i % 4 === 0 ? 0.45 : 0, opened: i % 4 === 0 ? Date.now() : 0, drive: { off: 'text' } });
+    }
+  });
+  await a.click('#viewTog button[data-v="shelf"]');
+  await a.waitForTimeout(200);
+  await shot(a, 'look-shelf-phone');
+  const shelfStats = await a.evaluate(() => ({
+    isShelf: document.querySelector('#grid').classList.contains('shelf'),
+    rendered: document.querySelectorAll('#grid .bk').length,
+    madeCount: document.querySelectorAll('#grid .cv .made').length,
+  }));
+  check('shelf with 300 books windows tiles and renders made covers', shelfStats.isShelf && shelfStats.rendered <= 60 && shelfStats.madeCount > 0, JSON.stringify(shelfStats));
+
+  // 3. Real covers unit/mock checks: right cover taken, wrong book refused, 404/blank refused, lookup switch off = 0 requests
+  const fakeJpg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(1200, 0x7a)]);
+  PAGES.set('re:openlibrary\\.org/search\\.json', { body: JSON.stringify({ docs: [
+    { title: 'Completely Unrelated Cookbook', author_name: ['Chef X'], cover_i: 999999 },
+    { title: 'The Intelligent Investor', author_name: ['Benjamin Graham'], cover_i: 123456 },
+  ] }) });
+  PAGES.set('https://covers.openlibrary.org/b/id/123456-L.jpg?default=false', { status: 404, body: '' });
+  const covRes = await a.evaluate(async () => {
+    const C = await window.__ns.getCov();
+    const okAgree = C.agrees('The Intelligent Investor', 'Benjamin Graham', 'The Intelligent Investor', 'Benjamin Graham');
+    const badAgree = C.agrees('The Intelligent Investor', 'Benjamin Graham', 'Completely Unrelated Cookbook', 'Chef X');
+    const billSkip = !C.isBookForCover({ title: 'Electricity Bill March 2026', shelf: 'Other' });
+    const artSkip = !C.isBookForCover({ title: 'Blog Post', web: 'https://example.com' });
+    return { okAgree, badAgree, billSkip, artSkip };
+  });
+  check('real covers agreement & books-only filter', covRes.okAgree && !covRes.badAgree && covRes.billSkip && covRes.artSkip, JSON.stringify(covRes));
+
+  // Switch off online lookups -> 0 network requests
+  const wBeforeOff = webLog.length;
+  await a.evaluate(async () => {
+    localStorage.setItem('ns-lookup', 'no');
+    const C = await window.__ns.getCov();
+    await C.fetchCoverForBook('look-book-1', window.__ns.covCtx());
+  });
+  check('online lookups off sends 0 cover requests', webLog.length === wBeforeOff, webLog.slice(wBeforeOff).join(' '));
+  await a.evaluate(() => localStorage.removeItem('ns-lookup'));
+
+  // 4. Reduced motion forces effectiveStyle === 'none'
+  const rmCtx = await br.newContext({ viewport: { width: 393, height: 873 }, reducedMotion: 'reduce', hasTouch: true, serviceWorkers: 'block' });
+  const rmP = await rmCtx.newPage();
+  await rmP.goto(HOME); await rmP.waitForFunction(() => window.__ns?.S.booted);
+  const rmStyle = await rmP.evaluate(async () => (await import('./turn.js')).effectiveStyle('paper'));
+  check('reduced motion forces page turn to none', rmStyle === 'none', rmStyle);
+  await rmCtx.close();
+
+  // 5. Tablet two-page spread & all 4 sizes without horizontal overflow
+  const sizes = [
+    ['tab-land', { width: 1005, height: 600 }, 1.33],
+    ['tab-port', { width: 600, height: 1005 }, 1.33],
+    ['poco-port', { width: 393, height: 873 }, 2.75],
+    ['poco-land', { width: 873, height: 393 }, 2.75],
+  ];
+  for (const [tag, vp, dpr] of sizes) {
+    const c = await br.newContext({ viewport: vp, deviceScaleFactor: dpr, hasTouch: true, serviceWorkers: 'block' });
+    await c.addInitScript(() => { localStorage.setItem('ns-token', JSON.stringify({ t: 'x', until: Date.now() + 9e6 })); localStorage.setItem('ns-linked', '1'); localStorage.setItem('ns-client', 'a.apps.googleusercontent.com'); localStorage.setItem('ns-tip', '1'); });
+    const p = await c.newPage(); p.on('pageerror', (e) => errs.push('look-' + tag + ': ' + e.message));
+    await p.goto(HOME); await p.waitForFunction(() => window.__ns?.S.booted);
+    await p.evaluate(async () => {
+      const { S } = window.__ns;
+      for (let i = 0; i < 6; i++) S.save('books', 'sz-' + i, { title: 'Sample Book ' + i, author: 'Author ' + i, shelf: i < 3 ? 'Finance' : 'Philosophy', size: 10000, pages: 100, added: Date.now(), pct: i === 0 ? 0.4 : 0, opened: i === 0 ? Date.now() : 0, drive: { off: 'text' } });
+      window.__ns.covCtx().library(true);
+    });
+    await p.click('#viewTog button[data-v="shelf"]');
+    await p.waitForTimeout(150);
+    const over = await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+    if (tag === 'tab-land') await shot(p, 'look-shelf-tab-land');
+    check(`look shelf ${tag}: no horizontal overflow`, !over);
     await c.close();
   }
 },
