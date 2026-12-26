@@ -767,7 +767,7 @@ look: async () => {
   check('online lookups off sends 0 cover requests', webLog.length === wBeforeOff, webLog.slice(wBeforeOff).join(' '));
   await a.evaluate(() => localStorage.removeItem('ns-lookup'));
 
-  // 4. Reduced motion forces effectiveStyle === 'none'
+  // 4. Reduced motion forces effectiveStyle === 'none' and disables morph
   const rmCtx = await br.newContext({ viewport: { width: 393, height: 873 }, reducedMotion: 'reduce', hasTouch: true, serviceWorkers: 'block' });
   const rmP = await rmCtx.newPage();
   await rmP.goto(HOME); await rmP.waitForFunction(() => window.__ns?.S.booted);
@@ -775,7 +775,46 @@ look: async () => {
   check('reduced motion forces page turn to none', rmStyle === 'none', rmStyle);
   await rmCtx.close();
 
-  // 5. Tablet two-page spread & all 4 sizes without horizontal overflow
+  // 4b. Interrupt during opening (tap and back) + off-screen cover
+  await a.evaluate(() => { document.querySelector('#lib').scrollTop = 0; });
+  await a.locator('#grid .bk[data-bid="look-book-1"] .open').click();
+  await a.waitForTimeout(80);
+  await a.mouse.click(200, 300);
+  await a.waitForTimeout(80);
+  const tapInt = await a.evaluate(() => ({
+    morph: document.querySelectorAll('.book-morph').length,
+    stay: document.querySelector('#lib').classList.contains('stay'),
+    wait: document.querySelector('#rd').classList.contains('wait'),
+    rdOpen: !document.querySelector('#rd').hidden,
+  }));
+  check('tap during opening interrupts cleanly with no leftover layers', tapInt.morph === 0 && !tapInt.stay && !tapInt.wait && tapInt.rdOpen, JSON.stringify(tapInt));
+  await a.evaluate(() => __back());
+  await a.waitForTimeout(500);
+
+  await a.locator('#now').click();
+  await a.waitForTimeout(80);
+  await a.evaluate(() => __back());
+  await a.waitForTimeout(500);
+  const backInt = await a.evaluate(() => ({
+    morph: document.querySelectorAll('.book-morph').length,
+    stay: document.querySelector('#lib').classList.contains('stay'),
+    wait: document.querySelector('#rd').classList.contains('wait'),
+    libShown: !document.querySelector('#lib').hidden,
+  }));
+  check('back during opening from Continue reading interrupts cleanly with no leftover layers', backInt.morph === 0 && !backInt.stay && !backInt.wait && backInt.libShown, JSON.stringify(backInt));
+
+  // Off-screen cover open & close
+  await a.evaluate(() => { const lib = document.querySelector('#lib'); lib.scrollTop = lib.scrollHeight; });
+  await a.waitForTimeout(80);
+  await a.evaluate(() => document.querySelector('#now').click());
+  await a.waitForTimeout(120);
+  const offOpen = await a.evaluate(() => ({ morph: document.querySelectorAll('.book-morph').length, rdOpen: !document.querySelector('#rd').hidden }));
+  await a.evaluate(() => __back());
+  await a.waitForTimeout(120);
+  const offClose = await a.evaluate(() => ({ morph: document.querySelectorAll('.book-morph').length, libShown: !document.querySelector('#lib').hidden }));
+  check('off-screen cover open/close leaves no morph layer', offOpen.morph === 0 && offOpen.rdOpen && offClose.morph === 0 && offClose.libShown, JSON.stringify({ offOpen, offClose }));
+
+  // 5. Tablet two-page spread, tap targets, day/night shelf shots & all 4 sizes without horizontal overflow
   const sizes = [
     ['tab-land', { width: 1005, height: 600 }, 1.33],
     ['tab-port', { width: 600, height: 1005 }, 1.33],
@@ -795,8 +834,16 @@ look: async () => {
     await p.click('#viewTog button[data-v="shelf"]');
     await p.waitForTimeout(150);
     const over = await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
-    if (tag === 'tab-land') await shot(p, 'look-shelf-tab-land');
-    check(`look shelf ${tag}: no horizontal overflow`, !over);
+    const smallTap = await p.evaluate(() => [...document.querySelectorAll('#viewTog button, #grid.shelf .bk .open, #grid.shelf .bk .ic')].some((x) => x.getBoundingClientRect().height < 43));
+    if (tag === 'tab-land' || tag === 'poco-port') {
+      if (tag === 'tab-land') await p.evaluate(() => document.querySelector('#grid').scrollIntoView());
+      await shot(p, `look-shelf-${tag}-day`);
+      await p.evaluate(() => { document.documentElement.dataset.paper = 'night'; });
+      await p.waitForTimeout(100);
+      await shot(p, `look-shelf-${tag}-night`);
+      await p.evaluate(() => { document.documentElement.dataset.paper = 'paper'; });
+    }
+    check(`look shelf ${tag}: no horizontal overflow and tap targets >= 44px`, !over && !smallTap, `over=${over} smallTap=${smallTap}`);
     await c.close();
   }
 },

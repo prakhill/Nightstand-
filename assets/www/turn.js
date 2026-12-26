@@ -3,7 +3,7 @@
 const REDUCE = () => document.documentElement.dataset.paper === 'ink' || matchMedia('(prefers-reduced-motion:reduce)').matches;
 const EASE = (t) => 1 - Math.pow(1 - t, 3);
 
-let active = null;
+let active = null, fx = null;
 
 export function effectiveStyle(pref) {
   if (REDUCE()) return 'none';
@@ -70,8 +70,8 @@ function snapOrig(orig, stage, cv) {
 
 function freeSnap(el) {
   if (!el) return;
-  if (el._cv) { el._cv.width = el._cv.height = 0; el._cv = null; }
   el.remove();
+  const c = el._cv; if (c) { el._cv = null; setTimeout(() => { c.width = c.height = 0; }, 400); } // only once the screen no longer shows it
 }
 
 // Paper palette for back-of-sheet & shadows across all 5 paper themes
@@ -120,7 +120,10 @@ export function startTurn({ view, style, dir, two = false, front, under, back = 
   if (slide) front.style.willChange = 'transform';
 
   let fxCv, ctx, pal;
-  if (!slide) { fxCv = document.createElement('canvas'); fxCv.width = Math.round(W); fxCv.height = Math.round(H); ctx = fxCv.getContext('2d'); pal = paperPalette(); layer.append(fxCv); }
+  if (!slide) { // one drawing surface for every turn, so none is made or thrown away while pages turn
+    fxCv = fx ||= document.createElement('canvas'); const w = Math.round(W), hh = Math.round(H); if (fxCv.width !== w || fxCv.height !== hh) { fxCv.width = w; fxCv.height = hh; }
+    ctx = fxCv.getContext('2d'); ctx.clearRect(0, 0, w, hh); fxCv.style.opacity = 1; pal = paperPalette(); layer.append(fxCv);
+  }
   view.append(layer);
 
   // The corner being lifted: near the middle of the page the fold is almost straight, near a corner it is slanted
@@ -240,7 +243,7 @@ export function startTurn({ view, style, dir, two = false, front, under, back = 
   };
 
   const stop = () => { if (raf) cancelAnimationFrame(raf); raf = 0; done = true; if (active === ctrl) active = null; };
-  const cleanup = () => { if (fxCv) fxCv.width = fxCv.height = 0; free(); layer.remove(); };
+  const cleanup = () => { free(); layer.remove(); };
   const finish = () => { if (done) return; stop(); onCommit?.(); cleanup(); };
   const cancel = async () => { if (done) return; stop(); try { await onCancel?.(); } finally { cleanup(); } }; // the page is put back before the sheet goes
   const animateTo = (target, ms, cb) => {

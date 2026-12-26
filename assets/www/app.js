@@ -993,8 +993,8 @@ function paintBookSnap(id, wantPos) {
 }
 
 let activeMorph = null;
-function stopMorph() { if (activeMorph) { const m = activeMorph; activeMorph = null; m(); } }
-function morphBook(fromEl, opening) { // the cover swings open on its spine while the book grows to fill the screen; closing is the same, backwards
+function stopMorph() { if (activeMorph) { const m = activeMorph; activeMorph = null; m(true); } }
+function morphBook(fromEl, opening) { // cover leads open on its spine, then the page grows to fill the screen; closing is the reverse with a small settle
   stopMorph();
   if (!fromEl || stillScreen()) return;
   const r = fromEl.getBoundingClientRect(), W = innerWidth || 1, H = innerHeight || 1;
@@ -1003,17 +1003,30 @@ function morphBook(fromEl, opening) { // the cover swings open on its spine whil
   cover.firstChild.style.cssText = 'width:100%;height:100%;aspect-ratio:auto;margin:0;border:0;box-shadow:none'; cover.firstChild.querySelectorAll('img').forEach((x) => { x.style.animation = 'none'; }); cover.lastChild.style.background = PAPERS[P.paper][1];
   wrap.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
   document.body.append(wrap);
-  const big = `translate3d(${-r.left}px,${-r.top}px,0) scale(${W / r.width},${H / r.height})`, o = { duration: opening ? 560 : 440, direction: opening ? 'normal' : 'reverse', fill: 'both' };
+  const big = `translate3d(${-r.left}px,${-r.top}px,0) scale(${W / r.width},${H / r.height})`, dur = opening ? 480 : 380;
+  const o = { duration: dur, direction: opening ? 'normal' : 'reverse', fill: 'both' };
   const all = [
-    wrap.animate([{ transform: 'none', easing: 'cubic-bezier(.3,0,.2,1)' }, { transform: big, offset: .82 }, { transform: big }], o),
-    cover.animate([{ transform: 'rotateY(0)', easing: 'cubic-bezier(.35,0,.25,1)' }, { transform: 'rotateY(-155deg)', offset: .85 }, { transform: 'rotateY(-165deg)' }], o),
-    page.animate(opening ? [{ opacity: 1 }, { opacity: 1, offset: .82 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 1 }], o),
+    wrap.animate([{ transform: 'translate3d(0,0,0) scale(1,1)', easing: 'cubic-bezier(.25,.1,.25,1)' }, { transform: 'translate3d(0,-4px,0) scale(1.03,1.03)', offset: .18, easing: 'cubic-bezier(.25,0,.15,1)' }, { transform: big, offset: .84 }, { transform: big }], o),
+    cover.animate([{ transform: 'rotateY(0)', easing: 'cubic-bezier(.22,.6,.36,1)' }, { transform: 'rotateY(-58deg)', offset: .32, easing: 'cubic-bezier(.3,0,.2,1)' }, { transform: 'rotateY(-158deg)', offset: .84 }, { transform: 'rotateY(-165deg)' }], o),
+    page.animate(opening ? [{ opacity: 1 }, { opacity: 1, offset: .82 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 1, offset: .82 }, { opacity: 0 }], o),
   ];
   // the shelf stays behind the book until its page covers the screen
   const lib = $('#lib'), rd = $('#rd'), show = () => { if (lib.classList.contains('stay')) { lib.classList.remove('stay'); rd.classList.remove('wait'); tint(); } };
-  let showT = 0; if (opening) { lib.classList.add('stay'); rd.classList.add('wait'); showT = setTimeout(show, 455); }
-  const done = () => { if (activeMorph === done) activeMorph = null; clearTimeout(showT); show(); for (const a of all) { a.onfinish = null; a.cancel(); } wrap.remove(); };
-  activeMorph = done; all[0].onfinish = done;
+  let showT = 0;
+  const onTap = () => stopMorph();
+  if (opening) { lib.classList.add('stay'); rd.classList.add('wait'); showT = setTimeout(show, Math.round(dur * .82)); addEventListener('pointerdown', onTap, true); }
+  const done = (aborted) => {
+    if (activeMorph === done) activeMorph = null;
+    clearTimeout(showT);
+    if (opening) removeEventListener('pointerdown', onTap, true);
+    show();
+    for (const a of all) { a.onfinish = null; a.cancel(); }
+    wrap.remove();
+    if (!opening && !aborted && fromEl.isConnected && !stillScreen()) {
+      fromEl.animate([{ transform: 'translateY(-3px) scale(1.015)' }, { transform: 'translateY(1px) scale(.995)', offset: .55 }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.22,1,.36,1)' });
+    }
+  };
+  activeMorph = done; all[0].onfinish = () => done(false);
 }
 
 async function openBook(id, at, silentSnap, fromEl) {
@@ -1041,10 +1054,10 @@ async function openBook(id, at, silentSnap, fromEl) {
     await setMode(R.mode); mem('ns-open', '1');
     let seen; try { seen = localStorage.getItem('ns-tip'); localStorage.setItem('ns-tip', 1); } catch { seen = 1; }
     if (!seen) toast('Tap the right or left edge to turn the page, the middle for the menu');
-  } catch (e) { if (R.id === id) { wait(h('div', {}, h('p', {}, e?.name ? (e.name === 'Error' ? e.message : 'This PDF could not be opened.') : 'This PDF could not be opened.'), h('button', { class: 'btn', onclick: closeBook }, 'Back to library'))); console.error(e); } }
+  } catch (e) { if (R.id === id) { stopMorph(); wait(h('div', {}, h('p', {}, e?.name ? (e.name === 'Error' ? e.message : 'This PDF could not be opened.') : 'This PDF could not be opened.'), h('button', { class: 'btn', onclick: closeBook }, 'Back to library'))); console.error(e); } }
 }
 function closeBook() {
-  if (!R.id) return; Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  if (!R.id) return; stopMorph(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   if (R.nextCv?.c) R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; R.readySec?.clear(); cv.width = cv.height = 0;
   hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
   const backCv = document.querySelector(`#grid [data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
