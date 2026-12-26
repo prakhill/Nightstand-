@@ -2,7 +2,10 @@
 import subprocess as sp, re, time, os, sys, zipfile, xml.etree.ElementTree as X
 os.makedirs('shots', exist_ok=True); n = 0
 def adb(*a, b=False): r = sp.run(['adb', *a], capture_output=True, timeout=90); return r.stdout if b else r.stdout.decode(errors='replace') + r.stderr.decode(errors='replace')
-def sh(c): return adb('shell', c)
+def sh(c):
+    r = adb('shell', c)
+    if 'no devices/emulators found' in r: print('CHECK the virtual device is still alive FAILED'); print('RESULT FAIL the virtual device died'); os.system('tail -40 emu.log'); sys.exit(1)
+    return r
 def shot(name):
     global n; n += 1; open(f'shots/{n:02d}-{name}.png', 'wb').write(adb('exec-out', 'screencap', '-p', b=True))
 def nodes():

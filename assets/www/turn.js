@@ -52,14 +52,17 @@ function snapBook(book, flow, page, W, half) {
 function snapOrig(orig, stage, cv) {
   const wrap = box(0, orig.clientWidth);
   if (cv && cv.width && cv.height) {
-    const c = document.createElement('canvas'), r = stage.getBoundingClientRect(), o = orig.getBoundingClientRect();
-    c.width = cv.width; c.height = cv.height;
-    c.getContext('2d').drawImage(cv, 0, 0);
-    const look = getComputedStyle(cv);
-    c.style.cssText = `position:absolute;left:${r.left - o.left}px;top:${r.top - o.top}px;width:${r.width}px;height:${r.height}px;filter:${look.filter};mix-blend-mode:${look.mixBlendMode};`;
+    // one flat, finished picture: no colour effects are left for the graphics chip to work out in every frame
+    const c = document.createElement('canvas'), r = stage.getBoundingClientRect(), o = orig.getBoundingClientRect(), look = getComputedStyle(cv), k = Math.min(1, r.width * 2 / cv.width);
+    c.width = Math.round(cv.width * k); c.height = Math.round(cv.height * k);
+    const g = c.getContext('2d', { alpha: false }); g.fillStyle = getComputedStyle(wrap.ownerDocument.body).getPropertyValue('--bg').trim() || '#fff'; g.fillRect(0, 0, c.width, c.height);
+    if (look.filter !== 'none') g.filter = look.filter;
+    if (look.mixBlendMode !== 'normal') g.globalCompositeOperation = look.mixBlendMode;
+    g.drawImage(cv, 0, 0, c.width, c.height);
+    c.style.cssText = `position:absolute;left:${r.left - o.left}px;top:${r.top - o.top}px;width:${r.width}px;height:${r.height}px;`;
     wrap.append(c);
     const ink = stage.querySelector('svg')?.cloneNode(true); // what was written on it turns with it
-    if (ink) { ink.removeAttribute('id'); ink.style.cssText = c.style.cssText + 'filter:none;mix-blend-mode:normal;'; wrap.append(ink); }
+    if (ink) { ink.removeAttribute('id'); ink.style.cssText = c.style.cssText; wrap.append(ink); }
     wrap._cv = c;
   }
   return wrap;
@@ -113,7 +116,7 @@ export function startTurn({ view, style, dir, two = false, front, under, back = 
   layer.dataset.dir = dir > 0 ? 'next' : 'prev';
   for (const e of [under, front]) if (e) { if (!e.isConnected) view.append(e); e.classList.add('on'); }
   front.classList.add('front');
-  front.style.willChange = slide ? 'transform' : 'clip-path';
+  if (slide) front.style.willChange = 'transform';
 
   let fxCv, ctx, pal;
   if (!slide) { fxCv = document.createElement('canvas'); fxCv.width = Math.round(W); fxCv.height = Math.round(H); ctx = fxCv.getContext('2d'); pal = paperPalette(); layer.append(fxCv); }
