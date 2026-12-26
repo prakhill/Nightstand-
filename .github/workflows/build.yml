@@ -48,7 +48,7 @@ jobs:
           sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           IMG='system-images;android-34;google_apis;x86_64'
-          for i in 1 2 3 4; do (yes || true) | sdkmanager "$IMG" emulator platform-tools >/dev/null \&\& break; [ $i = 4 ] \&\& exit 1; echo "The download broke off, once more"; sleep 10; done
+          for i in 1 2 3 4; do (yes || true) | sdkmanager "$IMG" emulator platform-tools >/dev/null && break; [ $i = 4 ] && exit 1; echo "The download broke off, once more"; sleep 10; done
           export ANDROID_AVD_HOME=$HOME/avd; mkdir -p $ANDROID_AVD_HOME
           echo no | avdmanager create avd -n tab -k "$IMG" -d pixel_tablet -p $ANDROID_AVD_HOME/tab.avd
           nohup emulator -avd tab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
@@ -77,7 +77,7 @@ jobs:
           IMG=$(sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-(37|36|35|34);google_apis;x86_64' | sort -V | tail -1)
           [ -n "$IMG" ] || IMG='system-images;android-35;google_apis;x86_64'
           echo "Using emulator image: $IMG"
-          for i in 1 2 3 4; do (yes || true) | sdkmanager "$IMG" emulator platform-tools >/dev/null \&\& break; [ $i = 4 ] \&\& exit 1; echo "The download broke off, once more"; sleep 10; done
+          for i in 1 2 3 4; do (yes || true) | sdkmanager "$IMG" emulator platform-tools >/dev/null && break; [ $i = 4 ] && exit 1; echo "The download broke off, once more"; sleep 10; done
           export ANDROID_AVD_HOME=$HOME/avd; mkdir -p $ANDROID_AVD_HOME
           echo no | avdmanager create avd -n poco -k "$IMG" -d pixel_6 -p $ANDROID_AVD_HOME/poco.avd
           nohup emulator -avd poco -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
