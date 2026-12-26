@@ -5,16 +5,17 @@ import { kind, openEpub, openText, notesIn, withNotes, booksIn } from './epub.js
 import * as Cloud from './cloud.js';
 
 // Lazy-loaded modules: keeps cold start fast on Helio G99 and Snapdragon 720G
-let _sorter, _dict, _ann, _art, _namer;
+let _sorter, _dict, _ann, _art, _namer, _disc;
 const getSorter = () => _sorter ||= import('./sorter.js');
 const getDict = () => _dict ||= Promise.all([import('./dict.js'), import('./finance.js')]);
 const getAnn = () => _ann ||= import('./annotate.js');
 const getArt = () => _art ||= import('./article.js');
 const getNamer = () => _namer ||= import('./namer.js');
+const getDisc = () => _disc ||= import('./discover.js');
 
 const $ = (s) => document.querySelector(s), root = document.documentElement;
 const h = (tag, a = {}, ...kids) => { const e = document.createElement(tag); for (const k in a) k === 'class' ? e.className = a[k] : k.startsWith('on') ? e[k] = a[k] : k in e && k !== 'style' ? e[k] = a[k] : e.setAttribute(k, a[k]); e.append(...kids.filter((x) => x != null)); return e; };
-const I = { back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', chart: 'M5 20v-8M12 20V5M19 20v-5', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4' };
+const I = { back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', chart: 'M5 20v-8M12 20V5M19 20v-5', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4', discover: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z' };
 const icon = (n) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); p.setAttribute('d', I[n]); s.append(p); return s; };
 const ib = (n, label, f, cls = '') => h('button', { class: 'ic ' + cls, 'aria-label': label, title: label, onclick: f }, icon(n));
 let tt; const toast = (m) => { $('#toast').textContent = m; $('#toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('#toast').hidden = true, 3200); };
@@ -38,10 +39,10 @@ window.__insets = (t, r, b, l) => {
 };
 
 /* ---------- sheets ---------- */
-let onClose = null;
+let onClose = null, sheetKind = '';
 let opened = 0;
 function sheet(title, ...kids) { closeSheet(); opened = Date.now(); $('#sheet').replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), ib('x', 'Close', closeSheet)), ...kids.filter(Boolean)); $('#sheet').hidden = $('#back').hidden = false; $('#sheet').scrollTop = 0; }
-function closeSheet() { const f = onClose; onClose = null; $('#sheet').hidden = $('#back').hidden = true; $('#sheet').classList.remove('full'); f?.(); }
+function closeSheet() { const f = onClose; onClose = null; sheetKind = ''; $('#sheet').hidden = $('#back').hidden = true; $('#sheet').classList.remove('full'); f?.(); }
 $('#back').onclick = () => { if (Date.now() - opened > 450) closeSheet(); }; // not the tap that opened it
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
@@ -187,8 +188,8 @@ function syncBar() {
 }
 function library(force) {
   syncBar();
-  const qList = queue(), t = reading();
-  const sig = `${LV.sort}|${LV.shelf}|${LV.q}|${t.today}|${t.row}|${qList.join(',')}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
+  const qList = queue(), t = reading(), wList = Object.values(Cloud.wish()).sort((a, b) => (b.updated || 0) - (a.updated || 0)), rtMap = Cloud.ratings();
+  const sig = `${LV.sort}|${LV.shelf}|${LV.q}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
   if (!force && sig === libSig) return;
   libSig = sig;
   const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
@@ -200,6 +201,11 @@ function library(force) {
   }
   $('#upnext').hidden = !qList.length;
   if (qList.length) $('#upnext').replaceChildren(h('h2', {}, 'Up next'), h('div', { class: 'row' }, ...qList.map((id) => h('button', { class: 'chip', onclick: () => openBook(id) }, S.books.get(id).title))));
+  $('#wishline').hidden = !wList.length;
+  if (wList.length) {
+    $('#wishline').textContent = wList.length === 1 ? `Read later: ${wList[0].title}` : `Read later: ${wList[0].title} + ${wList.length - 1} more`;
+    $('#wishline').onclick = () => openDiscoverSheet('foryou');
+  }
   const shelves = [...new Set(list.map(([, b]) => b.shelf).filter(Boolean))].sort((a, b) => a.localeCompare(b)); if (LV.shelf && !shelves.includes(LV.shelf)) LV.shelf = '';
   $('#tools').hidden = !list.length; $('#sort').value = LV.sort; $('#shelves').hidden = !shelves.length;
   $('#shelves').replaceChildren(...['', ...shelves].map((x) => h('button', { class: 'chip' + (LV.shelf === x ? ' on' : ''), onclick: () => setLV('shelf', x) }, x || 'All')));
@@ -207,7 +213,9 @@ function library(force) {
   const shown = list.filter(([, b]) => (!LV.shelf || b.shelf === LV.shelf) && (!q || `${b.title} ${b.shelf || ''}`.toLowerCase().includes(q))).sort(by);
   const tileOf = ([id, b]) => {
     const cv = h('div', { class: 'cv' }); cover(id, cv, false);
-    const note = saving.has(id) ? 'Saving…' : b.missing ? 'Not in Drive any more' : !b.drive?.sha ? 'Not downloaded yet' : unsaved(b) && !b.drive.off ? 'Waiting to save' : b.opened || b.pct ? pctOf(b) + '%' : 'New';
+    const baseNote = saving.has(id) ? 'Saving…' : b.missing ? 'Not in Drive any more' : !b.drive?.sha ? 'Not downloaded yet' : unsaved(b) && !b.drive.off ? 'Waiting to save' : b.opened || b.pct ? pctOf(b) + '%' : 'New';
+    const rt = rtMap[id];
+    const note = rt?.v ? `${baseNote} · ★ ${Number(rt.v).toFixed(1)}` : baseNote;
     return h('div', { class: 'bk' }, h('button', { class: 'open', onclick: () => openBook(id) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
   };
   const groups = shelves.length && !LV.shelf && !q ? [...shelves, ''].map((x) => [x || 'Not sorted', shown.filter(([, b]) => (b.shelf || '') === x)]).filter(([, l]) => l.length) : [['', shown]];
@@ -235,6 +243,16 @@ function library(force) {
 }
 $('#sort').onchange = (e) => setLV('sort', e.target.value); $('#find').oninput = (e) => setLV('q', e.target.value.trim());
 
+function openExternal(u) {
+  const s = String(u || ''); if (!s.startsWith('https://')) return;
+  File.web ? window.open(s, '_blank', 'noopener') : location.assign(s);
+}
+const discCtx = () => ({ S, Cloud, h, sheet, closeSheet, toast, openLink, openExternal, lookupOn: lookupSetting, syncSoon, refreshLib: () => library(true) });
+async function openDiscoverSheet(tab = 'foryou') {
+  const D = await getDisc();
+  D.openDiscover(discCtx(), tab);
+}
+
 function bookSheet(id) {
   const b = S.books.get(id), t = h('input', { value: b.title, 'aria-label': 'Title' }), shelf = h('input', { value: b.shelf || '', placeholder: 'For example: Finance', 'aria-label': 'Shelf', maxLength: 40 }); shelf.setAttribute('list', 'shelfs');
   const names = h('datalist', { id: 'shelfs' }, ...[...new Set([...S.books.values()].map((x) => x.shelf).filter(Boolean))].map((x) => h('option', { value: x }))), risk = (unsaved(b) || !!b.drive.off || !b.drive.sha) && S.marksOf(id).some((m) => m.t !== 'bm'), wide = 'width:100%;margin-top:10px';
@@ -242,14 +260,25 @@ function bookSheet(id) {
     if (!del.dataset.sure) { del.dataset.sure = 1; del.classList.add('bad'); del.textContent = risk ? 'Some of your notes may NOT be in the file. Tap again to lose them' : b.drive.off === 'app' ? 'Tap again: deletes it, it is kept only in Nightstand' : 'Tap again: removes it here and on your other devices. The file stays'; return; }
     onClose = null; closeSheet(); const ql = queue(); if (ql.includes(id)) setQueue(ql.filter((x) => x !== id)); S.removeBook(id).then(() => library(true)); } }, 'Remove from library');
   const qBtn = h('button', { class: 'btn q', style: wide, onclick: () => { const ql = queue(), on = ql.includes(id); setQueue(on ? ql.filter((x) => x !== id) : [...ql, id]); qBtn.textContent = on ? 'Add to Up next' : 'Remove from Up next'; library(true); } }, inQueue(id) ? 'Remove from Up next' : 'Add to Up next');
-  sheet('Book', h('div', { class: 'lab' }, 'Title'), t, h('div', { class: 'lab' }, 'Shelf'), shelf, names, h('p', { class: 'dim' }, `${b.pages} pages, ${mb(b.size)}. ${driveNote(b)}`),
+  const isRealBook = !b.web && b.shelf !== 'Research papers';
+  const rt0 = Cloud.ratings()[id];
+  const ratText = (r) => r?.v ? `★ ${Number(r.v).toFixed(1)}${r.n ? ` (${Number(r.n).toLocaleString()} ratings)` : ''} · ${r.src || 'Open Library'}` : '';
+  const ratLine = isRealBook ? h('p', { class: 'dim', style: 'margin:6px 0 0', hidden: !rt0?.v }, ratText(rt0)) : null;
+  const grBtn = isRealBook ? h('button', { class: 'btn q', style: wide, onclick: () => openExternal('https://www.goodreads.com/search?q=' + encodeURIComponent(b.title)) }, 'See on Goodreads') : null;
+  sheet('Book', h('div', { class: 'lab' }, 'Title'), t, h('div', { class: 'lab' }, 'Shelf'), shelf, names, h('p', { class: 'dim' }, `${b.pages} pages, ${mb(b.size)}. ${driveNote(b)}`), ratLine,
     unsaved(b) && !['readonly', 'text'].includes(b.drive.off) ? h('button', { class: 'btn', style: 'width:100%', onclick: () => { closeSheet(); saveDrive(id, true); } }, 'Save in the file now') : null,
     b.drive.off === 'readonly' && File.cloud.connected() ? h('button', { class: 'btn', style: wide, onclick: () => { closeSheet(); copyToDrive(id); } }, 'Save a copy in my Drive') : null,
-    !b.web && b.shelf !== 'Research papers' ? h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); findRightName(id, true); } }, 'Find the right name') : null,
+    isRealBook ? h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); findRightName(id, true); } }, 'Find the right name') : null,
+    grBtn,
     qBtn,
-    b.web ? h('button', { class: 'btn q', style: wide, onclick: () => { File.web ? window.open(b.web, '_blank', 'noopener') : location.assign(b.web); } }, 'Open the web page') : null,
+    b.web ? h('button', { class: 'btn q', style: wide, onclick: () => openExternal(b.web) }, 'Open the web page') : null,
     b.done ? h('button', { class: 'btn q', style: wide, onclick: () => { Object.assign(b, { pos: { p: 1, o: 0 }, pct: 0, done: false, posAt: Date.now() }); S.save('books', id, b); closeSheet(); openBook(id); } }, 'Read again') : null,
     h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); backupSheet(id); } }, 'Earlier notes'), del);
+  if (isRealBook && !rt0 && lookupSetting() && navigator.onLine !== false) {
+    getDisc().then((D) => D.lookupRating(id, b, discCtx())).then((r) => {
+      if (r?.v && ratLine?.isConnected) { ratLine.textContent = ratText(r); ratLine.hidden = false; }
+    }).catch(() => {});
+  }
   onClose = () => {
     const v = t.value.trim() || b.title, f = shelf.value.trim();
     if (v !== b.title || f !== (b.shelf || '')) {
@@ -288,7 +317,9 @@ async function renameBook(id, newLabel) {
         library(true); syncSoon(); toast('Renamed to ' + label); return to;
       }
       b.drive.title = m.name || newFile; if (m.mod) b.drive.mod = m.mod;
-      await S.save('books', id, b); library(true); syncSoon(); toast('Renamed to ' + label); return id;
+      await S.save('books', id, b); library(true); syncSoon(); toast('Renamed to ' + label);
+      if (Object.keys(Cloud.wish()).length) getDisc().then((D) => D.matchWishOnImport(b, Cloud)).then((hit) => { if (hit) { library(true); syncSoon(); } }).catch(() => {});
+      return id;
     } catch (e) {
       await S.save('books', id, b); library(true); syncSoon(); toast(File.why({ code: 'norename' })); return id;
     }
@@ -342,10 +373,30 @@ const driveNote = (b) => `From ${b.site || (b.drive.place === 'this phone' ? 'th
 const folders = () => S.marks.get('cfg-folders')?.folders || [], setFolders = (f) => S.save('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: f });
 const idFor = (uri) => { let a = 5381, b = 52711; for (let i = 0; i < uri.length; i++) { const c = uri.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 ^ c) >>> 0; } return 'n-' + a.toString(36) + b.toString(36); };
 let fRunN = 0;
+function bgSection(reopen) {
+  const bg = bgState(); if (!bg) return [];
+  const out = [
+    h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { Native.bgSet(!bg.on); setTimeout(reopen, 150); } }, bg.on ? 'Keep running in the background: on' : 'Keep running in the background: off'),
+    h('p', { class: 'dim', style: 'font-size:13px;margin:6px 0 0' }, 'Keeps a small quiet notification and uses a little battery so your books stay in sync in the background.'),
+  ];
+  if (bg.on) {
+    if (!bg.notif) out.push(h('p', { class: 'dim', style: 'font-size:13px;margin:4px 0 0' }, 'Notification permission was refused — Android may hide the status and stop sync sooner.'));
+    if (!bg.battery) {
+      out.push(h('p', { class: 'dim', style: 'font-size:13px;margin:4px 0 0' }, 'Battery optimisation is still on — Android may pause background sync.'));
+      out.push(h('button', { class: 'chip', style: 'margin-top:6px', onclick: () => Native.bgBattery?.() }, 'Allow unrestricted battery'));
+    }
+    if (bg.samsung) out.push(h('p', { class: 'dim', style: 'font-size:13px;margin:4px 0 0' }, 'On Samsung, also add Nightstand to Battery → Background usage limits → Never sleeping apps.'));
+    if (bg.samsung || !bg.notif || !bg.battery) out.push(h('button', { class: 'chip', style: 'margin-top:6px', onclick: () => Native.bgSettings?.() }, 'Open app settings'));
+  }
+  return out;
+}
 function connectSheet() {
   if (!File.cloud.ready()) return setupSheet();
   sheet('Google Drive', h('p', {}, Cloud.state.at ? 'Your Google Drive sign-in has ended. Connect again to carry on syncing. Books you have opened still work.' : 'Connect once, then open any book or document in your Drive. Your place, notes and shelves stay the same on every device.'), h('p', { class: 'dim' }, 'Books you open from this device are copied into a folder called Nightstand in your Drive. Google asks you to allow access to your Drive files. Nightstand talks to Google directly; nothing goes to anyone else. Google may say the app is not verified, because it is your own app: choose Advanced, then continue.'),
-    h('button', { class: 'btn', style: 'width:100%;margin-top:8px', onclick: () => { closeSheet(); File.cloud.connect(); } }, 'Connect Google Drive'));
+    h('button', { class: 'btn', style: 'width:100%;margin-top:8px', onclick: () => { closeSheet(); File.cloud.connect(); } }, 'Connect Google Drive'),
+    h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: (e) => { const on = !lookupSetting(); lookupSetting(on); e.target.textContent = lookupText(); } }, lookupText()),
+    ...bgSection(connectSheet));
+  sheetKind = 'connect';
 }
 function setupSheet() { // only until a key is built in
   const i = h('input', { placeholder: '…apps.googleusercontent.com', 'aria-label': 'Google client ID', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, value: File.cloud.client() });
@@ -353,7 +404,8 @@ function setupSheet() { // only until a key is built in
 }
 const phoneText = () => phoneSync() ? 'Books from this device: go to Drive' : 'Books from this device: stay here';
 const lookupSetting = (v) => { if (v !== undefined) mem('ns-lookup', v ? 'yes' : 'no'); try { return localStorage.getItem('ns-lookup') !== 'no'; } catch { return true; } };
-const lookupText = () => lookupSetting() ? 'Online book name lookup: on' : 'Online book name lookup: off';
+const lookupText = () => lookupSetting() ? 'Online lookups (Discover, ratings, names): on' : 'Online lookups (Discover, ratings, names): off';
+const bgState = () => { try { return window.Native?.bgState ? JSON.parse(Native.bgState()) : null; } catch { return null; } };
 
 function deviceRows(withRemove) {
   const ds = Cloud.devices(), me = ds[Cloud.device] || { ...Cloud.deviceInfo(), seen: Date.now() };
@@ -382,9 +434,11 @@ function driveSheet() {
     h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => browseSheet() }, 'Browse my Drive'),
     h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: (e) => { const on = !phoneSync(); phoneSync(on ? 'yes' : 'no'); e.target.textContent = phoneText(); if (on) pushPhone(); } }, phoneText()),
     h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: (e) => { const on = !lookupSetting(); lookupSetting(on); e.target.textContent = lookupText(); } }, lookupText()),
+    ...bgSection(driveSheet),
     h('div', { class: 'lab' }, 'Devices'), ...rows,
     others.length ? h('p', { class: 'dim', style: 'font-size:13px' }, 'Removing a device from this list does not sign it out. To revoke access, remove Nightstand in your Google Account\'s security page.') : null,
     out);
+  sheetKind = 'drive';
 }
 /* any file in Drive: folders, shared files, newest files, or a search over everything */
 const VIEWS = [['my', 'My Drive'], ['shared', 'Shared with me'], ['recent', 'Recent']];
@@ -498,7 +552,7 @@ window.__signedIn = (bad) => { if (bad) return sheet('Google Drive', h('p', {}, 
 /* syncing: the library file, notes waiting to be saved, and what changed in Drive meanwhile */
 let sT2, looked = 0;
 const syncSoon = () => { clearTimeout(sT2); sT2 = setTimeout(() => syncNow(), 6000); }; S.ontouch = syncSoon;
-async function syncNow(all) { clearTimeout(sT2); if (!File.cloud.connected() || navigator.onLine === false) return false; const job = Cloud.sync(() => R.id, (n) => { if (!R.id) { if (n) library(true); else syncBar(); } else if (n) S.onchange('marks'); }); if (!R.id) $('#sync').textContent = 'Syncing…'; const ok = await job; if (ok) look(all); return ok; }
+async function syncNow(all, quietBg) { clearTimeout(sT2); if (!File.cloud.connected() || navigator.onLine === false) return false; let gotNews = 0; const job = Cloud.sync(() => R.id, (n) => { gotNews = n; if (!R.id) { if (n) library(true); else syncBar(); } else if (n) S.onchange('marks'); }); if (!R.id && !quietBg) $('#sync').textContent = 'Syncing…'; const ok = await job; if (ok && (!quietBg || gotNews > 0)) look(all); return ok; }
 async function look(now) { // changed and new files in Drive, at most every ten minutes
   if (!File.cloud.connected() || (!now && Date.now() - looked < 6e5)) return; looked = Date.now(); let changed = false;
   for (const [id, b] of [...S.books].filter(([, x]) => File.isDrive(x.drive?.uri)).sort((x, y) => (y[1].opened || 0) - (x[1].opened || 0)).slice(0, 15)) {
@@ -569,6 +623,7 @@ async function openFile(f, quiet) {
     await S.save0('books', id, { title, pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, shelf, auto: 1, nameKeep: old.nameKeep, metaAt: old.metaAt || Date.now(), opened: old.opened, mode: await slides(pdf) ? 'page' : 'book', ...(f.web ? { web: f.web, site: f.site } : {}), drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: File.isLocal(f.uri) ? 'app' : 'readonly' }) } });
     let back = 0; for (const [k, x] of was?.marks || []) { const o = S.marks.get(k); if (!o || (o.updated || 0) < (x.updated || 0)) { await S.save0('marks', k, x, true); back++; } } if (back) { const b = S.books.get(id); b.chg = Date.now() + 1; await S.save0('books', id, b, true); }
     pdf.destroy(); if (twin) await adopt(twin[0], id); if (onPhone(S.books.get(id) || {}) && phoneSync() && File.cloud.connected() && navigator.onLine !== false && quiet !== 'many') copyToDrive(id, true); /* into Drive right away, while it is being read */
+    if (Object.keys(Cloud.wish()).length) getDisc().then((D) => D.matchWishOnImport(S.books.get(id), Cloud)).then((hit) => { if (hit) { if (!R.id) library(true); syncSoon(); } }).catch(() => {});
     if (!quiet) {
       await openBook(id);
       const b = S.books.get(id);
@@ -626,7 +681,7 @@ async function copyToDrive(id, quiet) {
 async function adopt(from, to) {
   const o = S.books.get(from), n = S.books.get(to); if (!o || !n) return;
   for (const { id: k, ...m } of S.marksOf(from)) await S.save0('marks', k.includes(from) ? k.replace(from, to) : `${k}~${to.slice(-5)}`, { ...m, book: to });
-  Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, done: o.done, posAt: Date.now(), shelf: o.shelf, nameKeep: o.nameKeep, metaAt: Date.now(), opened: o.opened, mode: o.mode }); Cloud.moveRead(from, to);
+  Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, done: o.done, posAt: Date.now(), shelf: o.shelf, nameKeep: o.nameKeep, metaAt: Date.now(), opened: o.opened, mode: o.mode }); Cloud.moveRead(from, to); Cloud.moveRating(from, to);
   const ql = S.marks.get('cfg-queue')?.list; if (ql?.includes(from)) await setQueue(ql.map((x) => x === from ? to : x));
   if (S.marksOf(to).length) n.chg = Date.now() + 1; await S.save0('books', to, n);
   for (const k of ['ocr:', 'baks:']) { const v = await S.getFile(k + from); if (v && !await S.getFile(k + to)) await S.putFile(k + to, k === 'baks:' ? v.map((x) => ({ ...x, list: x.list.map((m) => ({ ...m, id: m.id.replace(from, to) })) })) : v); }
@@ -1187,7 +1242,7 @@ const sharp = (w, dpr, v) => Math.min(w * dpr / v.width, Math.sqrt(PIXELS / (v.w
 function lean(all) { // lets go of what can be made again: fonts and pictures of pages gone by, the page made ready ahead
   if (!R.pdf || R.x?.epub || (!all && Date.now() < turningUntil)) return; R.x.trim(R.pos.p, all ? 1 : SMALL ? 5 : 10); if (all) { R.readySec?.clear(); if (R.nextCv) { R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; } } if (!scanning) Promise.resolve().then(() => R.pdf?.cleanup()).catch(() => { /* a page is being drawn: next time */ });
 }
-window.__trim = () => lean(true);
+window.__trim = () => { lean(true); _disc?.then((D) => D.trimCovers()).catch(() => {}); };
 const orig = $('#orig'), stage = $('#stage'), cv = stage.querySelector('canvas'), svg = stage.querySelector('svg'); let rTask = null, pgRun = 0, preT = 0;
 async function showPage() {
   clearTimeout(preT);
@@ -1276,6 +1331,7 @@ const swipe = (e) => { if (!tp || drawing() || pinch) return; const dx = e.clien
 orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (tp && t && e.touches.length === 0) { const dx = t.clientX - tp.x, dy = t.clientY - tp.y; if (flat() && !drawing() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) { tp = null; turn(dx < 0 ? 1 : -1); } } });
 
 /* start: paint instant snapshot on frame 1 before IndexedDB opens, then hydrate seamlessly */
+$('#libDiscover').append(icon('discover')); $('#libDiscover').onclick = () => openDiscoverSheet();
 $('#libAa').append(icon('aa')); $('#libAa').onclick = aaSheet; display(false);
 $('#libStats').append(icon('chart')); $('#libStats').onclick = () => statsSheet(); $('#libNotes').append(icon('quote')); $('#libNotes').onclick = () => notesSheet();
 if (File.web) { $('#empty p').textContent = 'PDF, EPUB and more, from your Google Drive or this device. Your highlights and notes are saved inside the file in Drive.'; navigator.storage?.persist?.().catch(() => {}); if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); }
@@ -1297,7 +1353,7 @@ S.boot().then(() => {
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { if (R.id && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { Cloud.addMinute(day()); Cloud.noteRead(R.id, (e) => { e.m++; }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
-window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld };
+window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, openDiscoverSheet, discCtx, driveSheet, bookSheet };
 window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushJob = null, pushAgain = false;
@@ -1319,3 +1375,5 @@ setTimeout(pushAll, 4000); setTimeout(sortOld, 6000); setInterval(() => { if (!d
 addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } });
 window.__resume = () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } };
 window.__online = () => { setTimeout(pushAll, 1500); syncNow(); };
+window.__bgSync = () => { window.Native?.bgAck?.(); if (!File.cloud.connected() || navigator.onLine === false) return; syncNow(false, true); if ([...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); };
+window.__bgState = () => { if (!$('#sheet').hidden && (sheetKind === 'drive' || sheetKind === 'connect')) (sheetKind === 'drive' ? driveSheet : connectSheet)(); };

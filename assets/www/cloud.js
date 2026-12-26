@@ -30,6 +30,25 @@ export const readLog = () => ls('ns-read', {});
 export function noteRead(id, f) { const l = readLog(), m = l[device] ||= {}; f(m[id] ||= { m: 0 }); put('ns-read', l); }
 export function moveRead(from, to) { const l = readLog(), m = l[device], x = m?.[from]; if (!x) return; const y = m[to] ||= { m: 0 }; m[to] = { ...x, ...y, m: (x.m || 0) + (y.m || 0) }; delete m[from]; put('ns-read', l); }
 
+// synced Read later wish list (newest change wins, deletions are tombstones), dismissed recs, and cached book ratings
+export const wish = () => ls('ns-wish', {});
+export async function saveWish(id, item) {
+  const w = wish(), at = Math.max(Date.now(), (S.gone.get('wish/' + id) || 0) + 1);
+  w[id] = { ...item, id, updated: at }; put('ns-wish', w);
+  if (S.gone.delete('wish/' + id)) S.purge?.('gone', 'wish/' + id);
+  S.ontouch();
+}
+export async function removeWish(id) {
+  const w = wish(); delete w[id]; put('ns-wish', w);
+  if (known?.wish) delete known.wish[id];
+  await S.remove0('wish', id);
+}
+export const dismissed = () => ls('ns-dismiss', {});
+export function dismiss(key) { const d = dismissed(); d[key] = Date.now(); put('ns-dismiss', d); S.ontouch(); }
+export const ratings = () => ls('ns-ratings', {});
+export function setRating(bookId, data) { const r = ratings(); r[bookId] = { ...data, at: Date.now() }; put('ns-ratings', r); S.ontouch(); }
+export function moveRating(from, to) { const r = ratings(); if (!r[from]) return; if (!r[to] || (r[from].at || 0) > (r[to].at || 0)) r[to] = r[from]; delete r[from]; put('ns-ratings', r); }
+
 function build(outNow) {
   const o = { v: 1, books: {}, marks: {}, gone: Object.fromEntries(S.gone), days: days(), read: readLog(), devices: {} }, dead = (k, at) => (S.gone.get(k) || 0) >= at;
   for (const [id, b] of Object.entries(known.books || {})) if (!S.books.has(id) && !dead('books/' + id, stamp(b))) o.books[id] = b; // seen on another device only
@@ -39,6 +58,12 @@ function build(outNow) {
   const f = S.marks.get('cfg-folders'); o.folders = f ? { at: f.updated || 0, list: (f.folders || []).filter((x) => isDrive(x.uri)) } : known.folders;
   const cl = S.marks.get('cfg-colors'); if (cl || known.colors) o.colors = cl ? { at: cl.updated || 0, map: cl.map || {} } : known.colors;
   const qu = S.marks.get('cfg-queue'); if (qu || known.queue) o.queue = qu ? { at: qu.updated || 0, list: qu.list || [] } : known.queue;
+  const mw = {}; for (const [id, x] of Object.entries({ ...(known.wish || {}), ...wish() })) if (x && !dead('wish/' + id, x.updated || 0)) { const a = known.wish?.[id], b = wish()[id]; mw[id] = a && b ? ((b.updated || 0) >= (a.updated || 0) ? b : a) : (b || a); }
+  if (Object.keys(mw).length) o.wish = mw;
+  const md = { ...(known.dismissed || {}) }; for (const [k, at] of Object.entries(dismissed())) md[k] = Math.max(md[k] || 0, at || 0);
+  if (Object.keys(md).length) o.dismissed = md;
+  const mr = {}; for (const [id, x] of Object.entries({ ...(known.ratings || {}), ...ratings() })) if (x && o.books[id]) { const a = known.ratings?.[id], b = ratings()[id]; mr[id] = a && b ? ((b.at || 0) >= (a.at || 0) ? b : a) : (b || a); }
+  if (Object.keys(mr).length) o.ratings = mr;
   // devices map: never rewrite library.json solely for last-seen more often than every 15 minutes
   const merged = { ...(known.devices || {}), ...devices() };
   for (const [id, d] of Object.entries(merged)) if (id !== device && d && !dead('devices/' + id, d.seen || 0)) o.devices[id] = d;
@@ -54,6 +79,7 @@ async function merge(r, reading) {
   for (const [k, at] of Object.entries(r.gone || {})) {
     if ((S.gone.get(k) || 0) >= at) continue; const idx = k.indexOf('/'); if (idx < 0) continue; const c = k.slice(0, idx), id = k.slice(idx + 1);
     if (c === 'devices') { await S.remove0('devices', id, at); const ds = devices(); if (ds[id] && (ds[id].seen || 0) <= at) { delete ds[id]; put('ns-devices', ds); } continue; }
+    if (c === 'wish') { await S.remove0('wish', id, at); const ws = wish(); if (ws[id] && (ws[id].updated || 0) <= at) { delete ws[id]; put('ns-wish', ws); news++; } continue; }
     if (c !== 'books' && c !== 'marks') continue; const l = S[c].get(id);
     if (l && (c === 'books' ? stamp(l) : l.updated || 0) > at) continue; if (c === 'books' && l && (id === reading || (!l.drive?.off && (l.chg || 0) > (l.drive?.saved || 0)) || (l.drive?.off && S.marksOf(id).some((m) => (m.updated || 0) > at)))) { l.metaAt = Math.max(Date.now(), at + 1); await S.save0('books', id, l, true); news++; continue; } // open, or holding notes that are not in the file yet: it stays, on every device
     if (c === 'books' && l) { for (const m of S.marksOf(id)) await S.purge('marks', m.id); await S.forget(id); } await S.remove0(c, id, at); news++;
@@ -84,6 +110,32 @@ async function merge(r, reading) {
     for (const id of Object.keys(ds)) if (gone('devices/' + id, ds[id]?.seen || 0)) { delete ds[id]; delete known.devices[id]; }
     put('ns-devices', ds);
   }
+  if (r.wish) {
+    const ws = wish(); known.wish ||= {};
+    for (const [id, x] of Object.entries(r.wish)) {
+      if (!x || gone('wish/' + id, x.updated || 0)) continue;
+      const cur = ws[id];
+      if (!cur || (x.updated || 0) > (cur.updated || 0)) { ws[id] = x; news++; }
+      known.wish[id] = ws[id];
+    }
+    for (const id of Object.keys(ws)) if (gone('wish/' + id, ws[id]?.updated || 0)) { delete ws[id]; delete known.wish[id]; news++; }
+    put('ns-wish', ws);
+  }
+  if (r.dismissed) {
+    const dm = dismissed(); known.dismissed ||= {};
+    for (const [k, at] of Object.entries(r.dismissed)) { if ((at || 0) > (dm[k] || 0)) dm[k] = at; known.dismissed[k] = dm[k]; }
+    put('ns-dismiss', dm);
+  }
+  if (r.ratings) {
+    const rt = ratings(); known.ratings ||= {};
+    for (const [id, x] of Object.entries(r.ratings)) {
+      if (!x) continue;
+      const cur = rt[id];
+      if (!cur || (x.at || 0) > (cur.at || 0)) { rt[id] = x; news++; }
+      known.ratings[id] = rt[id];
+    }
+    put('ns-ratings', rt);
+  }
   known.folders = r.folders || known.folders; known.colors = r.colors || known.colors; known.queue = r.queue || known.queue; return news;
 }
 export const state = { at: ls('ns-synced', 0), err: null, busy: false };
@@ -102,7 +154,7 @@ export function sync(reading, changed, outNow = false) {
           const now = await G.shelf.find(); if (now.map((f) => f.md5Checksum).join() !== sum) continue; // another device wrote meanwhile: take that in first
           const w = await G.shelf.write(files[0]?.id, mine); for (const f of files.slice(1)) await G.shelf.drop(f.id); put('ns-shelf', w.sha);
         } else put('ns-shelf', sum);
-        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, devices: o.devices, text: mine };
+        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, text: mine };
         put('ns-devices', o.devices); await S.putFile('library', known); if (!again || outNow) break;
       }
       state.at = Date.now(); put('ns-synced', state.at); state.err = null; return true;

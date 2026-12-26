@@ -28,18 +28,20 @@ import org.json.*;
 /** Shows the reader (assets/www) and gives it Android's file access: pick, read, rename and overwrite PDFs in Drive, OneDrive or device storage. */
 public class MainActivity extends Activity {
   static final String HOST = "appassets.androidplatform.net", HOME = "https://" + HOST + "/index.html";
-  static final int PICK = 1, TREE = 2;
+  static final int PICK = 1, TREE = 2, REQ_NOTIF = 4;
   static final Object FILE = new Object(); // one reader or writer at a time, so a half-written PDF is never read
+  static volatile MainActivity active;
   WebView web; android.widget.FrameLayout root;
   final ExecutorService io = Executors.newSingleThreadExecutor();
   final Map<String, File> parts = new ConcurrentHashMap<>();
   android.net.ConnectivityManager.NetworkCallback net;
-  String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready, darkBars;
+  String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready, darkBars, hidden;
   int cutT, cutR, cutB, cutL; Drive drive;
   android.speech.tts.TextToSpeech tts; boolean ttsOk; String nextId, nextText; float nextRate;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
+    active = this; SyncService.pageChanged();
     int bg = getPreferences(MODE_PRIVATE).getInt("bg", Color.parseColor("#eceae4"));
     darkBars = getPreferences(MODE_PRIVATE).getBoolean("dark", false);
     web = new Page(this);
@@ -87,6 +89,7 @@ public class MainActivity extends Activity {
       try { // tell the reader when the internet is back, so waiting changes go out
         ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerDefaultNetworkCallback(net = new android.net.ConnectivityManager.NetworkCallback() { @Override public void onAvailable(android.net.Network n) { js("window.__online&&__online()"); } });
       } catch (RuntimeException e) { net = null; }
+      if (SyncService.isEnabled(this) && !SyncService.running) SyncService.startIfAllowed(this);
     });
   }
 
@@ -121,7 +124,33 @@ public class MainActivity extends Activity {
   /** Android is short of memory, or the app went to the background: let go of what can be made again, so Android does not close the book. */
   @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (ready && level >= 10) js("window.__trim&&__trim()"); }
   void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
-  @Override protected void onResume() { super.onResume(); hideBars(); if (root != null) root.post(this::hideBars); if (ready) js("window.__resume&&__resume()"); }
+  @Override protected void onResume() { super.onResume(); hidden = false; hideBars(); if (root != null) root.post(this::hideBars); if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
+  @Override protected void onPause() { hidden = true; super.onPause(); }
+  static void bgTick() { MainActivity a = active; if (a != null && !a.isDestroyed() && a.ready) a.js("window.__bgSync&&__bgSync()"); }
+  static void notifyBgState() { MainActivity a = active; if (a != null && !a.isDestroyed() && a.ready) a.js("window.__bgState&&__bgState()"); }
+  boolean notifOk() { return Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
+  boolean batteryOk() { try { android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE); return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()); } catch (RuntimeException e) { return false; } }
+  void askBatteryOnce() {
+    if (batteryOk() || SyncService.prefs(this).getBoolean("asked_batt", false)) return;
+    SyncService.prefs(this).edit().putBoolean("asked_batt", true).apply();
+    openBatteryPrompt();
+  }
+  void openBatteryPrompt() {
+    try { startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName()))); }
+    catch (RuntimeException e) { openAppSettings(); }
+  }
+  void openAppSettings() {
+    try { startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + getPackageName()))); }
+    catch (RuntimeException ignored) {}
+  }
+  @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
+    super.onRequestPermissionsResult(req, perms, res);
+    if (req == REQ_NOTIF && SyncService.isEnabled(this)) {
+      SyncService.startIfAllowed(this);
+      askBatteryOnce();
+      notifyBgState();
+    }
+  }
   @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { hideBars(); if (root != null) root.post(this::hideBars); } }
   @Override public void onConfigurationChanged(Configuration newConfig) { super.onConfigurationChanged(newConfig); hideBars(); if (root != null) root.post(this::hideBars); }
 
@@ -164,7 +193,7 @@ public class MainActivity extends Activity {
     }
     if (any) { setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); }
   }
-  @Override protected void onDestroy() { if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); }
+  @Override protected void onDestroy() { if (active == this) { active = null; SyncService.pageChanged(); } if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); }
   void connected(String token, String e) { note = e == null ? "" : e; sendViewed(); }
   void sendViewed() {
     if (!ready) return; if (note != null) { js("window.__signedIn(" + JSONObject.quote(note) + ")"); note = null; }
@@ -390,5 +419,38 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation") @JavascriptInterface public void bars(String color, boolean dark) { runOnUiThread(() -> { darkBars = dark; int c = Color.parseColor(color); web.setBackgroundColor(c); root.setBackgroundColor(c); getPreferences(MODE_PRIVATE).edit().putInt("bg", c).putBoolean("dark", dark).apply(); if (Build.VERSION.SDK_INT < 30) { getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); } hideBars(); }); }
     @JavascriptInterface public void share(String title, String text) { runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Share notes"))); }
     @JavascriptInterface public void copy(String text) { runOnUiThread(() -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nightstand", text))); }
+    @JavascriptInterface public String bgState() {
+      JSONObject o = new JSONObject();
+      try {
+        o.put("on", SyncService.isEnabled(MainActivity.this));
+        o.put("running", SyncService.running);
+        o.put("notif", notifOk());
+        o.put("battery", batteryOk());
+        o.put("samsung", Build.MANUFACTURER != null && Build.MANUFACTURER.toLowerCase(Locale.ROOT).contains("samsung"));
+        o.put("ticks", SyncService.delivered);
+      } catch (JSONException ignored) {}
+      return o.toString();
+    }
+    @JavascriptInterface public void bgSet(boolean on) {
+      runOnUiThread(() -> {
+        if (!on) { SyncService.stop(MainActivity.this); notifyBgState(); return; }
+        SyncService.setEnabled(MainActivity.this, true);
+        if (Build.VERSION.SDK_INT >= 33 && !notifOk()) {
+          requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIF);
+        } else {
+          SyncService.startIfAllowed(MainActivity.this);
+          askBatteryOnce();
+          notifyBgState();
+        }
+      });
+    }
+    @JavascriptInterface public void bgSettings() { runOnUiThread(MainActivity.this::openAppSettings); }
+    @JavascriptInterface public void bgBattery() { runOnUiThread(MainActivity.this::openBatteryPrompt); }
+    @JavascriptInterface public void bgAck() {
+      SyncService.delivered++;
+      if (hidden) SyncService.hiddenDelivered++;
+      SyncService.lastDeliveredAt = System.currentTimeMillis();
+      android.util.Log.i("NightstandSync", "delivered #" + SyncService.delivered + " hidden=" + hidden);
+    }
   }
 }

@@ -4,11 +4,11 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
-const PAGES = new Map(), P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
-const srv = createServer((q, r) => { if (q.url.startsWith('/_web')) { const g = PAGES.get(new URL(q.url, 'http://x').searchParams.get('u')); if (!g) { r.writeHead(404, { 'X-Err': 'web' }); return r.end(); } r.writeHead(200, { 'Content-Type': 'application/octet-stream', 'X-Url': g.url, 'X-Type': g.type }); return r.end(g.body); } const p = decodeURIComponent(q.url.split('?')[0]), f = root + (p === '/' ? '/index.html' : p); if (!existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': mime[f.split('.').pop()] || 'application/octet-stream' }); r.end(readFileSync(f)); }).listen(0); const HOME = `http://127.0.0.1:${srv.address().port}/`;
+const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
+const srv = createServer((q, r) => { if (q.url.startsWith('/_web')) { const u = new URL(q.url, 'http://x').searchParams.get('u'); webLog.push(u); let g = PAGES.get(u); if (!g) for (const [k, v] of PAGES) if (k.startsWith('re:') && new RegExp(k.slice(3)).test(u)) { g = v; break; } if (!g) { r.writeHead(404, { 'X-Err': 'web' }); return r.end(); } r.writeHead(g.status || 200, { 'Content-Type': 'application/octet-stream', 'X-Url': g.url || u, 'X-Type': g.type || 'application/json', ...(g.status >= 400 ? { 'X-Err': 'site' } : {}) }); return r.end(g.body); } const p = decodeURIComponent(q.url.split('?')[0]), f = root + (p === '/' ? '/index.html' : p); if (!existsSync(f)) { r.writeHead(404); return r.end(); } r.writeHead(200, { 'Content-Type': mime[f.split('.').pop()] || 'application/octet-stream' }); r.end(readFileSync(f)); }).listen(0); const HOME = `http://127.0.0.1:${srv.address().port}/`;
 /* ---- the pretend Drive ---- */
 const F = 'application/vnd.google-apps.folder', D = new Map(), ups = new Map(), log = []; let down = false, seq = 0, clock = Date.now(), limit = 0;
 const md5 = (b) => createHash('md5').update(b).digest('hex'), put = (o) => { const id = o.id || 'f' + ++seq; D.set(id, { id, parents: ['root'], edit: true, mod: clock += 1000, ...o }); return id; };
@@ -35,7 +35,7 @@ async function device(name, size = { width: 390, height: 800 }, signed = true) {
   const c = await br.newContext({ viewport: size, hasTouch: true, serviceWorkers: 'block' });
   if (process.env.SAFARI) await c.addInitScript(() => { const f = window.fetch; window.fetch = async (u, o) => f(u, o?.body instanceof Blob ? { ...o, body: await o.body.arrayBuffer() } : o); }); // Playwright cannot see a Blob being uploaded in WebKit; real Safari sends it
   if (signed) await c.addInitScript(() => { if (!localStorage.getItem('ns-token')) { localStorage.setItem('ns-token', JSON.stringify({ t: 'x', until: Date.now() + 9e6 })); localStorage.setItem('ns-linked', '1'); localStorage.setItem('ns-client', 'a.apps.googleusercontent.com'); localStorage.setItem('ns-tip', '1'); } });
-  await c.route(/googleapis\.com/, async (r) => { const q = r.request(); if (q.method() === 'OPTIONS') return down ? r.abort('internetdisconnected') : r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*,authorization', 'access-control-allow-methods': '*' } }); if (down) return r.abort('internetdisconnected'); r.fulfill(drive(q.method(), q.url(), q.postDataBuffer(), q.headers())); });
+  await c.route(/googleapis\.com/, async (r) => { const q = r.request(); if (q.url().startsWith(HOME)) return r.fallback(); if (q.method() === 'OPTIONS') return down ? r.abort('internetdisconnected') : r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*,authorization', 'access-control-allow-methods': '*' } }); if (down) return r.abort('internetdisconnected'); r.fulfill(drive(q.method(), q.url(), q.postDataBuffer(), q.headers())); });
   const p = await c.newPage(); p.on('pageerror', (e) => errs.push(name + ': ' + e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/404|429|Failed to load/.test(m.text())) errs.push(name + ' console: ' + m.text().slice(0, 300)); }); await p.goto(HOME); await p.waitForFunction(() => window.__ns?.S.booted); p.setDefaultTimeout(15000); return p;
 }
 const btn = (p, t) => p.locator('#sheet button', { hasText: t }).first(), idle = (p) => p.waitForFunction(() => { const s = __ns.S; return ![...s.books.values()].some((b) => (b.chg || 0) > b.drive.saved && !b.drive.off) && !__ns.Cloud.state.busy; }, null, { timeout: 20000 });
@@ -393,6 +393,195 @@ async speed() { // generous limits to catch big regressions without flaking on a
   check('relaunch straight back into last open book is fast', reopenMs < 3000, `reopen=${Math.round(reopenMs)}ms`);
   // tapping and turning while the saved page is shown and the book still loads must do no harm
   await a.waitForFunction(() => __ns.R.sec); await a.waitForTimeout(900); const hasty = await a.evaluate(async () => { const id = __ns.R.id, was = { ...__ns.R.pos }; __back(); while (__ns.R.id) __back(); await new Promise((r) => setTimeout(r, 300)); const p = __ns.openBook(id); let bad = ''; for (let i = 0; i < 3; i++) { try { await __ns.turn(1); } catch (e) { bad = String(e); } await new Promise((r) => setTimeout(r, 15)); } await p; await new Promise((r) => setTimeout(r, 600)); return { bad, id: __ns.R.id === id, sec: !!__ns.R.sec, p: __ns.R.pos.p, was: was.p, text: document.querySelector('#flow').textContent.length > 100 }; }); check('turning before the book is ready does no harm', !hasty.bad && hasty.id && hasty.sec && hasty.text && hasty.p >= hasty.was && hasty.p <= hasty.was + 2, JSON.stringify(hasty));
+},
+async discover() { // Discover: search, papers, synced Read later, For you, ratings, offline, hostile text, lookup switch off, sizes, zero startup cost
+  const png = readFileSync(root + '/icon-192.png');
+  // Stand-in responses on /_web
+  PAGES.set('re:^https://covers\\.openlibrary\\.org/', { type: 'image/png', body: png });
+  PAGES.set('re:^https://openlibrary\\.org/search\\.json\\?.*Intelligent', {
+    type: 'application/json',
+    body: Buffer.from(JSON.stringify({ docs: [
+      { key: '/works/OL1W', title: 'The Intelligent Investor', author_name: ['Benjamin Graham'], first_publish_year: 1949, cover_i: 36434, ratings_average: 4.32, ratings_count: 1840, number_of_pages_median: 640, subject: ['Finance', 'Value investing'], first_sentence: ['The classic text on value investing and margin of safety.'], ia: ['intelligentinv00grah'], public_scan_b: true },
+      { key: '/works/OL2W', title: 'Hostile <img src=x onerror=window.xss=1>', author_name: ['<script>window.xss=1</script>Evil Author'], first_publish_year: 1920, cover_i: 99, subject: ['<b>Finance</b>'] },
+    ] })),
+  });
+  PAGES.set('https://openlibrary.org/works/OL1W.json', {
+    type: 'application/json',
+    body: Buffer.from(JSON.stringify({ description: { value: 'Benjamin Graham teaches defensive and enterprising value investing with a margin of safety.' }, subjects: ['Finance', 'Value investing', 'Stocks'] })),
+  });
+  PAGES.set('https://openlibrary.org/works/OL2W.json', {
+    type: 'application/json',
+    body: Buffer.from(JSON.stringify({ description: '<script>window.xss=1</script>Safe plain text description' })),
+  });
+  PAGES.set('re:^https://www\\.googleapis\\.com/books/v1/volumes', {
+    type: 'application/json',
+    body: Buffer.from(JSON.stringify({ items: [{ volumeInfo: { title: 'Security Analysis', averageRating: 4.5, ratingsCount: 210, description: 'Google Books fallback description.' } }] })),
+  });
+  PAGES.set('re:^https://openlibrary\\.org/search\\.json', {
+    type: 'application/json',
+    body: Buffer.from(JSON.stringify({ docs: [
+      { key: '/works/OL10W', title: 'Security Analysis', author_name: ['Benjamin Graham'], first_publish_year: 1934, subject: ['Finance'] },
+      { key: '/works/OL11W', title: 'Margin of Safety', author_name: ['Seth Klarman'], first_publish_year: 1991, ratings_average: 4.6, ratings_count: 320, subject: ['Finance', 'Investing'] },
+      { key: '/works/OL12W', title: 'Common Stocks and Uncommon Profits', author_name: ['Philip Fisher'], first_publish_year: 1958, ratings_average: 4.4, ratings_count: 410, subject: ['Finance'] },
+      { key: '/works/OL13W', title: 'Graham Extra Book', author_name: ['Benjamin Graham'], first_publish_year: 1937, subject: ['Finance'] },
+      { key: '/works/OL14W', title: 'Graham Third Book', author_name: ['Benjamin Graham'], first_publish_year: 1940, subject: ['Finance'] },
+      { key: '/works/OL15W', title: 'Meditations', author_name: ['Marcus Aurelius'], first_publish_year: 180, ratings_average: 4.7, ratings_count: 5000, subject: ['Philosophy', 'Stoicism'], public_scan_b: true, ia: ['meditations00marc'] },
+    ] })),
+  });
+  PAGES.set('re:^https://export\\.arxiv\\.org/api/query', {
+    type: 'application/atom+xml',
+    body: Buffer.from(`<?xml version="1.0" encoding="UTF-8"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/1706.03762</id><title>Attention Is All You Need</title><summary>We propose a new simple network architecture, the Transformer.</summary><published>2017-06-12T00:00:00Z</published><author><name>Ashish Vaswani</name></author><link title="pdf" href="https://arxiv.org/pdf/1706.03762.pdf" type="application/pdf"/></entry></feed>`),
+  });
+  PAGES.set('re:^https://api\\.openalex\\.org/works', {
+    type: 'application/json',
+    body: Buffer.from(JSON.stringify({ results: [{
+      id: 'https://openalex.org/W1', title: 'Attention Is All You Need', publication_year: 2017, cited_by_count: 140000,
+      authorships: [{ author: { display_name: 'Ashish Vaswani' } }],
+      open_access: { is_oa: true, oa_url: 'https://arxiv.org/pdf/1706.03762.pdf' },
+      primary_location: { pdf_url: 'https://arxiv.org/pdf/1706.03762.pdf' },
+      abstract_inverted_index: { We: [0], propose: [1], Transformer: [2] },
+    }] })),
+  });
+  PAGES.set('https://arxiv.org/pdf/1706.03762.pdf', { url: 'https://arxiv.org/pdf/1706.03762.pdf', type: 'application/pdf', body: T('one.pdf') });
+
+  // 1. Launch time unchanged: zero /_web calls and discover.js not loaded at start
+  webLog.length = 0;
+  const a = await device('A'), b = await device('B');
+  const startScripts = await a.evaluate(() => performance.getEntriesByType('resource').map((x) => x.name));
+  check('no discover.js or online lookup calls at launch', webLog.length === 0 && !startScripts.some((x) => x.includes('discover.js')), JSON.stringify(webLog));
+
+  // Seed a Finance book on A so "For you" has reading history
+  await a.evaluate(async () => {
+    await __ns.S.save0('books', 'b-fin', { title: 'Security Analysis - Benjamin Graham', shelf: 'Finance', pages: 400, size: 1000, added: Date.now() - 864e5, opened: Date.now(), pct: 0.6, pos: { p: 10, o: 0 }, drive: { uri: 'drive:b-fin', title: 'Security Analysis.pdf', place: 'Google Drive', sha: 'x', saved: Date.now() } }, true);
+    __ns.Cloud.noteRead('b-fin', (e) => { e.m = 45; });
+  });
+
+  // 2. Open Discover -> For you recommendations with reasons, exclusions (owned book excluded, max 2/author)
+  await a.click('#libDiscover');
+  await a.waitForSelector('#sheet .d-card');
+  const fyText = await a.locator('#sheet').innerText(), fyTitles = await a.locator('#sheet .d-title').allInnerTexts();
+  check('For you shows recommendations with reason and excludes owned book', /Because you read/.test(fyText) && !fyTitles.includes('Security Analysis') && fyTitles.includes('Margin of Safety'), JSON.stringify(fyTitles));
+  const grahamCount = await a.locator('#sheet .d-card', { hasText: 'Benjamin Graham' }).count();
+  check('For you limits to at most 2 per author', grahamCount <= 2, `graham=${grahamCount}`);
+  // Dismiss ("Not for me") removes item and syncs to B
+  await a.locator('#sheet .d-card', { hasText: 'Margin of Safety' }).locator('button', { hasText: 'Not for me' }).click();
+  await a.waitForTimeout(150);
+  check('Not for me hides dismissed recommendation', !(await a.locator('#sheet').innerText()).includes('Margin of Safety'));
+
+  // 3. Search books online (Open Library + hostile text + details + Goodreads button + legal free copy)
+  await btn(a, 'Books').click();
+  await a.fill('[aria-label="Search books online"]', 'Intelligent Investor');
+  await btn(a, 'Search').click();
+  await a.waitForSelector('#sheet .d-card');
+  const srText = await a.locator('#sheet').innerText();
+  check('book search shows rating with Open Library source (never Goodreads)', srText.includes('4.3') && srText.includes('Open Library') && !srText.includes('4.3 · Goodreads'), srText.slice(0, 400));
+  check('hostile text in results is rendered as text and never executes', !await a.evaluate(() => !!window.xss) && srText.includes('<img src=x onerror=window.xss=1>'));
+  // Tap details
+  await a.locator('#sheet .d-open', { hasText: 'The Intelligent Investor' }).click();
+  await a.waitForSelector('#sheet button:has-text("See on Goodreads")');
+  const detText = await a.locator('#sheet').innerText();
+  check('book details shows full description, legal free copy, and Goodreads link', detText.includes('margin of safety') && detText.includes('Read free on Internet Archive') && detText.includes('See on Goodreads'), detText.slice(0, 500));
+
+  // 4. Read later synced between A & B, library line, deletion tombstone, older-version safety, auto-remove on import
+  await btn(a, 'Read later').click();
+  await a.waitForTimeout(150);
+  await a.evaluate(() => __back());
+  check('library shows Read later line when non-empty', !(await a.locator('#wishline').isHidden()) && (await a.locator('#wishline').innerText()).includes('The Intelligent Investor'));
+  await sync(a); await sync(b);
+  check('Read later syncs to second device', !(await b.locator('#wishline').isHidden()) && (await b.locator('#wishline').innerText()).includes('The Intelligent Investor'));
+  // Simulate an older app version writing library.json without `wish`: newer device must NOT lose its wish list!
+  const oldLib = lib(); delete oldLib.wish;
+  const lf = [...D.values()].find((f) => f.name === 'library.json'); lf.body = Buffer.from(JSON.stringify(oldLib)); lf.mod = clock += 1000;
+  await sync(a);
+  check('older app version writing library.json does not lose Read later', Object.keys(lib().wish || {}).length === 1 && !(await a.locator('#wishline').isHidden()));
+  // Delete on B -> tombstone removes on A
+  await b.click('#wishline'); await b.waitForSelector('#sheet .d-card');
+  await btn(b, 'Remove').click(); await b.waitForTimeout(150); await b.evaluate(() => __back());
+  await sync(b); await sync(a);
+  check('Read later deletion syncs via tombstone', await a.locator('#wishline').isHidden() && Object.keys(lib().gone || {}).some((k) => k.startsWith('wish/')));
+  // Auto-remove from Read later when a matching book is imported
+  await a.evaluate(async () => { await __ns.Cloud.saveWish('w-lamp', { kind: 'book', title: 'The Lamp Keeper', author: '' }); });
+  await open(a, 'Lamp.epub'); await shown(a); await back(a); await a.waitForTimeout(250);
+  check('importing a matching book auto-removes it from Read later', await a.evaluate(() => !__ns.Cloud.wish()['w-lamp']));
+
+  // 5. Research papers (arXiv + OpenAlex merged citations + Open the PDF here)
+  await a.click('#libDiscover'); await btn(a, 'Papers').click();
+  await a.fill('[aria-label="Search research papers"]', 'attention');
+  await btn(a, 'Search').click();
+  await a.waitForSelector('#sheet .d-card');
+  const pText = await a.locator('#sheet').innerText();
+  check('papers tab merges arXiv + OpenAlex with citations', pText.includes('Attention Is All You Need') && pText.includes('140,000 citations'), pText.slice(0, 400));
+  await a.locator('#sheet .d-open', { hasText: 'Attention Is All You Need' }).click();
+  await btn(a, 'Open the PDF here').click();
+  await shown(a);
+  check('Open the PDF here imports and opens the paper PDF', (await a.locator('#flow').innerText()).includes('Working capital'));
+  await back(a);
+
+  // 6. Own-book rating lookup (labelled right, Google Books fallback, shown under cover & in book sheet)
+  await a.evaluate(() => __ns.bookSheet('b-fin'));
+  await a.waitForFunction(() => document.querySelector('#sheet').innerText.includes('4.5'));
+  const bsText = await a.locator('#sheet').innerText();
+  check('own book sheet shows rating with source label and See on Goodreads', bsText.includes('4.5') && bsText.includes('Google Books') && bsText.includes('See on Goodreads'), bsText.slice(0, 400));
+  await a.evaluate(() => __back());
+  check('rating shown small under cover in library', (await a.locator('#grid').innerText()).includes('★ 4.5'));
+
+  // 7. Lookup switch OFF = zero network calls; offline shows cached lists
+  await a.evaluate(() => localStorage.setItem('ns-lookup', 'no'));
+  const nBefore = webLog.length;
+  await a.click('#libDiscover');
+  await btn(a, 'Books').click();
+  await a.fill('[aria-label="Search books online"]', 'Stoicism');
+  await btn(a, 'Search').click();
+  await a.waitForTimeout(200);
+  check('online lookup switch off sends nothing and explains plainly', webLog.length === nBefore && (await a.locator('#sheet').innerText()).includes('Online lookups are turned off'));
+  await a.evaluate(() => { __back(); localStorage.setItem('ns-lookup', 'yes'); });
+  // Offline mode shows cached recommendations
+  await a.evaluate(() => Object.defineProperty(navigator, 'onLine', { get: () => false, configurable: true }));
+  await a.click('#libDiscover');
+  await a.waitForTimeout(200);
+  const offText = await a.locator('#sheet').innerText();
+  check('offline Discover shows cached lists and plain offline message', offText.includes('Offline') && offText.includes('showing your saved lists'), offText.slice(0, 300));
+  await a.evaluate(() => { __back(); Object.defineProperty(navigator, 'onLine', { get: () => true, configurable: true }); });
+
+  // 8. Background sync UI & __bgSync checksum-only check
+  await a.evaluate(() => {
+    let on = false;
+    window.Native.bgState = () => JSON.stringify({ on, running: on, notif: false, battery: false, samsung: true, ticks: 0 });
+    window.Native.bgSet = (v) => { on = !!v; window.__bgState(); };
+    window.Native.bgAck = () => { window.__acked = (window.__acked || 0) + 1; };
+    __ns.driveSheet();
+  });
+  await btn(a, 'Keep running in the background: off').click();
+  await a.waitForTimeout(250);
+  const bgUi = await a.locator('#sheet').innerText();
+  check('Drive sheet shows background switch, refusal states, and Samsung hint', bgUi.includes('Keep running in the background: on') && bgUi.includes('Never sleeping apps') && bgUi.includes('Notification permission was refused') && bgUi.includes('Open app settings'), bgUi.slice(0, 500));
+  await a.evaluate(() => __back());
+  await sync(a);
+  const w0 = log.filter((l) => /^(PATCH|PUT|POST)/.test(l)).length;
+  await a.evaluate(() => window.__bgSync());
+  await a.waitForTimeout(300);
+  check('__bgSync acknowledges tick and writes nothing when checksum matches', await a.evaluate(() => window.__acked === 1) && log.filter((l) => /^(PATCH|PUT|POST)/.test(l)).length === w0);
+
+  // 9. Discover layout at all four exact sizes (no horizontal overflow, buttons >= 44px)
+  const cases = [
+    ['tab-land', { width: 1005, height: 600 }, 1.33],
+    ['tab-port', { width: 600, height: 1005 }, 1.33],
+    ['poco-port', { width: 393, height: 873 }, 2.75],
+    ['poco-land', { width: 873, height: 393 }, 2.75],
+  ];
+  for (const [tag, vp, dpr] of cases) {
+    const c = await br.newContext({ viewport: vp, deviceScaleFactor: dpr, hasTouch: true, serviceWorkers: 'block' });
+    await c.addInitScript(() => { localStorage.setItem('ns-token', JSON.stringify({ t: 'x', until: Date.now() + 9e6 })); localStorage.setItem('ns-linked', '1'); localStorage.setItem('ns-client', 'a.apps.googleusercontent.com'); localStorage.setItem('ns-tip', '1'); });
+    await c.route(/googleapis\.com/, async (r) => { const q = r.request(); if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } }); r.fulfill(drive(q.method(), q.url(), q.postDataBuffer(), q.headers())); });
+    const p = await c.newPage(); p.on('pageerror', (e) => errs.push('disc-' + tag + ': ' + e.message));
+    await p.goto(HOME); await p.waitForFunction(() => window.__ns?.S.booted);
+    await p.click('#libDiscover'); await p.waitForSelector('#sheet .d-card');
+    const over = await p.evaluate(() => document.querySelector('#sheet').scrollWidth > document.querySelector('#sheet').clientWidth + 1);
+    const small = await p.evaluate(() => [...document.querySelectorAll('#sheet button')].filter((x) => x.offsetParent).some((x) => { const r = x.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.width < 43 || r.height < 43); }));
+    await shot(p, `discover-${tag}`);
+    check(`discover ${tag}: no overflow and tap targets >= 44px`, !over && !small, `over=${over} small=${small}`);
+    await c.close();
+  }
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });

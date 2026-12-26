@@ -82,6 +82,43 @@ time.sleep(4); names = sh('ls /sdcard/Download/Books/Finance'); check('the real 
 sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(8); new = re.sub(r'\.pdf$', '', names.strip()); t = texts(new.split(' - ')[0]); shot('after-rename-restart'); check('the book is still there under its new name', len(new) > 3 and new.split(' - ')[0] in t); check('no made-up author in the name', new == 'Reading the Statements')
 
 tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', bool(re.search(r'\d+% read, \d+% left', t))); sh('input keyevent 4'); time.sleep(1)
+
+# background sync foreground service: turn on, hide for >5 min, prove service runs & tick reached hidden page, turn off & prove stop
+sh('pm grant in.prateek.nightstand android.permission.POST_NOTIFICATIONS')
+sh('dumpsys deviceidle whitelist +in.prateek.nightstand')
+tap('Connect Drive', 4); time.sleep(1); shot('bg-sheet')
+check('background sync switch shown', tap('Keep running in the background', 4))
+time.sleep(3); sh('input keyevent 4'); time.sleep(1)
+d_on = sh('dumpsys activity service in.prateek.nightstand/.SyncService')
+check('SyncService is running after turning switch on', 'running=true' in d_on)
+sh('input keyevent 3') # send app to background
+time.sleep(315) # wait past the 5-minute periodic Java tick
+d_hid = sh('dumpsys activity service in.prateek.nightstand/.SyncService')
+m_hid = re.search(r'hiddenDelivered=(\d+)', d_hid)
+check('SyncService stayed running and delivered a sync tick while hidden', 'running=true' in d_hid and bool(m_hid) and int(m_hid.group(1)) >= 1)
+sh('am start -n ' + A); time.sleep(3)
+tap('Connect Drive', 4); time.sleep(1); tap('Keep running in the background', 4); time.sleep(3); sh('input keyevent 4'); time.sleep(1)
+d_off = sh('dumpsys activity service in.prateek.nightstand/.SyncService')
+check('SyncService stopped after turning switch off', 'running=true' not in d_off)
+
+# Discover: opens and finds a book when Open Library is reachable (prints SKIPPED if Open Library itself is down)
+if tap('Discover', 4):
+    time.sleep(2); shot('discover')
+    if tap('Books', 4, exact=True):
+        sh('uiautomator dump /sdcard/u.xml'); m = re.search(r'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml'))
+        check('Discover has a search box', bool(m))
+        if m:
+            b = list(map(int, m.groups())); sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1)
+            sh('input text "Intelligent%sInvestor"'); time.sleep(1); tap('Search', 3, exact=True); time.sleep(8); shot('discover-search')
+            dt = texts()
+            if 'Could not reach' in dt or 'Offline' in dt:
+                print('CHECK Discover online search SKIPPED (Open Library unreachable)')
+            else:
+                check('Discover finds a book online', 'Graham' in dt or 'Investor' in dt)
+    sh('input keyevent 4'); time.sleep(1)
+else:
+    check('Discover button found', False)
+
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
 sh('am start -n ' + A); time.sleep(3); check('Drive button leads somewhere', tap('Open', exact=True) and tap('Connect Google Drive') and 'Google' in texts('Google')); shot('drive'); sh('input keyevent 4')
