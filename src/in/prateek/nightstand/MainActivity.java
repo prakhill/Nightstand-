@@ -39,11 +39,12 @@ public class MainActivity extends Activity {
   android.speech.tts.TextToSpeech tts; boolean ttsOk; String nextId, nextText; float nextRate;
 
   @Override protected void onCreate(Bundle b) {
-    super.onCreate(b); drive = new Drive(this);
-    File[] old = getCacheDir().listFiles((d, n) -> n.endsWith(".tmp")); if (old != null) for (File f : old) f.delete(); // left by a run that was cut short
+    super.onCreate(b);
+    int bg = getPreferences(MODE_PRIVATE).getInt("bg", Color.parseColor("#eceae4"));
+    darkBars = getPreferences(MODE_PRIVATE).getBoolean("dark", false);
     web = new Page(this);
-    web.setBackgroundColor(Color.parseColor("#eceae4"));
-    root = new android.widget.FrameLayout(this); root.setBackgroundColor(Color.parseColor("#eceae4")); root.addView(web); setContentView(root);
+    web.setBackgroundColor(bg);
+    root = new android.widget.FrameLayout(this); root.setBackgroundColor(bg); root.addView(web); setContentView(root);
     hideBars(); root.post(this::hideBars);
     root.setOnApplyWindowInsetsListener((v, in) -> { // full screen under the cutout; pad only for the keyboard and send cutout insets to CSS
       float d = Math.max(1f, getResources().getDisplayMetrics().density);
@@ -77,11 +78,16 @@ public class MainActivity extends Activity {
         return true;
       }
     });
-    try { // tell the reader when the internet is back, so waiting changes go out
-      ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerDefaultNetworkCallback(net = new android.net.ConnectivityManager.NetworkCallback() { @Override public void onAvailable(android.net.Network n) { js("window.__online&&__online()"); } });
-    } catch (RuntimeException e) { net = null; }
+    // Start loading the reader page before any non-essential setup (Drive prefs, network callback, tmp cleanup)
+    drive = new Drive(this);
     onNewIntent(getIntent());
     web.loadUrl(HOME);
+    io.execute(() -> { File[] old = getCacheDir().listFiles((d, n) -> n.endsWith(".tmp")); if (old != null) for (File f : old) f.delete(); });
+    root.post(() -> {
+      try { // tell the reader when the internet is back, so waiting changes go out
+        ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerDefaultNetworkCallback(net = new android.net.ConnectivityManager.NetworkCallback() { @Override public void onAvailable(android.net.Network n) { js("window.__online&&__online()"); } });
+      } catch (RuntimeException e) { net = null; }
+    });
   }
 
   /** Keeps status and navigation bars hidden from the first frame, after dialogs, pickers, rotation and the keyboard. */
@@ -381,7 +387,7 @@ public class MainActivity extends Activity {
     void spoke(String id, boolean ok) { js("window.__spoke&&__spoke(" + JSONObject.quote(id) + "," + ok + ")"); }
     @JavascriptInterface public void hush() { runOnUiThread(() -> { nextId = null; if (tts != null && ttsOk) tts.stop(); }); }
     @JavascriptInterface public void awake(boolean on) { runOnUiThread(() -> { if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }); }
-    @SuppressWarnings("deprecation") @JavascriptInterface public void bars(String color, boolean dark) { runOnUiThread(() -> { darkBars = dark; int c = Color.parseColor(color); web.setBackgroundColor(c); root.setBackgroundColor(c); if (Build.VERSION.SDK_INT < 30) { getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); } hideBars(); }); }
+    @SuppressWarnings("deprecation") @JavascriptInterface public void bars(String color, boolean dark) { runOnUiThread(() -> { darkBars = dark; int c = Color.parseColor(color); web.setBackgroundColor(c); root.setBackgroundColor(c); getPreferences(MODE_PRIVATE).edit().putInt("bg", c).putBoolean("dark", dark).apply(); if (Build.VERSION.SDK_INT < 30) { getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); } hideBars(); }); }
     @JavascriptInterface public void share(String title, String text) { runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Share notes"))); }
     @JavascriptInterface public void copy(String text) { runOnUiThread(() -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nightstand", text))); }
   }

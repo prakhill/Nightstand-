@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -277,7 +277,8 @@ async extras2() { // footnotes in place, synced highlight colour names, Up next 
   await sync(a); await sync(b);
   check('Up next and colour names sync to B', !(await b.locator('#upnext').isHidden()) && await b.evaluate(() => __ns.S.marks.get('cfg-colors')?.map?.y === 'Key idea'));
 },
-async names() { // Correct book names: messy names, wrong ISBN, offline, junk PDF info, article/paper skipped, collision, refused rename, changed URI, Drive rename sync, Keep
+async names() {
+  const N = await import('../assets/www/namer.js').catch(() => null); if (N) check('no made-up author', N.formatLabel('Reading the Statements', '(anonymous)') === 'Reading the Statements' && N.formatLabel('Meditations', 'Marcus Aurelius') === 'Meditations - Marcus Aurelius'); // Correct book names: messy names, wrong ISBN, offline, junk PDF info, article/paper skipped, collision, refused rename, changed URI, Drive rename sync, Keep
   const a = await device('A'), b = await device('B');
   // Stand-in Open Library responses on /_web
   PAGES.set('https://openlibrary.org/search.json?isbn=9780141439518&fields=title,author_name&limit=3', { url: 'https://openlibrary.org/search.json', type: 'application/json', body: Buffer.from(JSON.stringify({ docs: [{ title: 'Pride and Prejudice', author_name: ['Jane Austen'] }] })) });
@@ -353,6 +354,43 @@ async names() { // Correct book names: messy names, wrong ISBN, offline, junk PD
   });
   down = false;
   check('online lookup switch toggles off cleanly', offOk);
+},
+async speed() { // generous limits to catch big regressions without flaking on a slow CI runner
+  const a = await device('S');
+  await a.evaluate(async () => {
+    const db = await new Promise((ok) => { const r = indexedDB.open('nightstand', 1); r.onsuccess = () => ok(r.result); });
+    const tx = db.transaction('docs', 'readwrite'), ds = tx.objectStore('docs'), now = Date.now(), shelves = ['Finance', 'History', 'Science', 'Fiction', 'Maths'];
+    for (let i = 0; i < 300; i++) {
+      const id = 'sp' + i;
+      ds.put({ d: { title: `Speed Book ${i}`, pages: 200, size: 1e6, added: now - i * 1000, opened: i < 5 ? now - i * 500 : 0, pct: i < 2 ? 0.3 : 0, pos: { p: 1, o: 0 }, shelf: shelves[i % 5], auto: 1, drive: { uri: 'drive:' + id, title: `S${i}.pdf`, place: 'Google Drive', sha: 'x' + i, mod: now, saved: now } } }, 'books/' + id);
+      for (let m = 0; m < 3; m++) ds.put({ d: { t: 'hl', book: id, p: m + 1, o: 0, p2: m + 1, o2: 12, c: 'y', q: 'Quote ' + m, n: 'Note ' + i, at: now - i * 100, updated: now } }, `marks/sm-${id}-${m}`);
+    }
+    await new Promise((ok, no) => { tx.oncomplete = ok; tx.onerror = no; });
+    db.close();
+  });
+  let t0 = performance.now();
+  await a.reload({ waitUntil: 'domcontentloaded' });
+  await a.waitForFunction(() => document.querySelectorAll('#grid .bk').length >= 1 && window.__ns?.S.booted);
+  const bootMs = performance.now() - t0;
+  const initTiles = await a.locator('#grid .bk').count();
+  check('300-book library boots fast and windows tiles', bootMs < 4000 && initTiles <= 60, `boot=${Math.round(bootMs)}ms tiles=${initTiles}`);
+  t0 = performance.now(); await a.fill('#find', 'Speed Book 299'); await a.waitForFunction(() => document.querySelectorAll('#grid .bk').length === 1);
+  check('library search over 300 books finds off-window book fast', performance.now() - t0 < 1500);
+  await a.fill('#find', '');
+  t0 = performance.now(); await a.click('#libStats'); await a.waitForSelector('#sheet .tiles'); const stMs = performance.now() - t0; await a.evaluate(() => __back());
+  t0 = performance.now(); await a.click('#libNotes'); await a.waitForSelector('#sheet .it'); const ntMs = performance.now() - t0; await a.evaluate(() => __back());
+  check('stats and notes sheets open fast on 300 books / 900 marks', stMs < 2000 && ntMs < 2000, `stats=${Math.round(stMs)}ms notes=${Math.round(ntMs)}ms`);
+  // Open book, turn page, search, and relaunch straight into last book via snapshot
+  await open(a, 'Finance'); await btn(a, 'Deep').click(); await btn(a, 'One.pdf').click(); await shown(a);
+  t0 = performance.now(); await a.evaluate(() => __ns.turn(1)); await a.waitForFunction(() => document.querySelector('#wait').hidden);
+  check('page turn is fast', performance.now() - t0 < 1000);
+  // the quick search must find what the full one finds, also over the end of a line
+  const seek = await a.evaluate(async () => { const x = __ns.R.x, tight = (s) => s.toLowerCase().replace(/[\s\-\u00ad\u2010\u2011]+/g, ''); let bad = []; for (let p = 1; p <= Math.min(6, __ns.R.N); p++) { const full = (await x.raw(p)).text; x.rawC.delete(p); const fast = tight(await x.textOf(p)); for (const w of full.split(/\s+/)) if (!fast.includes(tight(w))) bad.push(w); } return bad; }); check('the quick search misses no word', !seek.length, seek.slice(0, 8).join());
+  await a.evaluate(() => { localStorage.setItem('ns-open', '1'); });
+  t0 = performance.now(); await a.reload({ waitUntil: 'domcontentloaded' });
+  await a.waitForFunction(() => !document.querySelector('#rd').hidden && document.querySelector('#wait').hidden && document.querySelector('#flow').textContent.includes('Working capital'));
+  const reopenMs = performance.now() - t0;
+  check('relaunch straight back into last open book is fast', reopenMs < 3000, `reopen=${Math.round(reopenMs)}ms`);
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });

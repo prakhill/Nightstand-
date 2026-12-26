@@ -50,8 +50,9 @@ sh('cmd connectivity airplane-mode disable'); check('underline button', tap('Und
 d = pdf(); check('underline saved inside the PDF', b'NightstandMarks' in d and b'/Underline' in d)
 
 # keyboard open & close in library search: bars must stay hidden after keyboard closes
-if tap('Search your library', 2):
-    time.sleep(2); sh('input text test'); time.sleep(1); sh('input keyevent 4'); time.sleep(2); sh('input keyevent 4'); time.sleep(2)
+sh('uiautomator dump /sdcard/u.xml'); m = re.search(r'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml')); check('search box in the library', bool(m))
+if m:
+    b = list(map(int, m.groups())); sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(2); shot('keyboard'); sh('input text on'); time.sleep(1); check('typing finds the book', 'Options for one' in texts()); sh('input keyevent 67 67'); time.sleep(1); sh('input keyevent 4'); time.sleep(2)
     check('full screen after keyboard', bars_hidden())
 
 # killed by Android while reading: comes back to the book, mark still there
@@ -78,10 +79,10 @@ tap('Open', exact=True); tap('A whole folder'); time.sleep(3); shot('folder-pick
 check('the badly named book is there', tap('Options for Two', 8)); check('it offers to find the name', tap('Find the right name', 6)); time.sleep(6); shot('rename-offer')
 if not tap('Rename', 6, exact=True): print('OFFER', texts()[:600])
 time.sleep(4); names = sh('ls /sdcard/Download/Books/Finance'); check('the real file has a new name', names.strip().endswith('.pdf') and 'Two.pdf' not in names); print('NAME', names.strip())
-sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(8); shot('after-rename-restart'); check('the book is still there under its new name', re.sub(r'\.pdf$', '', names.strip()).split(' - ')[0] in texts())
+sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(8); new = re.sub(r'\.pdf$', '', names.strip()); t = texts(new.split(' - ')[0]); shot('after-rename-restart'); check('the book is still there under its new name', len(new) > 3 and new.split(' - ')[0] in t); check('no made-up author in the name', 'anonymous' not in new.lower())
 
 tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', bool(re.search(r'\d+% read, \d+% left', t))); sh('input keyevent 4'); time.sleep(1)
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
-sh('input keyevent 4'); time.sleep(2); tap('Open', exact=True); tap('Connect Google Drive'); check('Drive button leads somewhere', 'Google' in texts()); shot('drive'); sh('input keyevent 4')
+sh('am start -n ' + A); time.sleep(3); check('Drive button leads somewhere', tap('Open', exact=True) and tap('Connect Google Drive') and 'Google' in texts('Google')); shot('drive'); sh('input keyevent 4')
 print('RESULT', 'PASS' if not fails else 'FAIL ' + ', '.join(fails)); sys.exit(1 if fails else 0)

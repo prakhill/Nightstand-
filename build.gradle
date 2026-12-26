@@ -8,6 +8,7 @@ android {
   sourceSets.main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; res.srcDirs = ['res']; assets.srcDirs = ['assets'] }
   signingConfigs { own { storeFile file(System.getenv('SIGNING_FILE') ?: 'no-key'); storePassword System.getenv('SIGNING_PASSWORD'); keyAlias 'app'; keyPassword System.getenv('SIGNING_PASSWORD') } }
   buildTypes { release { signingConfig signingConfigs.own; minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'keep.pro' } }
+  androidResources { noCompress += ['woff2'] } // already Brotli-compressed: stored uncompressed for instant mmap with zero APK bloat
   lint { checkReleaseBuilds false }
 }
 dependencies { implementation 'com.google.android.gms:play-services-auth:21.4.0' }

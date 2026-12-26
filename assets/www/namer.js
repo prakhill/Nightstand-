@@ -2,7 +2,7 @@
 // (a) inside the file (EPUB/PDF info, ISBN-10/13 in first/last pages), (b) cover/title page (or offline OCR), (c) Open Library free API.
 // Loaded only when needed. Books only: never articles, research papers, reports, bills or other documents.
 
-const JUNK = /^(microsoft\s+(word|powerpoint|excel)|untitled|document\d*|scan\d*|img[_ -]?\d+|adobe\s+|acrobat|pages|google\s+docs|calibre|latex|presentation|slide|book\d*|file\d*|new\s+doc|draft|output|export|print|converted|index|chapter\s*\d+|ch\d+|none|unknown|null|n\/a|\d+)$/i;
+const JUNK = /^(microsoft\s+(word|powerpoint|excel)|untitled|document\d*|scan\d*|img[_ -]?\d+|adobe\s+|acrobat|pages|google\s+docs|calibre|latex|presentation|slide|book\d*|file\d*|new\s+doc|draft|output|export|print|converted|index|chapter\s*\d+|ch\d+|none|[(\[\"']?(unknown|anonymous|unspecified)( author)?[)\]\"']?|author|user|owner|admin|administrator|null|n\/a|\d+)$/i;
 const NOT_BOOK = /\b(annual\s+report|quarterly\s+results|earnings\s+call|balance\s+sheet|income\s+statement|cash\s+flow\s+statement|bank\s+statement|account\s+statement|contract\s+note|tax\s+invoice|invoice|receipt|electricity\s+bill|water\s+bill|gas\s+bill|broadband\s+bill|mobile\s+bill|phone\s+bill|utility\s+bill|boarding\s+pass|e-?ticket|train\s+ticket|flight\s+ticket|payslip|salary\s+slip|form\s+16|itr|working\s+paper|arxiv|preprint|abstract|doi:|10\.\d{4,9}\/)\b/i;
 const MESSY = /(^|\b)(scan\d+|img[_-]?\d+|doc(ument)?\d*|untitled|final|copy|v\d+|z-?lib|libgen|oceanofpdf|pdfdrive|annas[-_ ]?archive|epub|pdf|ocr)(\b|$)|^[\d\s._-]+$|^[a-f0-9]{12,}$|__|_\d+\(\d+\)|\(\d+\)$|^97[89][\d-]{9,}/i;
 
@@ -113,7 +113,7 @@ function guessCoverPdf(rowsPages) {
 }
 
 export function formatLabel(title, author) {
-  const t = String(title || '').replace(/\s+/g, ' ').trim(), a = String(author || '').replace(/\s+/g, ' ').trim();
+  const t = String(title || '').replace(/\s+/g, ' ').trim(), a = cleanMeta(author);
   if (!t) return '';
   return a && !t.toLowerCase().includes(a.toLowerCase()) ? `${t} - ${a}` : t;
 }

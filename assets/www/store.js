@@ -13,14 +13,25 @@ const drop = async (s, k) => { mem[s].delete(k); if (idb) try { await io(s, 'rea
 const KEEP = 20;
 
 export const S = {
-  books: new Map(), marks: new Map(), gone: new Map(), booted: false, tight: false, onchange() {}, ontouch() {},
+  books: new Map(), marks: new Map(), gone: new Map(), booted: false, tight: false, onchange() {}, onbooks() {}, ontouch() {},
   id: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
   getFile: (k) => get('files', k), putFile: (k, v) => put('files', k, v), dropFile: (k) => drop('files', k),
   async boot() {
     await open();
     if (idb) try {
-      const [keys, vals] = await Promise.all([io('docs', 'readonly', (o) => o.getAllKeys()), io('docs', 'readonly', (o) => o.getAll())]);
-      keys.forEach((k, i) => { const [c, id] = k.split('/'), v = vals[i]; if (c === 'gone') this.gone.set(k.slice(5), v.at); else if (v.d) this[c]?.set(id, v.d); else drop('docs', k); });
+      // Load books, tombstones and tiny cfg marks first so the library renders before scanning thousands of highlights
+      const rb = IDBKeyRange.bound('books/', 'books/\uffff'), rg = IDBKeyRange.bound('gone/', 'gone/\uffff'), rc = IDBKeyRange.bound('marks/cfg-', 'marks/cfg-\uffff'), rm = IDBKeyRange.bound('marks/', 'marks/\uffff');
+      const [bk, bv, gk, gv, ck, cv] = await Promise.all([
+        io('docs', 'readonly', (o) => o.getAllKeys(rb)), io('docs', 'readonly', (o) => o.getAll(rb)),
+        io('docs', 'readonly', (o) => o.getAllKeys(rg)), io('docs', 'readonly', (o) => o.getAll(rg)),
+        io('docs', 'readonly', (o) => o.getAllKeys(rc)), io('docs', 'readonly', (o) => o.getAll(rc)),
+      ]);
+      bk.forEach((k, i) => { const v = bv[i]; if (v?.d) this.books.set(k.slice(6), v.d); else drop('docs', k); });
+      gk.forEach((k, i) => { const v = gv[i]; if (v) this.gone.set(k.slice(5), v.at); });
+      ck.forEach((k, i) => { const v = cv[i]; if (v?.d) this.marks.set(k.slice(6), v.d); });
+      this.onbooks();
+      const [mk, mv] = await Promise.all([io('docs', 'readonly', (o) => o.getAllKeys(rm)), io('docs', 'readonly', (o) => o.getAll(rm))]);
+      mk.forEach((k, i) => { const v = mv[i]; if (!v?.d) drop('docs', k); else if (!this.marks.has(k.slice(6))) this.marks.set(k.slice(6), v.d); });
     } catch { /* start empty */ }
     const old = Date.now() - 400 * 864e5; for (const [k, at] of this.gone) if (at < old) { this.gone.delete(k); drop('docs', 'gone/' + k); }
     this.booted = true; this.onchange();

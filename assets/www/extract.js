@@ -12,6 +12,14 @@ export class Extractor {
 
   // words found on a scanned page
   setScan(n, rows) { this.scans.set(n, rows); this.rawC.delete(n); this.secC.delete(this.secOf(n)); }
+  /** Fast plain text for whole-book search without geometric row/column layout work. */
+  async textOf(n) {
+    if (this.rawC.has(n)) return (await this.rawC.get(n)).text;
+    const sc = this.scans.get(n); if (sc) return sc.map((r) => r.t).join(' ');
+    const page = await this.pdf.getPage(n), tc = await page.getTextContent();
+    let out = ''; for (const it of tc.items) if (it.str) out += (out ? ' ' : '') + it.str;
+    return out;
+  }
   raw(n) {
     if (!this.rawC.has(n)) {
       this.rawC.set(n, this._raw(n).catch((e) => { this.rawC.delete(n); throw e; }));
@@ -97,7 +105,8 @@ export class Extractor {
     for (const p of pages) {
       const keep = p.rows.filter((r) => !(edge(p, r) && (seen.get(key(r)) >= 3 || /^[-–\s]*(page\s*)?(\d{1,4}|[ivxl]{1,6})(\s*(of|\/|\|)\s*\d+)?[-–\s]*$/i.test(r.t))));
       if (p.W > p.H * 1.05 || keep.reduce((s, r) => s + r.t.length, 0) < 40) { // slides and scans: show the page itself
-        flush(); prev = null; const f = await this.ink(p, 0, 0, p.W, p.H, true); if (f) blocks.push(f); continue; }
+        flush(); prev = null;
+        const f = await this.ink(p, 0, 0, p.W, p.H, true); if (f) blocks.push(f); continue; }
       const font = modeOf(keep.map((r) => [r.font, r.t.length]));
       const gaps = []; for (let i = 1; i < keep.length; i++) { const d = keep[i].y - keep[i - 1].y; if (keep[i].g === keep[i - 1].g && d > 2 && Math.abs(keep[i].size - body) < 1) gaps.push(d); }
       const lead = Math.min(pct(gaps, .4) || body * 1.3, body * 2.4);
