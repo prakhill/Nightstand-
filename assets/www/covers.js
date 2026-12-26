@@ -60,7 +60,8 @@ async function webJson(url) {
 
 async function webBlob(url) {
   const r = await fetch('/_web?u=' + encodeURIComponent(url) + '&max=350000').catch(() => null);
-  if (!r || !r.ok) return null;
+  if (!r || (!r.ok && (r.status >= 500 || r.headers.get('X-Err') === 'web'))) return undefined; // the connection dropped: that says nothing about the cover
+  if (!r.ok) return null;
   const bl = await r.blob();
   return bl && bl.size > 500 ? bl : null;
 }
@@ -174,9 +175,10 @@ export async function fetchCoverForBook(id, ctx) {
     return false;
   }
   if (b.coverMiss && Date.now() - b.coverMiss < RETRY_MS) return false;
-  const cands = await searchCandidates(b.title || '', b.author || '', b.isbn || '', 5, true);
-  for (const c of cands) {
-    const bl = await webBlob(c.url);
+  const tried = new Set(); let heard = 0, dropped = false;
+  for (const first of [true, false]) for (const c of await searchCandidates(b.title || '', b.author || '', b.isbn || '', 5, first).then((l) => { heard += l.heard; return l; })) { // the shop first; the libraries when its picture fails
+    if (tried.has(c.url)) continue; tried.add(c.url);
+    const bl = await webBlob(c.url); if (bl === undefined) dropped = true;
     const sc = await validateAndScale(bl);
     if (sc) {
       await S.putFile('cover:' + id, sc);
@@ -188,7 +190,7 @@ export async function fetchCoverForBook(id, ctx) {
       return true;
     }
   }
-  if (!cands.heard || (cands.length && navigator.onLine === false)) return false; // the internet went away: try again later
+  if (!heard || dropped || navigator.onLine === false) return false; // the internet went away: try again later
   b.coverMiss = Date.now();
   S.save('books', id, b);
   return false;
@@ -198,6 +200,7 @@ export async function fetchCoverForBook(id, ctx) {
 let idleTimer = null, idleBusy = false; const seenNow = new Set(); // each book is looked at once per start, so one that fails never holds up the rest
 export function startIdleCovers(ctx) {
   if (idleTimer) return;
+  addEventListener('online', () => seenNow.clear());
   const tick = async () => {
     if (idleBusy || document.hidden || ctx.R.id || !ctx.lookupOn() || navigator.onLine === false) return;
     idleBusy = true;

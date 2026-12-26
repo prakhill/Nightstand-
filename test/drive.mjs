@@ -142,6 +142,9 @@ async pen() { // a tablet with an S Pen
   check('letting go of memory keeps the page', await a.evaluate(async () => { await new Promise((r) => setTimeout(r, 1200)); __trim(); const left = __ns.R.x.rawC.size; await new Promise((r) => setTimeout(r, 300)); return left > 0 && left <= 3 && /Working capital/.test(document.querySelector('#flow').textContent); })); check('two pages side by side', await a.evaluate(() => getComputedStyle(document.querySelector('#flow')).getPropertyValue('--cw').replace('px', '') < 640)); await a.evaluate(() => document.querySelector('[data-m="page"]').click()); await a.waitForTimeout(900);
   const pen = async (pts, buttons = 1) => { const ev = (type, [x, y]) => d.send('Input.dispatchMouseEvent', { type, x, y, button: buttons & 2 ? 'right' : 'left', buttons, clickCount: 1, pointerType: 'pen' }); await ev('mousePressed', pts[0]); for (const p of pts.slice(1)) await ev('mouseMoved', p); await d.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: pts.at(-1)[0], y: pts.at(-1)[1], button: buttons & 2 ? 'right' : 'left', buttons: 0, clickCount: 1, pointerType: 'pen' }); await a.waitForTimeout(150); }, ink = () => a.evaluate(() => [...__ns.S.marks.values()].filter((m) => m.t === 'ink').reduce((n, m) => n + m.s.length, 0));
   await pen([[600, 300], [620, 310], [660, 330], [700, 340]]); check('the pen writes without choosing a tool', await ink() === 1); await pen([[600, 400], [640, 410], [700, 430]]); check('and goes on writing', await ink() === 2); await shot(a, '15-pen');
+  { const p0 = await a.evaluate(() => __ns.R.pos.p); const T = (type, pts) => d.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+    await T('touchStart', [[760, 450]]); for (const x of [700, 640]) await T('touchMove', [[x, 450]]); await T('touchStart', [[640, 450], [500, 450]]); await T('touchEnd', []); await a.waitForTimeout(500);
+    const r = await a.evaluate(() => [__ns.R.pos.p, document.querySelectorAll('.turn-layer,.turn-snap.on').length].join()); check('a second finger during a turn puts the page back', r === p0 + ',0', r); await a.evaluate(() => __ns.R.z > 1.05 || 0); }
   const page = () => a.evaluate(() => __ns.R.pos.p), was = await page(); await d.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 760, y: 450 }] }); for (const x of [700, 620, 540]) await d.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: 450 }] }); await d.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }); await a.waitForTimeout(700); check('a finger turns the page and leaves no ink', await page() === was + 1 && await ink() === 2, `${was} ${await page()} ${await ink()}`);
   await a.evaluate(() => document.querySelector('#scrub').onchange({ target: { value: 1 } })); await a.waitForTimeout(700); await pen([[640, 410], [645, 411]], 2); check('its button rubs out', await ink() === 1, String(await ink())); await back(a); await idle(a); check('the writing is saved in the PDF', D.get('one').body.includes('/Ink'));
 },
@@ -670,6 +673,13 @@ look: async () => {
   await a.waitForTimeout(300);
   check('cancelled drag stays on same page', await a.evaluate(() => window.__ns.R.page) === beforeDrag);
 
+  // a turn that is being put back stays back when something else interrupts it, and a new swipe starts from the right page
+  const back1 = await a.evaluate(async () => { const tm = await import('./turn.js'), v = document.querySelector('#view'), out = []; const c = tm.startTurn({ view: v, style: 'paper', dir: 1, front: document.createElement('div'), onCommit: () => out.push('commit'), onCancel: () => out.push('cancel') }); c.set(.2); c.abort(180); tm.finishNow(); await new Promise((r) => setTimeout(r, 60)); return out.join() + document.querySelectorAll('.turn-layer').length; });
+  check('an interrupted cancel stays cancelled', back1 === 'cancel0', back1);
+  const twice = await a.evaluate(async () => { const b = document.querySelector('#book'), ev = (t, x) => b.dispatchEvent(new PointerEvent(t, { pointerId: 1, isPrimary: true, clientX: x, clientY: 500, pointerType: 'touch' })), was = __ns.R.page; for (let i = 0; i < 2; i++) { ev('pointerdown', 340); ev('pointermove', 300); ev('pointermove', 90); ev('pointerup', 90); } await new Promise((r) => setTimeout(r, 420)); const got = __ns.R.page - was, at = Math.round(b.scrollLeft / __ns.R.W) - was, left = document.querySelectorAll('.turn-layer,.turn-snap.on').length; while (__ns.R.page > was) { __ns.turn(-1); __turnDone(); } return [got, at, left].join(); });
+  check('two quick swipes turn two pages', twice === '2,2,0', twice);
+  await a.waitForTimeout(100);
+
   // Text selection still works
   const selOk = await a.evaluate(() => {
     const sp = window.__ns.R.spans.find((s) => s._t && s._t.length > 20);
@@ -734,6 +744,10 @@ look: async () => {
     return { okAgree, badAgree, billSkip, artSkip };
   });
   check('real covers agreement & books-only filter', covRes.okAgree && !covRes.badAgree && covRes.billSkip && covRes.artSkip, JSON.stringify(covRes));
+
+  PAGES.set('re:itunes\\.apple\\.com', { body: JSON.stringify({ results: [{ trackId: 1, trackName: 'The Intelligent Investor', artistName: 'Benjamin Graham', artworkUrl100: 'https://is1.mzstatic.com/x/100x100bb.jpg' }] }) });
+  const lost = await a.evaluate(async () => { const real = fetch; window.fetch = (u, o) => String(u).includes('mzstatic') ? Promise.reject(new TypeError('gone')) : real(u, o); const b = __ns.S.books.get('look-book-1'); delete b.cover; delete b.coverMiss; const C = await __ns.getCov(); await C.fetchCoverForBook('look-book-1', __ns.covCtx()); window.fetch = real; return !b.coverMiss; });
+  check('a cover whose picture did not arrive is tried again later', lost && webLog.some((u) => /openlibrary/.test(u)));
 
   // Switch off online lookups -> 0 network requests
   const wBeforeOff = webLog.length;

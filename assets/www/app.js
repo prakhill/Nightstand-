@@ -1223,10 +1223,10 @@ async function turn(d) {
 }
 const twoUp = () => book.clientWidth > 900 && book.clientWidth > book.clientHeight;
 // Copies of the page on screen, made while it is being read, so that a turn starts at once
-let ready = null, readyT = 0;
+let ready = null, readyT = 0; const sigOf = (two) => [R.id, R.k, R.page, R.W, book.clientHeight, two, P.paper, P.font, P.size, P.lh, P.m, P.just].join(':');
 const dropReady = () => { if (ready) { ready.el.forEach((e) => Tmod.freeSnap(e)); ready = null; } };
 function sheets(d, st) {
-  const two = st === 'paper' && twoUp(), sig = R.id + ':' + R.k + ':' + R.page + ':' + R.W + ':' + two;
+  const two = st === 'paper' && twoUp(), sig = sigOf(two);
   let el; if (ready?.sig === sig) { el = ready.el; ready = null; } else { dropReady(); el = two ? ['left', 'right'].map((x) => Tmod.snapBook(book, flow, R.page, R.W, x)) : [Tmod.snapBook(book, flow, R.page, R.W, null)]; }
   if (two) return d > 0 ? { two, front: el[1], under: el[0] } : { two, front: el[0], under: el[1] };
   return d > 0 ? { front: el[0] } : { under: el[0], back: true };
@@ -1237,7 +1237,7 @@ function readySoon() {
     const tm = Tmod || await getTurn(), st = tm.effectiveStyle(P.turn);
     if (!R.id || R.mode !== 'book' || !R.W || st === 'none' || document.hidden) return; if (drag || tm.isTurning() || hasSel()) return readySoon();
     dropReady(); const two = st === 'paper' && twoUp();
-    ready = { sig: R.id + ':' + R.k + ':' + R.page + ':' + R.W + ':' + two, el: two ? ['left', 'right'].map((x) => tm.snapBook(book, flow, R.page, R.W, x)) : [tm.snapBook(book, flow, R.page, R.W, null)] };
+    ready = { sig: sigOf(two), el: two ? ['left', 'right'].map((x) => tm.snapBook(book, flow, R.page, R.W, x)) : [tm.snapBook(book, flow, R.page, R.W, null)] };
     $('#view').append(...ready.el);
   }, 420);
 }
@@ -1353,12 +1353,13 @@ book.addEventListener('pointermove', (e) => {
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
   if (!drag.on) {
     if (Math.abs(dx) > 9 && Math.abs(dx) > Math.abs(dy) && Date.now() - drag.t < 400) {
+      Tmod?.finishNow(); // a turn still on its way ends first, then this one starts from the page it left
       drag.on = true;
       const dir = dx < 0 ? 1 : -1;
       drag.dir = dir;
       const st = Tmod ? Tmod.effectiveStyle(P.turn) : 'none', from = R.page, to = from + dir;
       if (st !== 'none' && to >= 0 && to < R.pages) { // into another chapter it turns on letting go
-        Tmod.finishNow(); const o = sheets(dir, st); if (o.back) o.front = Tmod.snapBook(book, flow, to, R.W, null);
+        const o = sheets(dir, st); if (o.back) o.front = Tmod.snapBook(book, flow, to, R.W, null);
         snapping = Date.now() + 6e4; book.scrollLeft = to * R.W;
         const grabY = Math.max(0.05, Math.min(0.95, (e.clientY - book.getBoundingClientRect().top) / (book.clientHeight || 1)));
         drag.ctrl = Tmod.startTurn({ view: $('#view'), style: st, dir, ...o, grabY,
@@ -1699,7 +1700,9 @@ svg.addEventListener('pointerup', endS); svg.addEventListener('pointercancel', e
 /* pinch, swipe and tap on the original page */
 let pinch = null, tp = null, lastTap = 0, tapT;
 const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-orig.addEventListener('touchstart', (e) => { if (e.touches.length === 2 && !R.penOn) { if (R.stroke) { R.stroke = null; R.sEl?.remove(); } const r = stage.getBoundingClientRect(), mx = (box('ns-zoom') && (box('ns-zoom', null), orig.classList.remove('lock'), chrome()), (e.touches[0].clientX + e.touches[1].clientX) / 2), my = (e.touches[0].clientY + e.touches[1].clientY) / 2; pinch = { d: dist(e.touches), z: R.z, fx: (mx - r.left) / r.width, fy: (my - r.top) / r.height }; tp = null; } }, { passive: true });
+orig.addEventListener('touchstart', (e) => { if (e.touches.length === 2 && !R.penOn) { if (R.stroke) { R.stroke = null; R.sEl?.remove(); } const r = stage.getBoundingClientRect(), mx = (box('ns-zoom') && (box('ns-zoom', null), orig.classList.remove('lock'), chrome()), (e.touches[0].clientX + e.touches[1].clientX) / 2), my = (e.touches[0].clientY + e.touches[1].clientY) / 2; pinch = { d: dist(e.touches), z: R.z, fx: (mx - r.left) / r.width, fy: (my - r.top) / r.height }; tp?.ctrl?.cancel(); tp = null; } }, { passive: true });
+const dropSwipe = () => { const c = tp?.ctrl; tp = null; c?.abort(150); }; // Android took the finger away: the page goes back
+orig.addEventListener('touchcancel', dropSwipe); orig.addEventListener('pointercancel', (e) => { if (e.pointerType !== 'touch') dropSwipe(); });
 orig.addEventListener('touchmove', (e) => { if (hold) return e.preventDefault(); if (!pinch || e.touches.length !== 2) return; e.preventDefault(); zoomTo(pinch.z * dist(e.touches) / pinch.d, pinch.fx, pinch.fy, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
 orig.addEventListener('touchend', (e) => { if (pinch && !e.touches.length) { setTimeout(() => pinch = null, 50); showPage(); } });
 function zoomTo(z, fx, fy, cx, cy) { R.z = Math.max(1, Math.min(5, z)); size(); const r = stage.getBoundingClientRect(); orig.scrollLeft += r.left + fx * r.width - cx; orig.scrollTop += r.top + fy * r.height - cy; }
@@ -1713,10 +1716,10 @@ orig.addEventListener('pointermove', (e) => {
   if (Math.hypot(dx, dy) > 10) tp.moved = true;
   if (flat() && !tp.ctrl && Math.abs(dx) > 14 && Math.abs(dx) > 1.4 * Math.abs(dy)) {
     const dir = dx < 0 ? 1 : -1;
-    const p = R.pos.p + dir;
+    Tmod?.finishNow(); const p = R.pos.p + dir;
     const st = Tmod ? Tmod.effectiveStyle(P.turn) : 'none';
     if (st !== 'none' && dir > 0 && p <= R.N) { // back a page: that one must be drawn first, so it turns on letting go
-      tp.dir = dir; Tmod.finishNow(); const was = { ...R.pos }, front = Tmod.snapOrig(orig, stage, cv);
+      tp.dir = dir; const was = { ...R.pos }, front = Tmod.snapOrig(orig, stage, cv);
       const grabY = Math.max(0.05, Math.min(0.95, (e.clientY - orig.getBoundingClientRect().top) / (orig.clientHeight || 1)));
       tp.ctrl = Tmod.startTurn({ view: $('#view'), style: st, dir, front, grabY, onCommit: hapticTick, onCancel: () => { R.pos = was; return showPage(); } });
       R.pos = { p, o: 0 }; showPage(); // the next page is there under the fold

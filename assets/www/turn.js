@@ -16,7 +16,7 @@ export function finishNow() {
   if (!active) return;
   const a = active;
   active = null;
-  a.finish();
+  a.leaving ? a.cancel() : a.finish(); // one that was being put back stays back
 }
 
 const box = (left, width) => {
@@ -253,8 +253,8 @@ export function startTurn({ view, style, dir, two = false, front, under, back = 
   };
   const ctrl = {
     set(p) { if (!done) render(p); },
-    commit(ms = duration) { if (!done) animateTo(1, ms, finish); },
-    abort(ms = 180) { if (!done) animateTo(0, ms, cancel); },
+    commit(ms = duration) { this.leaving = false; if (!done) animateTo(1, ms, finish); },
+    abort(ms = 180) { this.leaving = true; if (!done) animateTo(0, ms, cancel); },
     finish, cancel,
     get progress() { return prog; },
   };
