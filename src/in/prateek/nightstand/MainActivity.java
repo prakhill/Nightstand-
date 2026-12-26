@@ -418,6 +418,12 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void awake(boolean on) { runOnUiThread(() -> { if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }); }
     @SuppressWarnings("deprecation") @JavascriptInterface public void bars(String color, boolean dark) { runOnUiThread(() -> { darkBars = dark; int c = Color.parseColor(color); web.setBackgroundColor(c); root.setBackgroundColor(c); getPreferences(MODE_PRIVATE).edit().putInt("bg", c).putBoolean("dark", dark).apply(); if (Build.VERSION.SDK_INT < 30) { getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); } hideBars(); }); }
     @JavascriptInterface public void share(String title, String text) { runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Share notes"))); }
+    @JavascriptInterface public void shareGemini(String title, String text) { runOnUiThread(() -> {
+      Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text);
+      Intent g = new Intent(i).setPackage("com.google.android.apps.bard");
+      if (g.resolveActivity(getPackageManager()) != null) startActivity(g);
+      else startActivity(Intent.createChooser(i, "Explain with"));
+    }); }
     @JavascriptInterface public void copy(String text) { runOnUiThread(() -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nightstand", text))); }
     @JavascriptInterface public String bgState() {
       JSONObject o = new JSONObject();

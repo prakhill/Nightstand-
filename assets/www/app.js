@@ -5,17 +5,20 @@ import { kind, openEpub, openText, notesIn, withNotes, booksIn } from './epub.js
 import * as Cloud from './cloud.js';
 
 // Lazy-loaded modules: keeps cold start fast on Helio G99 and Snapdragon 720G
-let _sorter, _dict, _ann, _art, _namer, _disc;
+let _sorter, _dict, _ann, _art, _namer, _disc, _turn, _cov, _und, Tmod = null;
 const getSorter = () => _sorter ||= import('./sorter.js');
 const getDict = () => _dict ||= Promise.all([import('./dict.js'), import('./finance.js')]);
 const getAnn = () => _ann ||= import('./annotate.js');
 const getArt = () => _art ||= import('./article.js');
 const getNamer = () => _namer ||= import('./namer.js');
 const getDisc = () => _disc ||= import('./discover.js');
+const getTurn = () => _turn ||= import('./turn.js').then((m) => (Tmod = m));
+const getCov = () => _cov ||= import('./covers.js');
+const getUnd = () => _und ||= import('./understand.js');
 
 const $ = (s) => document.querySelector(s), root = document.documentElement;
 const h = (tag, a = {}, ...kids) => { const e = document.createElement(tag); for (const k in a) k === 'class' ? e.className = a[k] : k.startsWith('on') ? e[k] = a[k] : k in e && k !== 'style' ? e[k] = a[k] : e.setAttribute(k, a[k]); e.append(...kids.filter((x) => x != null)); return e; };
-const I = { back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', chart: 'M5 20v-8M12 20V5M19 20v-5', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4', discover: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z' };
+const I = { back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', chart: 'M5 20v-8M12 20V5M19 20v-5', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4', discover: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z', bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.1 1.3 1.2 2.1h4.6c.1-.8.5-1.6 1.2-2.1A6 6 0 0 0 12 3z' };
 const icon = (n) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); p.setAttribute('d', I[n]); s.append(p); return s; };
 const ib = (n, label, f, cls = '') => h('button', { class: 'ic ' + cls, 'aria-label': label, title: label, onclick: f }, icon(n));
 let tt; const toast = (m) => { $('#toast').textContent = m; $('#toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('#toast').hidden = true, 3200); };
@@ -24,7 +27,8 @@ let tt; const toast = (m) => { $('#toast').textContent = m; $('#toast').hidden =
 const FONTS = { Literata: 'Literata,serif', Merriweather: 'Merriweather,serif', Lora: 'Lora,serif', Atkinson: '"Atkinson Hyperlegible",sans-serif', System: 'system-ui,sans-serif' };
 const PAPERS = { paper: ['Paper', '#eceae4', '#1d1c1a'], white: ['White', '#fff', '#141414'], sepia: ['Sepia', '#f1e4c8', '#46351f'], night: ['Night', '#1b1c1e', '#c9c6bf'], black: ['Black', '#000', '#b3b0a9'] };
 const smallScreen = Math.min(innerWidth, innerHeight) < 500;
-let P = { paper: matchMedia('(prefers-color-scheme:dark)').matches ? 'night' : 'paper', font: 'Literata', size: smallScreen ? 18 : 19, lh: 1.6, m: smallScreen ? 20 : 26, just: true, dim: 0, warm: 0 };
+let P = { paper: matchMedia('(prefers-color-scheme:dark)').matches ? 'night' : 'paper', font: 'Literata', size: smallScreen ? 18 : 19, lh: 1.6, m: smallScreen ? 20 : 26, just: true, dim: 0, warm: 0, turn: 'paper', haptic: true };
+const hapticTick = () => { if (P.haptic && !matchMedia('(prefers-reduced-motion:reduce)').matches) try { navigator.vibrate?.(8); } catch { /* fine */ } };
 try { P = { ...P, ...JSON.parse(localStorage.getItem('ns-display') || '{}') }; } catch { /* defaults */ }
 function display(save) {
   root.dataset.paper = P.paper; const s = root.style;
@@ -41,8 +45,34 @@ window.__insets = (t, r, b, l) => {
 /* ---------- sheets ---------- */
 let onClose = null, sheetKind = '';
 let opened = 0;
-function sheet(title, ...kids) { closeSheet(); opened = Date.now(); $('#sheet').replaceChildren(h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), ib('x', 'Close', closeSheet)), ...kids.filter(Boolean)); $('#sheet').hidden = $('#back').hidden = false; $('#sheet').scrollTop = 0; }
-function closeSheet() { const f = onClose; onClose = null; sheetKind = ''; $('#sheet').hidden = $('#back').hidden = true; $('#sheet').classList.remove('full'); f?.(); }
+function sheet(title, ...kids) {
+  closeSheet(); opened = Date.now();
+  const sh = $('#sheet');
+  sh.style.transform = '';
+  sh.replaceChildren(h('div', { class: 'grab', 'aria-hidden': 'true' }), h('div', { class: 'row' }, h('h2', { class: 'grow' }, title), ib('x', 'Close', closeSheet)), ...kids.filter(Boolean));
+  sh.hidden = $('#back').hidden = false; sh.scrollTop = 0; $('#lib').inert = true; // nothing behind an open sheet can be reached
+}
+function closeSheet() { const f = onClose; onClose = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; $('#lib').inert = false; sh.classList.remove('full'); f?.(); }
+// Pull down to close bottom sheet
+let shDrag = null;
+$('#sheet').addEventListener('pointerdown', (e) => {
+  const sh = $('#sheet');
+  if (sh.classList.contains('full') || sh.scrollTop > 2 || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return;
+  shDrag = { y: e.clientY, dy: 0, id: e.pointerId };
+});
+$('#sheet').addEventListener('pointermove', (e) => {
+  if (!shDrag || e.pointerId !== shDrag.id) return;
+  const dy = e.clientY - shDrag.y;
+  if (dy > 8 && $('#sheet').scrollTop <= 0) { shDrag.dy = dy; $('#sheet').style.transform = `translate3d(0,${dy}px,0)`; }
+});
+const shEnd = (e) => {
+  if (!shDrag || e.pointerId !== shDrag.id) return;
+  const dy = shDrag.dy; shDrag = null;
+  if (dy > 85) closeSheet();
+  else $('#sheet').style.transform = '';
+};
+$('#sheet').addEventListener('pointerup', shEnd);
+$('#sheet').addEventListener('pointercancel', shEnd);
 $('#back').onclick = () => { if (Date.now() - opened > 450) closeSheet(); }; // not the tap that opened it
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
@@ -59,7 +89,9 @@ function aaSheet() {
     lab('Font'), chips('font', Object.keys(FONTS).map((f) => [f, f, `font-family:${FONTS[f]}`])),
     lab('Line spacing'), chips('lh', [[1.4, 'Tight'], [1.6, 'Normal'], [1.85, 'Loose']]),
     lab('Margins'), chips('m', [[16, 'Narrow'], [26, 'Normal'], [42, 'Wide']]),
-    lab('Edges'), chips('just', [[true, 'Justified'], [false, 'Ragged right']]));
+    lab('Edges'), chips('just', [[true, 'Justified'], [false, 'Ragged right']]),
+    lab('Page turn'), chips('turn', [['paper', 'Paper'], ['slide', 'Slide'], ['none', 'None']], false),
+    lab('Haptic tick on page turn'), chips('haptic', [[true, 'On'], [false, 'Off']], false));
 }
 
 /* ---------- PDF engine ---------- */
@@ -105,19 +137,73 @@ const covers = new Map();
 const covObs = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((es) => {
   for (const e of es) if (e.isIntersecting) { covObs.unobserve(e.target); const id = e.target.dataset.cid; if (id) loadCover(id, e.target); }
 }, { rootMargin: '300px' }) : null;
+const CLOTH = [
+  ['#243b53', '#f0f4f8'], ['#2d4a3e', '#eef5f0'], ['#5c2a2e', '#f9ecec'], ['#6b4f2a', '#faf3e6'], ['#334155', '#f1f5f9'],
+  ['#4a3254', '#f6eef9'], ['#6e3b2e', '#fbf0ec'], ['#1f4e52', '#eaf5f5'], ['#3b3a36', '#f4f3ef'], ['#434f2c', '#f2f5eb'],
+];
+function hashStr(s) { let x = 2166136261; for (let i = 0; i < s.length; i++) x = Math.imul(x ^ s.charCodeAt(i), 16777619); return x >>> 0; }
+function splitTitleAuthor(b) {
+  const t = String(b?.title || 'Untitled').trim();
+  if (b?.author) return [t, String(b.author).trim()];
+  const m = t.match(/^(.+?)\s+[—–-]\s+([A-Z][\w .'-]{2,40})$/);
+  return m ? [m[1].trim(), m[2].trim()] : [t, b?.shelf || ''];
+}
+function madeCoverEl(b) {
+  const [title, author] = splitTitleAuthor(b);
+  const [bg, ink] = CLOTH[hashStr(title + '|' + author) % CLOTH.length];
+  return h('div', { class: 'made', style: `background:${bg};color:${ink}` },
+    h('div', { class: 'mt' }, title),
+    author ? h('div', { class: 'ma' }, author) : null);
+}
 async function loadCover(id, box) {
+  const b = S.books.get(id);
+  if (b?.cover?.mode === 'made') return;
   if (!covers.has(id)) covers.set(id, (async () => { const f = await S.getFile('cover:' + id); return f ? URL.createObjectURL(f) : null; })());
-  const u = await covers.get(id); if (u && box.isConnected) box.replaceChildren(h('img', { src: u, alt: '', decoding: 'async' })); else if (!u) covers.delete(id);
+  const u = await covers.get(id);
+  if (u && box.isConnected) {
+    const prog = box.querySelector('.prog');
+    box.replaceChildren(h('img', { src: u, alt: '', decoding: 'async' }), prog || null);
+  } else if (!u) covers.delete(id);
 }
 function cover(id, box, eager) {
-  const b = S.books.get(id); box.replaceChildren(h('span', {}, b?.title || ''));
+  const b = S.books.get(id);
+  const pct = b && (b.opened || b.pct || b.done) ? pctOf(b) : 0;
+  const prog = pct > 0 ? h('span', { class: 'prog' }, h('i', { style: `width:${pct}%` })) : null;
+  box.replaceChildren(madeCoverEl(b), prog);
+  if (b?.cover?.mode === 'made') return;
   if (eager || !covObs) loadCover(id, box); else { box.dataset.cid = id; covObs.observe(box); }
 }
-async function makeCover(id, pdf) {
-  if (pdf.epub) { if (pdf.cover) { await S.putFile('cover:' + id, new Blob([await pdf.cover.arrayBuffer()])); covers.delete(id); } return; }
+const covCtx = () => ({ S, R, h, sheet, closeSheet, toast, lookupOn: lookupSetting, covers, library, madeCoverEl, makeOwnCover: async (id, force) => { const f = await S.file(id).catch(() => null); if (!f) return; const pdf = await openPdf(f, true).catch(() => null); if (!pdf) return; try { await makeCover(id, pdf, force); } finally { pdf.destroy?.(); } } });
+async function makeCover(id, pdf, forceOwn = false) {
+  const b = S.books.get(id);
+  if (!forceOwn && b?.cover?.manual) return;
+  if (pdf.epub) {
+    if (pdf.cover) {
+      await S.putFile('cover:' + id, new Blob([await pdf.cover.arrayBuffer()]));
+      covers.delete(id);
+      if (b && !b.cover?.manual) { b.cover = { mode: 'own', at: Date.now() }; S.save('books', id, b); }
+    } else if (b && !b.cover?.manual) {
+      getCov().then((C) => C.fetchCoverForBook(id, covCtx())).catch(() => {});
+    }
+    return;
+  }
   const pg = await pdf.getPage(1), v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: 360 / v0.width }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
   await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
-  const bl = await new Promise((r) => c.toBlob(r, 'image/jpeg', .82)); c.width = c.height = 0; await S.putFile('cover:' + id, bl); covers.delete(id);
+  let keepOwn = forceOwn;
+  if (!keepOwn && b && !b.web && b.shelf !== 'Research papers') {
+    const tc = await pg.getTextContent().catch(() => null);
+    const textLen = tc ? tc.items.reduce((s, it) => s + (it.str?.length || 0), 0) : 0;
+    const C = await getCov();
+    keepOwn = C.looksLikeCover(c, textLen);
+  } else keepOwn = true;
+  if (keepOwn) {
+    const bl = await new Promise((r) => c.toBlob(r, 'image/jpeg', .82)); c.width = c.height = 0;
+    await S.putFile('cover:' + id, bl); covers.delete(id);
+    if (b && !b.cover?.manual) { b.cover = { mode: 'own', at: Date.now() }; S.save('books', id, b); }
+  } else {
+    c.width = c.height = 0;
+    getCov().then((C) => C.fetchCoverForBook(id, covCtx())).catch(() => {});
+  }
 }
 const mb = (n) => n < 1e5 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB', pctOf = (b) => b.done ? 100 : Math.floor((b.pct || 0) * 100);
 const ago = (t) => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }); };
@@ -125,8 +211,8 @@ const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 function reading() { // minutes today and days in a row, over all devices
   const sum = {}; for (const m of Object.values(Cloud.days())) for (const [k, n] of Object.entries(m)) sum[k] = (sum[k] || 0) + n; const d = new Date(); let row = 0; if (!sum[day(d)]) d.setDate(d.getDate() - 1); while (sum[day(d)]) { row++; d.setDate(d.getDate() - 1); } return { today: sum[day()] || 0, row };
 }
-const LV = { sort: 'opened', shelf: '', q: '' }; try { Object.assign(LV, JSON.parse(localStorage.getItem('ns-view') || '{}'), { q: '' }); } catch { /* defaults */ }
-const setLV = (k, v) => { LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, shelf: LV.shelf })); library(true); };
+const LV = { sort: 'opened', shelf: '', q: '', view: 'covers' }; try { Object.assign(LV, JSON.parse(localStorage.getItem('ns-view') || '{}'), { q: '' }); } catch { /* defaults */ }
+const setLV = (k, v) => { LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, shelf: LV.shelf, view: LV.view })); library(true); };
 let feed = [], libSig = '', bookRev = 0, pendingOpen = null, snapLibT = 0, gridMore = null; // new files in your Drive folders, not opened yet
 const PAGE_TILES = 48;
 const gridObs = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((es) => {
@@ -189,7 +275,7 @@ function syncBar() {
 function library(force) {
   syncBar();
   const qList = queue(), t = reading(), wList = Object.values(Cloud.wish()).sort((a, b) => (b.updated || 0) - (a.updated || 0)), rtMap = Cloud.ratings();
-  const sig = `${LV.sort}|${LV.shelf}|${LV.q}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
+  const sig = `${LV.sort}|${LV.shelf}|${LV.q}|${LV.view}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
   if (!force && sig === libSig) return;
   libSig = sig;
   const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
@@ -197,7 +283,7 @@ function library(force) {
   if (first) {
     const [id, b] = first, cv = h('div', { class: 'cv' }), bar = h('i'); bar.style.width = pctOf(b) + '%';
     $('#now').replaceChildren(cv, h('span', {}, h('span', { class: 'dim' }, 'Continue reading'), h('b', {}, b.title), h('div', { class: 'bar' }, bar), h('span', { class: 'dim' }, `${pctOf(b)}%, page ${b.pos?.p || 1} of ${b.pages}`), t.today || t.row ? h('span', { class: 'dim', style: 'display:block;margin-top:4px' }, `${t.today} min today${t.row > 1 ? `, ${t.row} days in a row` : ''}`) : null));
-    $('#now').onclick = () => openBook(id); cover(id, cv, true);
+    $('#now').onclick = () => openBook(id, null, false, cv); cover(id, cv, true);
   }
   $('#upnext').hidden = !qList.length;
   if (qList.length) $('#upnext').replaceChildren(h('h2', {}, 'Up next'), h('div', { class: 'row' }, ...qList.map((id) => h('button', { class: 'chip', onclick: () => openBook(id) }, S.books.get(id).title))));
@@ -208,6 +294,8 @@ function library(force) {
   }
   const shelves = [...new Set(list.map(([, b]) => b.shelf).filter(Boolean))].sort((a, b) => a.localeCompare(b)); if (LV.shelf && !shelves.includes(LV.shelf)) LV.shelf = '';
   $('#tools').hidden = !list.length; $('#sort').value = LV.sort; $('#shelves').hidden = !shelves.length;
+  document.querySelectorAll('#viewTog button').forEach((x) => x.classList.toggle('on', x.dataset.v === LV.view));
+  $('#grid').classList.toggle('shelf', LV.view === 'shelf');
   $('#shelves').replaceChildren(...['', ...shelves].map((x) => h('button', { class: 'chip' + (LV.shelf === x ? ' on' : ''), onclick: () => setLV('shelf', x) }, x || 'All')));
   const q = LV.q.toLowerCase(), by = { opened: () => 0, title: (a, b) => a[1].title.localeCompare(b[1].title, undefined, { numeric: true }), added: (a, b) => b[1].added - a[1].added, left: (a, b) => (pctOf(a[1]) === 100) - (pctOf(b[1]) === 100) || pctOf(b[1]) - pctOf(a[1]) }[LV.sort] || (() => 0);
   const shown = list.filter(([, b]) => (!LV.shelf || b.shelf === LV.shelf) && (!q || `${b.title} ${b.shelf || ''}`.toLowerCase().includes(q))).sort(by);
@@ -216,7 +304,7 @@ function library(force) {
     const baseNote = saving.has(id) ? 'Saving…' : b.missing ? 'Not in Drive any more' : !b.drive?.sha ? 'Not downloaded yet' : unsaved(b) && !b.drive.off ? 'Waiting to save' : b.opened || b.pct ? pctOf(b) + '%' : 'New';
     const rt = rtMap[id];
     const note = rt?.v ? `${baseNote} · ★ ${Number(rt.v).toFixed(1)}` : baseNote;
-    return h('div', { class: 'bk' }, h('button', { class: 'open', onclick: () => openBook(id) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
+    return h('div', { class: 'bk', 'data-bid': id }, h('button', { class: 'open', onclick: () => openBook(id, null, false, cv) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
   };
   const groups = shelves.length && !LV.shelf && !q ? [...shelves, ''].map((x) => [x || 'Not sorted', shown.filter(([, b]) => (b.shelf || '') === x)]).filter(([, l]) => l.length) : [['', shown]];
   const flat = [];
@@ -242,6 +330,7 @@ function library(force) {
   $('#feed').replaceChildren(h('h2', {}, 'New in your Drive folders'), ...news.slice(0, 5).map((f) => h('button', { class: 'it', onclick: () => openFile(f) }, f.name)), ...(news.length > 5 ? [h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => fileSheet() }, `See all ${news.length}`)] : []));
 }
 $('#sort').onchange = (e) => setLV('sort', e.target.value); $('#find').oninput = (e) => setLV('q', e.target.value.trim());
+$('#viewTog').onclick = (e) => { const v = e.target.dataset?.v; if (v && v !== LV.view) setLV('view', v); };
 
 function openExternal(u) {
   const s = String(u || ''); if (!s.startsWith('https://')) return;
@@ -269,6 +358,7 @@ function bookSheet(id) {
     unsaved(b) && !['readonly', 'text'].includes(b.drive.off) ? h('button', { class: 'btn', style: 'width:100%', onclick: () => { closeSheet(); saveDrive(id, true); } }, 'Save in the file now') : null,
     b.drive.off === 'readonly' && File.cloud.connected() ? h('button', { class: 'btn', style: wide, onclick: () => { closeSheet(); copyToDrive(id); } }, 'Save a copy in my Drive') : null,
     isRealBook ? h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); findRightName(id, true); } }, 'Find the right name') : null,
+    isRealBook ? h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); getCov().then((C) => C.openCoverPicker(id, covCtx())); } }, 'Change cover') : null,
     grBtn,
     qBtn,
     b.web ? h('button', { class: 'btn q', style: wide, onclick: () => openExternal(b.web) }, 'Open the web page') : null,
@@ -537,7 +627,7 @@ function statsSheet(only = '', showAll = false) {
   const all = [...S.books].map(([id, b]) => ({ id, b, pct: pctOf(b), art: !!b.web, m: log[id]?.m || 0, fin: !!(b.done || log[id]?.d) })), past = Object.entries(log).filter(([id, x]) => x.d && !S.books.has(id)).map(([, x]) => x);
   const sum = {}; for (const m of Object.values(Cloud.days())) for (const [k, n] of Object.entries(m)) sum[k] = (sum[k] || 0) + n; let week = 0, total = 0; for (const n of Object.values(sum)) total += n; for (let i = 0, d = new Date(); i < 7; i++, d.setDate(d.getDate() - 1)) week += sum[day(d)] || 0; const t = reading();
   const count = (art) => { const l = all.filter((x) => x.art === art), gone = past.filter((x) => (x.k === 'a') === art).length; return [l.filter((x) => x.fin).length + gone, l.length + gone, l.filter((x) => !x.fin && x.pct > 0).length]; }, tile = (n, l, s) => h('div', {}, h('b', {}, n), h('span', {}, l), h('small', { class: 'dim' }, s)), c = [count(false), count(true)];
-  const row = ({ id, b, pct, art, m }) => { const bar = h('i'); bar.style.width = pct + '%'; const rest = b.done ? 0 : Math.max(1, Math.round((1 - (b.pct || 0)) * (b.pages || 1))), left = !pct || b.done ? 0 : m >= 5 && b.pct >= .05 ? m * (1 - b.pct) / b.pct : art ? rest * 1.4 : 0;
+  const row = ({ id, b, pct, art, m }) => { const bar = h('i', { class: 'anim' }); bar.style.width = pct + '%'; const rest = b.done ? 0 : Math.max(1, Math.round((1 - (b.pct || 0)) * (b.pages || 1))), left = !pct || b.done ? 0 : m >= 5 && b.pct >= .05 ? m * (1 - b.pct) / b.pct : art ? rest * 1.4 : 0;
     return h('button', { class: 'it', onclick: () => { closeSheet(); openBook(id); } }, b.title, h('div', { class: 'bar' }, bar), h('small', {}, [`${pct}% read, ${100 - pct}% left`, rest ? `${rest} of ${b.pages} ${b.pages === 1 ? 'page' : 'pages'} left` : `${b.pages} ${b.pages === 1 ? 'page' : 'pages'}`, left >= 1 ? `about ${span(left)} to go` : '', m ? `read for ${span(m)}` : '', art ? b.site : ''].filter(Boolean).join(' · '))); };
   const l = all.filter((x) => !only || x.art === (only === 'a')).sort((x, y) => (y.b.opened || y.b.added) - (x.b.opened || x.b.added)), lim = showAll ? 9999 : 40;
   const part = (name, k) => k.length ? [h('div', { class: 'lab' }, `${name} (${k.length})`), h('div', { class: 'cols' }, ...k.slice(0, lim).map(row)), k.length > lim ? h('button', { class: 'chip', style: 'margin-top:10px', onclick: () => statsSheet(only, true) }, `Show all ${k.length}`) : null] : [], old = past.filter((x) => !only || x.k === only);
@@ -752,7 +842,8 @@ function paintBookSnap(id, wantPos) {
   let d; try { d = JSON.parse(localStorage.getItem('ns-bsnap:' + id) || 'null'); } catch { return false; }
   if (!d || d.v !== 1 || d.id !== id || !d.blocks?.length) return false;
   if (wantPos && (wantPos.p !== d.pos?.p || Math.abs((wantPos.o || 0) - (d.pos?.o || 0)) > 50)) return false;
-  $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean'); wait('');
+  $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean');
+  getTurn().catch(() => {}); wait('');
   book.hidden = false; $('#orig').hidden = true;
   let first = true;
   flow.replaceChildren(...d.blocks.map(([type, runs]) => {
@@ -766,13 +857,46 @@ function paintBookSnap(id, wantPos) {
   return true;
 }
 
-async function openBook(id, at, silentSnap) {
+let activeMorph = null;
+function stopMorph() { if (activeMorph) { const m = activeMorph; activeMorph = null; m(); } }
+function morphBook(fromEl, opening) {
+  stopMorph();
+  if (!fromEl || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const r = fromEl.getBoundingClientRect();
+  if (!r.width || !r.height) return;
+  const W = innerWidth || 1, H = innerHeight || 1;
+  const clone = document.createElement('div');
+  clone.className = 'book-morph';
+  clone.style.cssText = `left:0;top:0;width:${W}px;height:${H}px;`;
+  const inner = fromEl.cloneNode(true);
+  inner.style.cssText = 'width:100%;height:100%;border:0;box-shadow:none;';
+  clone.appendChild(inner);
+  document.body.appendChild(clone);
+  const sx = r.width / W, sy = r.height / H;
+  const smallT = `translate3d(${r.left}px,${r.top}px,0) scale(${sx},${sy})`;
+  const fullT = 'translate3d(0,0,0) scale(1,1)';
+  const frames = opening
+    ? [{ transform: smallT, opacity: 1 }, { transform: fullT, opacity: 0 }]
+    : [{ transform: fullT, opacity: 0.85 }, { transform: smallT, opacity: 0 }];
+  const dur = opening ? 320 : 260;
+  let anim = null;
+  const done = () => { if (activeMorph === done) activeMorph = null; try { anim?.cancel(); } catch {} clone.remove(); };
+  activeMorph = done;
+  if (typeof clone.animate === 'function') {
+    anim = clone.animate(frames, { duration: dur, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' });
+    anim.onfinish = done; anim.oncancel = done;
+  } else setTimeout(done, dur);
+}
+
+async function openBook(id, at, silentSnap, fromEl) {
   if (R.id) return; if (swap.has(id)) { for (let i = 0; swap.has(id) && i < 300; i++) await sleep(50); return openBook(S.books.has(id) ? id : moved()[id], at); } // on its way into Drive this very moment
   const b = S.books.get(id); if (!b) { if (bookSnapShown === id) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; } return; }
+  if (fromEl) morphBook(fromEl, true);
   if (!bookSnapShown && !at && (b.mode || 'book') === 'book' && !saving.has(id)) paintBookSnap(id, b.pos);
   const keepSnap = (silentSnap || bookSnapShown === id) && bookSnapShown === id && !at && (b.mode || 'book') === 'book';
   Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, nextCv: null, readySec: new Map() });
   $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean');
+  getTurn().catch(() => {});
   if (!keepSnap) { wait(saving.has(id) ? 'Finishing the last save…' : 'Opening…'); flow.replaceChildren(); $('#fl').textContent = $('#fr').textContent = ''; }
   bookSnapShown = null;
   try { localStorage.setItem('ns-last', id); } catch { /* fine */ }
@@ -792,9 +916,11 @@ async function openBook(id, at, silentSnap) {
   } catch (e) { if (R.id === id) { wait(h('div', {}, h('p', {}, e?.name ? (e.name === 'Error' ? e.message : 'This PDF could not be opened.') : 'This PDF could not be opened.'), h('button', { class: 'btn', onclick: closeBook }, 'Back to library'))); console.error(e); } }
 }
 function closeBook() {
-  if (!R.id) return; stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  if (!R.id) return; Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   if (R.nextCv?.c) R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; R.readySec?.clear(); cv.width = cv.height = 0;
   hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; wait(''); flow.replaceChildren(); library(true);
+  const backCv = document.querySelector(`#grid [data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
+  if (backCv) morphBook(backCv, false);
   if (location.hash === '#reading') history.back();
   if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon(); if (phoneSync()) setTimeout(pushAll, 1500);
 }
@@ -807,6 +933,7 @@ async function outline(id) {
 }
 
 async function setMode(m) {
+  Tmod?.finishNow();
   if (R.x.epub) m = 'book'; if (m === 'page') stopListen();
   R.mode = m; clearSel(); setTool(null); book.hidden = m !== 'book'; $('#orig').hidden = m !== 'page';
   document.querySelectorAll('#mode button').forEach((x) => x.classList.toggle('on', x.dataset.m === m)); chrome();
@@ -912,23 +1039,82 @@ function turnTo(n, smooth) {
   const L = book.getBoundingClientRect().left - book.scrollLeft + R.page * R.W; let a = 0, b = R.spans.length - 1;
   while (a < b) { const m = (a + b) >> 1, rs = R.spans[m].getClientRects(); (rs.length ? rs[rs.length - 1].right : 0) > L + 1 ? b = m : a = m + 1; }
   const s = R.spans[a]; if (s) { const c = s.getClientRects(); let o = s._pos[1]; if (s._t && c.length > 1 && c[0].left < L) { let w0 = 0, w = 0; for (const q of c) { w += q.width; if (q.left < L) w0 += q.width; } o += Math.ceil(s._pos[2] * w0 / w); } R.pos = { p: s._pos[0], o }; }
-  status(); savePos(); saveBookSnap();
+  status(); savePos(); saveBookSnap(); readySoon();
   if (R.x && R.k + 1 < R.x.count && R.page >= R.pages - 2) setTimeout(() => { if (R.x && R.k + 1 < R.x.count) R.x.section(R.k + 1).catch(() => {}); }, 80);
 }
 let sT; book.addEventListener('scroll', () => { if (Date.now() < snapping || drag) return; clearTimeout(sT); sT = setTimeout(() => { if (!drag && R.id && R.W) book.scrollLeft = R.page * R.W; }, 120); });
+function celebrateFinish() {
+  if (matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const el = document.createElement('div');
+  el.className = 'celeb';
+  const cols = ['#2b5876', '#d9a800', '#4c9a30', '#d1382c', '#8fb8d4'];
+  for (let i = 0; i < 14; i++) {
+    const a = (Math.PI * 2 * i) / 14 + (Math.random() - 0.5) * 0.3;
+    const r = 60 + Math.random() * 90;
+    const p = document.createElement('i');
+    p.style.cssText = `background:${cols[i % cols.length]};--dx:${Math.round(Math.cos(a) * r)}px;--dy:${Math.round(Math.sin(a) * r - 30)}px;--rot:${Math.round((Math.random() - 0.5) * 360)}deg;`;
+    el.appendChild(p);
+  }
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 1200);
+}
 function finishBook() {
   const b = S.books.get(R.id); if (!b) return;
-  if (!b.done) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); // R5: log the finish
+  const firstFinish = !b.done;
+  if (firstFinish) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); // R5: log the finish
   b.done = true; b.pct = 1; b.posAt = Date.now(); S.save('books', R.id, b); toast('You have reached the end');
+  if (firstFinish) celebrateFinish();
 }
 async function turn(d) {
   if (R.hist?.length && ++later.n > 4) { R.hist = []; showBack(); }
   if (!R.x || !$('#wait').hidden) return; $('#rd').classList.add('clean');
-  if (R.mode === 'page') { const p = R.pos.p + d; if (p >= 1 && p <= R.N) { R.pos = { p, o: 0 }; await showPage(); } else if (p > R.N) finishBook(); return; }
-  const n = R.page + d; if (n >= 0 && n < R.pages) return turnTo(n, true);
-  const k = R.k + d; if (k < 0) return; if (k >= R.x.count) return finishBook();
-  await loadSec(k, d > 0 ? 'start' : 'end').catch(() => { wait(''); toast('Those pages could not be read. Try Original page.'); });
+  const tm = Tmod || await getTurn();
+  tm.finishNow();
+  const st = tm.effectiveStyle(P.turn), view = $('#view'), still = st === 'none';
+  const play = (o) => tm.startTurn({ view, style: st, dir: d, ...o })?.commit(280);
+  if (R.mode === 'page') {
+    const p = R.pos.p + d;
+    if (p < 1) return;
+    if (p > R.N) return finishBook();
+    const old = still ? null : tm.snapOrig(orig, stage, cv);
+    R.pos = { p, o: 0 };
+    await showPage();
+    hapticTick();
+    if (old && R.pos.p === p) play(d > 0 ? { front: old } : { front: tm.snapOrig(orig, stage, cv), under: old, back: true }); else if (old) tm.freeSnap(old);
+    return;
+  }
+  const n = R.page + d, inside = n >= 0 && n < R.pages, k = R.k + d;
+  if (!inside) { if (k < 0) return; if (k >= R.x.count) return finishBook(); }
+  const o = still ? null : sheets(d, st);
+  if (inside) turnTo(n, false);
+  else await loadSec(k, d > 0 ? 'start' : 'end').catch(() => { wait(''); toast('Those pages could not be read. Try Original page.'); });
+  hapticTick();
+  if (!o) return;
+  if (!inside && R.k !== k) { tm.freeSnap(o.front); tm.freeSnap(o.under); return; }
+  if (o.back) o.front = tm.snapBook(book, flow, R.page, R.W, null);
+  play(o);
 }
+const twoUp = () => book.clientWidth > 900 && book.clientWidth > book.clientHeight;
+// Copies of the page on screen, made while it is being read, so that a turn starts at once
+let ready = null, readyT = 0;
+const dropReady = () => { if (ready) { ready.el.forEach((e) => Tmod.freeSnap(e)); ready = null; } };
+function sheets(d, st) {
+  const two = st === 'paper' && twoUp(), sig = R.id + ':' + R.k + ':' + R.page + ':' + R.W + ':' + two;
+  let el; if (ready?.sig === sig) { el = ready.el; ready = null; } else { dropReady(); el = two ? ['left', 'right'].map((x) => Tmod.snapBook(book, flow, R.page, R.W, x)) : [Tmod.snapBook(book, flow, R.page, R.W, null)]; }
+  if (two) return d > 0 ? { two, front: el[1], under: el[0] } : { two, front: el[0], under: el[1] };
+  return d > 0 ? { front: el[0] } : { under: el[0], back: true };
+}
+function readySoon() {
+  clearTimeout(readyT);
+  readyT = setTimeout(async () => {
+    const tm = Tmod || await getTurn(), st = tm.effectiveStyle(P.turn);
+    if (!R.id || R.mode !== 'book' || !R.W || st === 'none' || document.hidden) return; if (drag || tm.isTurning() || hasSel()) return readySoon();
+    dropReady(); const two = st === 'paper' && twoUp();
+    ready = { sig: R.id + ':' + R.k + ':' + R.page + ':' + R.W + ':' + two, el: two ? ['left', 'right'].map((x) => tm.snapBook(book, flow, R.page, R.W, x)) : [tm.snapBook(book, flow, R.page, R.W, null)] };
+    $('#view').append(...ready.el);
+  }, 420);
+}
+new MutationObserver(() => { dropReady(); if (R.id && R.mode === 'book') readySoon(); }).observe(flow, { subtree: true, childList: true, characterData: true, attributes: true });
 function relayout() { if (!R.id || !R.x || R.mode !== 'book' || !R.sec) return; const k = { ...R.pos }; measure(); R.pos = k; place(); }
 let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if (!R.id || !R.x) return; if (/TEXTAREA|INPUT/.test(document.activeElement?.tagName)) return; R.mode === 'book' ? relayout() : showPage(); }, 160); });
 async function figures(run) {
@@ -968,9 +1154,48 @@ function pinned() { const p = R.id && box('ns-pins'), b = $('#pin'); b.hidden = 
 $('#pin').onclick = async () => { const p = Math.min(R.N, box('ns-pins')), back = R.from && R.pos.p === p ? R.from : null; R.from = back ? null : { ...R.pos }; await go(back ? back.p : p, back ? back.o : 0).catch(() => {}); pinned(); };
 
 /* top bar */
+async function understandSheet(selectedText = '') {
+  if (!R.id || !R.x) return;
+  const U = await getUnd();
+  const pageText = async () => {
+    if (R.mode === 'page') {
+      const raw = await R.x.raw(R.pos.p).catch(() => null);
+      return raw?.text || '';
+    }
+    const L = book.getBoundingClientRect().left, Ri = L + R.W;
+    let out = '';
+    for (const s of R.spans || []) {
+      if (!s._t) continue;
+      const rs = s.getClientRects();
+      if (rs.length && rs[rs.length - 1].right > L + 1 && rs[0].left < Ri - 1) out += s._t + ' ';
+    }
+    return out.trim();
+  };
+  const prevText = async () => {
+    if (R.pos.p <= 1) return '';
+    const raw = await R.x.raw(R.pos.p - 1).catch(() => null);
+    return raw?.text || '';
+  };
+  const highlightQuote = (q) => {
+    if (R.mode !== 'book' || !q) return;
+    const needle = q.slice(0, 36).toLowerCase();
+    for (const s of R.spans || []) {
+      if (s._t && s._t.toLowerCase().includes(needle)) {
+        s.classList.add('find');
+        setTimeout(() => s.classList.remove('find'), 2200);
+        break;
+      }
+    }
+  };
+  const savePageNote = (quote, noteBody) => {
+    S.save('marks', S.id(), { t: 'hl', book: R.id, p: R.pos.p, o: R.pos.o || 0, p2: R.pos.p, o2: (R.pos.o || 0) + Math.min(80, quote.length), q: quote.slice(0, 240), c: 'y', n: noteBody, at: Date.now() });
+    paintMarks();
+  };
+  U.openUnderstand({ R, S, h, sheet, closeSheet, toast, copy, getDict, chapter, pageText, prevText, highlightQuote, savePageNote }, selectedText);
+}
 function chrome() {
   $('#listen').replaceChildren(ib(R.speak ? 'stop' : 'play', R.speak ? 'Stop listening' : 'Listen', listen, R.speak ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'), R.speak ? h('button', { class: 'chip', 'aria-label': 'Sleep timer', onclick: napNext }, nap === 'ch' ? 'Stops at chapter end' : nap ? `Stops in ${nap} min` : 'Sleep timer') : null); [...$('#listen').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
-  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
+  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('bulb', 'Understand this page', () => understandSheet()), ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
   [...$('#top').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
 }
 const here = () => S.marksOf(R.id, 'bm').filter((m) => { if (R.mode === 'page') return m.p === R.pos.p; const i = R.spans?.length ? key(R.pos.p, R.pos.o) : 0, k = key(m.p, m.o || 0); return k >= i && k < nextKey(); });
@@ -994,11 +1219,45 @@ let drag = null;
 book.addEventListener('pointerdown', (e) => { if (!e.isPrimary || e.button) return; drag = { x: e.clientX, y: e.clientY, t: Date.now(), sel: hasSel(), id: e.pointerId, mouse: e.pointerType === 'mouse' };
   // Android selects a word on press and hold; do it here if the browser did not
   const d = drag; if (!d.mouse) setTimeout(() => { if (drag !== d || d.on || hasSel()) return; const c = document.caretRangeFromPoint?.(d.x, d.y); if (!c || c.startContainer.nodeType !== 3 || !flow.contains(c.startContainer)) return; const s = getSelection(); s.collapse(c.startContainer, c.startOffset); s.modify('move', 'backward', 'word'); s.modify('extend', 'forward', 'word'); d.word = true; }, 620); });
-book.addEventListener('pointermove', (e) => { if (!drag || e.pointerId !== drag.id || drag.mouse) return; if (drag.word) { const c = document.caretRangeFromPoint(e.clientX, e.clientY); if (c && flow.contains(c.startContainer)) getSelection().extend(c.startContainer, c.startOffset); return; } if (hasSel()) return; const dx = e.clientX - drag.x; if (drag.on || (Math.abs(dx) > 9 && Date.now() - drag.t < 400)) { drag.on = true; book.scrollLeft = R.page * R.W - dx; } });
+book.addEventListener('pointermove', (e) => {
+  if (!drag || e.pointerId !== drag.id || drag.mouse) return;
+  if (drag.word) { const c = document.caretRangeFromPoint(e.clientX, e.clientY); if (c && flow.contains(c.startContainer)) getSelection().extend(c.startContainer, c.startOffset); return; }
+  if (hasSel()) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.on) {
+    if (Math.abs(dx) > 9 && Math.abs(dx) > Math.abs(dy) && Date.now() - drag.t < 400) {
+      drag.on = true;
+      const dir = dx < 0 ? 1 : -1;
+      drag.dir = dir;
+      const st = Tmod ? Tmod.effectiveStyle(P.turn) : 'none', from = R.page, to = from + dir;
+      if (st !== 'none' && to >= 0 && to < R.pages) { // into another chapter it turns on letting go
+        Tmod.finishNow(); const o = sheets(dir, st); if (o.back) o.front = Tmod.snapBook(book, flow, to, R.W, null);
+        snapping = Date.now() + 6e4; book.scrollLeft = to * R.W;
+        const grabY = Math.max(0.05, Math.min(0.95, (e.clientY - book.getBoundingClientRect().top) / (book.clientHeight || 1)));
+        drag.ctrl = Tmod.startTurn({ view: $('#view'), style: st, dir, ...o, grabY,
+          onCommit: () => { hapticTick(); turnTo(to, false); },
+          onCancel: () => { snapping = Date.now() + 80; book.scrollLeft = from * R.W; readySoon(); } });
+      }
+    } else return;
+  }
+  if (drag.ctrl) {
+    const p = drag.dir > 0 ? -dx / (R.W * 0.72) : dx / (R.W * 0.72);
+    drag.ctrl.set(Math.max(0, Math.min(1, p)));
+  } else {
+    book.scrollLeft = R.page * R.W - dx;
+  }
+});
 const up = (e) => {
-  if (!drag || e.pointerId !== drag.id) return; const d = drag, dx = e.clientX - d.x, dy = e.clientY - d.y; drag = null;
-  if (e.type === 'pointercancel') { if (d.on) turnTo(R.page, true); return; }
-  if (d.word) return; if (d.on) { if (Math.abs(dx) > 40) { const s = Math.sign(-dx); if (R.page + s < 0 && R.k === 0) turnTo(0, true); else turn(s); } else turnTo(R.page, true); return; }
+  if (!drag || e.pointerId !== drag.id) return; const d = drag, dx = e.clientX - d.x, dy = e.clientY - d.y, dt = Math.max(1, Date.now() - d.t); drag = null;
+  if (e.type === 'pointercancel') { if (d.ctrl) d.ctrl.abort(150); else if (d.on) turnTo(R.page, true); return; }
+  if (d.word) return;
+  if (d.ctrl) {
+    const vel = Math.abs(dx) / dt;
+    if (d.ctrl.progress > 0.33 || (vel > 0.35 && Math.sign(-dx) === d.dir && Math.abs(dx) > 24)) d.ctrl.commit(Math.max(110, Math.round((1 - d.ctrl.progress) * 260)));
+    else d.ctrl.abort(180);
+    return;
+  }
+  if (d.on) { if (Math.abs(dx) > 40) { const s = Math.sign(-dx); if (R.page + s < 0 && R.k === 0) turnTo(0, true); else turn(s); } else turnTo(R.page, true); return; }
   if (d.sel) { if (Date.now() - d.t < 300) setTimeout(() => { if (!hasSel()) clearSel(); }, 0); return; }
   if (Date.now() - d.t > 450 || Math.hypot(dx, dy) > 12 || hasSel()) return;
   if (!$('#def').hidden) { hideDef(); return; }
@@ -1026,7 +1285,7 @@ function selRange() {
 let held = null;
 function addHl(c, u) { const r = selRange() || held; if (!r) return; const id = S.id(); S.save('marks', id, { t: 'hl', book: R.id, ...r, c, ...(u ? { u: true } : {}), n: '', at: Date.now() }); clearSel(); paintMarks(); if (R.mode === 'page') drawInk(); return id; }
 const press = (e) => e.preventDefault(); // keep the selection while a button is pressed
-$('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'dot ' + c, 'aria-label': 'Highlight ' + l, onpointerdown: press, onmousedown: press, onclick: () => addHl(c) })), h('button', { class: 't', style: 'text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:#d1382c;text-underline-offset:4px;font-size:19px', 'aria-label': 'Underline', onpointerdown: press, onmousedown: press, onclick: () => addHl('r', true) }, 'U'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const id = addHl('y'); if (id) noteSheet(id, true); } }, 'Note'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (selRange() || held)?.q; clearSel(); if (q) copy(q); } }, 'Copy'));
+$('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'dot ' + c, 'aria-label': 'Highlight ' + l, onpointerdown: press, onmousedown: press, onclick: () => addHl(c) })), h('button', { class: 't', style: 'text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:#d1382c;text-underline-offset:4px;font-size:19px', 'aria-label': 'Underline', onpointerdown: press, onmousedown: press, onclick: () => addHl('r', true) }, 'U'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const id = addHl('y'); if (id) noteSheet(id, true); } }, 'Note'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (selRange() || held)?.q; clearSel(); if (q) understandSheet(q); } }, 'Explain'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (selRange() || held)?.q; clearSel(); if (q) copy(q); } }, 'Copy'));
 let selT; document.addEventListener('selectionchange', () => { clearTimeout(selT); selT = setTimeout(() => { if (R.mode === 'page') return; const r = R.id && R.mode === 'book' ? selRange() : null; if (r) held = r; $('#sel').hidden = !r; if (r) { $('#rd').classList.add('clean'); defineSel(r); } else if (R.mode === 'book') hideDef(); }, 180); });
 
 /* dictionary: hold a word to see its meaning */
@@ -1321,14 +1580,40 @@ orig.addEventListener('pointerdown', (e) => { if (!e.isPrimary || drawing() || (
   setTimeout(() => { if (tp === d && !d.moved && !pinch) { tp = null; clearSel(); hold = true; defineAt(d.x, d.y); } }, 520); });
 let hold = false; for (const t of ['pointerup', 'pointercancel']) orig.addEventListener(t, () => { setTimeout(() => hold = false, 0); });
 orig.addEventListener('pointermove', (e) => { if (hold && pick) stretch(e.clientX, e.clientY); });
-orig.addEventListener('pointermove', (e) => { if (tp && Math.hypot(e.clientX - tp.x, e.clientY - tp.y) > 10) tp.moved = true; }); orig.addEventListener('scroll', () => { if (tp) tp.moved = true; }); orig.addEventListener('contextmenu', (e) => e.preventDefault());
-const swipe = (e) => { if (!tp || drawing() || pinch) return; const dx = e.clientX - tp.x, dy = e.clientY - tp.y, t = Date.now() - tp.t; tp = null;
+orig.addEventListener('pointermove', (e) => {
+  if (!tp || drawing() || pinch || hold) return;
+  const dx = e.clientX - tp.x, dy = e.clientY - tp.y;
+  if (Math.hypot(dx, dy) > 10) tp.moved = true;
+  if (flat() && !tp.ctrl && Math.abs(dx) > 14 && Math.abs(dx) > 1.4 * Math.abs(dy)) {
+    const dir = dx < 0 ? 1 : -1;
+    const p = R.pos.p + dir;
+    const st = Tmod ? Tmod.effectiveStyle(P.turn) : 'none';
+    if (st !== 'none' && dir > 0 && p <= R.N) { // back a page: that one must be drawn first, so it turns on letting go
+      tp.dir = dir; Tmod.finishNow(); const was = { ...R.pos }, front = Tmod.snapOrig(orig, stage, cv);
+      const grabY = Math.max(0.05, Math.min(0.95, (e.clientY - orig.getBoundingClientRect().top) / (orig.clientHeight || 1)));
+      tp.ctrl = Tmod.startTurn({ view: $('#view'), style: st, dir, front, grabY, onCommit: hapticTick, onCancel: () => { R.pos = was; return showPage(); } });
+      R.pos = { p, o: 0 }; showPage(); // the next page is there under the fold
+    }
+  }
+  if (tp.ctrl) {
+    const W = orig.clientWidth || 390;
+    const prog = tp.dir > 0 ? -dx / (W * 0.72) : dx / (W * 0.72);
+    tp.ctrl.set(Math.max(0, Math.min(1, prog)));
+  }
+}); orig.addEventListener('scroll', () => { if (tp) tp.moved = true; }); orig.addEventListener('contextmenu', (e) => e.preventDefault());
+const swipe = (e) => { if (!tp || drawing() || pinch) return; const dx = e.clientX - tp.x, dy = e.clientY - tp.y, t = Math.max(1, Date.now() - tp.t), ctrl = tp.ctrl, dir = tp.dir; tp = null;
+  if (ctrl) {
+    const vel = Math.abs(dx) / t;
+    if (ctrl.progress > 0.33 || (vel > 0.35 && Math.sign(-dx) === dir && Math.abs(dx) > 24)) ctrl.commit(Math.max(110, Math.round((1 - ctrl.progress) * 260)));
+    else ctrl.abort(180);
+    return;
+  }
   if (flat() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) return turn(dx < 0 ? 1 : -1);
   if (e.type !== 'pointerup' || t > 400 || Math.hypot(dx, dy) > 12) return; if (!$('#def').hidden || pick) return clearSel(); if (e.target.dataset?.id) return noteSheet(e.target.dataset.id); const x = e.clientX / innerWidth, now = Date.now();
   if (now - lastTap < 300) { clearTimeout(tapT); lastTap = 0; const r = stage.getBoundingClientRect(); zoomTo(R.z > 1.05 ? 1 : 2.2, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, e.clientX, e.clientY); return showPage(); }
   if (flat() && x < .2) return turn(-1); if (flat() && x > .8) return turn(1);
   lastTap = now; tapT = setTimeout(() => $('#rd').classList.toggle('clean'), 300); };
-orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (tp && t && e.touches.length === 0) { const dx = t.clientX - tp.x, dy = t.clientY - tp.y; if (flat() && !drawing() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) { tp = null; turn(dx < 0 ? 1 : -1); } } });
+orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (tp && t && e.touches.length === 0) { const dx = t.clientX - tp.x, dy = t.clientY - tp.y; if (tp.ctrl || (flat() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy))) swipe({ type: 'touchend', clientX: t.clientX, clientY: t.clientY, target: e.target }); } });
 
 /* start: paint instant snapshot on frame 1 before IndexedDB opens, then hydrate seamlessly */
 $('#libDiscover').append(icon('discover')); $('#libDiscover').onclick = () => openDiscoverSheet();
@@ -1353,7 +1638,8 @@ S.boot().then(() => {
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { if (R.id && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { Cloud.addMinute(day()); Cloud.noteRead(R.id, (e) => { e.m++; }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
-window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, openDiscoverSheet, discCtx, driveSheet, bookSheet };
+window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet };
+window.__turnDone = () => Tmod?.finishNow();
 window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushJob = null, pushAgain = false;
@@ -1371,7 +1657,7 @@ function pushAll() {
     } finally { pushJob = null; }
   })();
 }
-setTimeout(pushAll, 4000); setTimeout(sortOld, 6000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000);
+setTimeout(pushAll, 4000); setTimeout(sortOld, 6000); setTimeout(() => { if (!document.hidden && !R.id) getCov().then((C) => C.startIdleCovers(covCtx())).catch(() => {}); }, 9000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000);
 addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } });
 window.__resume = () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } };
 window.__online = () => { setTimeout(pushAll, 1500); syncNow(); };

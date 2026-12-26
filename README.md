@@ -8,6 +8,7 @@ A book you open from the device is copied into the `Nightstand` folder in your D
 New books go on a shelf by subject (Finance, Philosophy, Research papers…), worked out on the device from the title, the folder and the first pages. The copies in Drive sit in folders of the same names. Change a shelf in the book's menu.
 
 **Online lookups & Discover:** the compass icon in the Library header opens *Discover* (book search, research papers, *For you* recommendations computed on the device, and a synced *Read later* list). When you search, open *For you*, look up a book's rating, or ask for a messy book's real name, Nightstand sends only search words, titles, author names, subjects or ISBNs — never your files, notes, Google account or device — to:
+- **Apple Books search** (`itunes.apple.com`, pictures from `mzstatic.com`) for covers: only the book's title and author are sent,
 - **Open Library** (`openlibrary.org`, `covers.openlibrary.org`) for book search, covers, descriptions, ratings and messy-name lookup,
 - **Google Books** (`www.googleapis.com/books/v1/volumes`) only when Open Library is missing a description or rating,
 - **arXiv** (`export.arxiv.org`) and **OpenAlex** (`api.openalex.org`) when searching research papers or paper recommendations.
@@ -15,7 +16,7 @@ All of these use HTTPS without cookies or API keys, and one switch in the Drive 
 
 **Background sync (Android):** *Keep running in the background* in the Drive sheet (off by default) runs a quiet foreground service with a low-importance notification so Android does not stop Nightstand and your library checks Drive about every 5 minutes when online (and when the network returns). No wake locks are held between checks.
 
-**Articles:** in your browser, tap Share and choose Nightstand. **Many books at once:** *Open > A whole folder*, or open a zip. **What you read:** the bars icon under Library's title row.
+**Articles:** in your browser, tap Share and choose Nightstand. **Many books at once:** *Open > A whole folder*, or open a zip. **What you read:** the bars icon under Library's title row. **Paper turns, Bookshelf, Real covers & Understand this page:** switch between Covers and Shelf in Library (real covers from Open Library/Google Books when online lookups are on, or change any cover in the book menu), choose Paper/Slide/None page turns in Display settings, and tap the bulb icon in the reader for offline key sentences, hard words and opt-in *Ask Gemini* / Share.
 
 On an iPhone (no sharing of articles there), open the website in Safari and choose *Share > Add to Home Screen*.
 
