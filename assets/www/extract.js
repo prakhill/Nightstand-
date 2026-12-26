@@ -75,6 +75,7 @@ export class Extractor {
     return out;
   }
 
+  trim(n, near) { for (const j of this.rawC.keys()) if (Math.abs(j - n) > near) this.rawC.delete(j); const k = this.secOf(n); for (const j of this.secC.keys()) if (Math.abs(j - k) > (near > 5 ? 2 : 1)) this.secC.delete(j); }
   section(k) {
     if (!this.secC.has(k)) {
       this.secC.set(k, this._section(k).catch((e) => { this.secC.delete(k); throw e; }));

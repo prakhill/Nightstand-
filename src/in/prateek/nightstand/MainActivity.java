@@ -112,6 +112,8 @@ public class MainActivity extends Activity {
       getWindow().getDecorView().setSystemUiVisibility(flags);
     }
   }
+  /** Android is short of memory, or the app went to the background: let go of what can be made again, so Android does not close the book. */
+  @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (ready && level >= 10) js("window.__trim&&__trim()"); }
   void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
   @Override protected void onResume() { super.onResume(); hideBars(); if (root != null) root.post(this::hideBars); if (ready) js("window.__resume&&__resume()"); }
   @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { hideBars(); if (root != null) root.post(this::hideBars); } }
@@ -309,6 +311,7 @@ public class MainActivity extends Activity {
         String name = null; try { name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME); } catch (Exception ignored) {}
         if (name == null || name.trim().isEmpty()) name = model;
         String ver = ""; try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        android.app.ActivityManager.MemoryInfo mi = new android.app.ActivityManager.MemoryInfo(); ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mi); o.put("ram", Math.round(mi.totalMem / 1e8) / 10.0); // GB, for this device only: decides how much is kept ready
         o.put("name", name.trim()); o.put("model", model); o.put("ver", ver == null ? "" : ver);
       } catch (JSONException ignored) {}
       return o.toString();

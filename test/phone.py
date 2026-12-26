@@ -12,7 +12,7 @@ def nodes():
 def tap(text, tries=5, exact=False):
     for _ in range(tries):
         for t, b in nodes():
-            if (t == text if exact else text.lower() in t.lower()) and b[2] > b[0]: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', t[:60]); time.sleep(2); return True
+            if (t.lower() == text.lower() if exact else text.lower() in t.lower()) and b[2] > b[0]: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', t[:60]); time.sleep(2); return True
         time.sleep(2)
     print('NOT FOUND', text, [t[:40] for t, _ in nodes() if t][:25]); shot('missing'); return False
 fails = []
@@ -35,7 +35,7 @@ def bars_hidden():
 A = 'in.prateek.nightstand/.MainActivity'
 print(adb('install', '-r', 'out/Nightstand.apk')); adb('push', 'test/one.pdf', '/sdcard/Download/one.pdf'); sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/one.pdf')
 W, H = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]
-x, y = W * 3 // 10, H // 2 # inside the left page on tablet or main column on phone
+x, y = W * 3 // 10, H // 2 + (32 if W < 900 else 0) # on a word, not between two paragraphs; inside the left page on tablet or main column on phone
 adb('logcat', '-c'); sh('am start -W -n ' + A); time.sleep(10); shot('library')
 tap('Got it', 6) # Android says once how to leave full screen
 check('full screen on start (status and nav bars hidden)', bars_hidden())

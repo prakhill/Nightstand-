@@ -740,7 +740,7 @@ function showBack() { const b = $('#goback'), l = R.hist?.at(-1); b.hidden = !l 
 $('#goback').onclick = () => { const l = R.hist.pop(); later.n = 0; go(l.p, l.o).then(showBack).catch(() => {}); };
 const jump = (p, o = 0) => { if (Math.abs(p - R.pos.p) > 2) { (R.hist ||= []).push({ ...R.pos }); if (R.hist.length > 10) R.hist.shift(); later.n = 0; } showBack(); return go(p, o).catch(() => { wait(''); toast('That page could not be opened'); }); };
 let pT; function savePos(now) {
-  clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x) return; const n = frac(); const done = n >= 1 || (!!b.done && n > .9); if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); b.pos = { ...R.pos }; b.pct = n; b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
+  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x) return; const n = frac(); const done = n >= 1 || (!!b.done && n > .9); if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); b.pos = { ...R.pos }; b.pct = n; b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
   now ? f() : pT = setTimeout(f, 2500);
 }
 addEventListener('visibilitychange', () => { if (document.hidden && R.id) { savePos(true); const b = S.books.get(R.id); if (b && unsaved(b) && !b.drive.off) saveDrive(R.id); } if (document.hidden) syncNow(); });
@@ -1007,6 +1007,13 @@ function findSheet() {
 }
 
 /* original page view: exact layout, zoom, pen, next-page prefetch */
+// How much memory a book may take, by what the device has: a 4 GB tablet shares it with Android itself, so it keeps fewer pages ready and smaller pictures when zoomed far in.
+const GB = +Cloud.deviceInfo().ram || 6, SMALL = GB < 4.6, PIXELS = SMALL ? 8e6 : 12e6; let turned = 0;
+const sharp = (w, dpr, v) => Math.min(w * dpr / v.width, Math.sqrt(PIXELS / (v.width * v.height)));
+function lean(all) { // lets go of what can be made again: fonts and pictures of pages gone by, the page made ready ahead
+  if (!R.pdf || R.x?.epub) return; R.x.trim(R.pos.p, all ? 1 : SMALL ? 5 : 10); if (all && R.nextCv) { R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; } if (!scanning) Promise.resolve().then(() => R.pdf?.cleanup()).catch(() => { /* a page is being drawn: next time */ });
+}
+window.__trim = () => lean(true);
 const orig = $('#orig'), stage = $('#stage'), cv = stage.querySelector('canvas'), svg = stage.querySelector('svg'); let rTask = null, pgRun = 0, preT = 0;
 async function showPage() {
   clearTimeout(preT);
@@ -1018,17 +1025,17 @@ async function showPage() {
       const c = R.nextCv.c; R.nextCv = null;
       cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); c.width = c.height = 0;
     } else {
-      const sc = Math.min(w * dpr, 3600) / v1.width, v = pg.getViewport({ scale: sc }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
+      const sc = sharp(w, dpr, v1), v = pg.getViewport({ scale: sc }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
       rTask?.cancel(); rTask = pg.render({ canvasContext: c.getContext('2d'), viewport: v }); await rTask.promise; if (run !== pgRun) { c.width = c.height = 0; return; }
       cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); c.width = c.height = 0; // free offscreen bitmap
     }
     svg.setAttribute('viewBox', `0 0 ${R.pw} ${R.ph}`); wait(''); drawInk();
     // prepare the next page ahead so turning feels instant
-    if (n + 1 <= R.N) preT = setTimeout(async () => {
+    if (n + 1 <= R.N && R.z <= 1.5) preT = setTimeout(async () => {
       if (run !== pgRun || R.mode !== 'page' || !R.pdf) return;
       try {
         const np = await R.pdf.getPage(n + 1); if (run !== pgRun) return;
-        const nv1 = np.getViewport({ scale: 1 }), sc = Math.min(w * dpr, 3600) / nv1.width, nv = np.getViewport({ scale: sc }), nc = document.createElement('canvas');
+        const nv1 = np.getViewport({ scale: 1 }), sc = sharp(w, dpr, nv1), nv = np.getViewport({ scale: sc }), nc = document.createElement('canvas');
         nc.width = nv.width; nc.height = nv.height;
         await np.render({ canvasContext: nc.getContext('2d'), viewport: nv }).promise;
         if (run !== pgRun) { nc.width = nc.height = 0; return; }

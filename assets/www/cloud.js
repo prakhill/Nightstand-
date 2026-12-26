@@ -12,7 +12,7 @@ const SEEN_MS = 15 * 60 * 1000;
 let known = null; const cache = async () => known ||= await S.getFile('library') || { books: {}, marks: {}, devices: {} };
 export function deviceInfo() {
   let d = {}; try { d = JSON.parse(window.Native?.deviceInfo?.() || '{}'); } catch { d = {}; }
-  return { name: d.name || 'This device', model: d.model || '', ver: d.ver || '' };
+  return { name: d.name || 'This device', model: d.model || '', ver: d.ver || '', ram: d.ram || navigator.deviceMemory || 0 };
 }
 export const devices = () => ls('ns-devices', {});
 // what the file is: written once and then left alone, so devices do not keep correcting each other (name updates when metaAt is newer)
