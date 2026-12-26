@@ -79,7 +79,7 @@ tap('Open', exact=True); tap('A whole folder'); time.sleep(3); shot('folder-pick
 check('the badly named book is there', tap('Options for Two', 8)); check('it offers to find the name', tap('Find the right name', 6)); time.sleep(6); shot('rename-offer')
 if not tap('Rename', 6, exact=True): print('OFFER', texts()[:600])
 time.sleep(4); names = sh('ls /sdcard/Download/Books/Finance'); check('the real file has a new name', names.strip().endswith('.pdf') and 'Two.pdf' not in names); print('NAME', names.strip())
-sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(8); new = re.sub(r'\.pdf$', '', names.strip()); t = texts(new.split(' - ')[0]); shot('after-rename-restart'); check('the book is still there under its new name', len(new) > 3 and new.split(' - ')[0] in t); check('no made-up author in the name', 'anonymous' not in new.lower())
+sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(8); new = re.sub(r'\.pdf$', '', names.strip()); t = texts(new.split(' - ')[0]); shot('after-rename-restart'); check('the book is still there under its new name', len(new) > 3 and new.split(' - ')[0] in t); check('no made-up author in the name', new == 'Reading the Statements')
 
 tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', bool(re.search(r'\d+% read, \d+% left', t))); sh('input keyevent 4'); time.sleep(1)
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])

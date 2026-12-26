@@ -95,6 +95,8 @@ async function queryOL({ isbns, title, author }) {
   return null;
 }
 
+// "by Benjamin Graham" is an author, "by first-time analysts. When…" is the middle of a sentence
+export const nameLike = (s) => s.length <= 70 && s.split(/\s+/).length <= 9 && /^\p{Lu}/u.test(s) && !/\p{L}{3,}[.;:]\s/u.test(s) && s.split(/\s+/).every((w) => /^[\p{Lu}&(]/u.test(w) || /^(and|de|da|di|van|von|der|den|la|le|bin|ibn|al|el|with|of|the)[,.]?$/i.test(w));
 function guessCoverPdf(rowsPages) {
   for (const rows of rowsPages) {
     if (!rows?.length) continue;
@@ -105,7 +107,7 @@ function guessCoverPdf(rowsPages) {
     const title = cleanMeta(titleLines.map((r) => r.t.trim()).join(' '));
     if (!title) continue;
     const rest = good.filter((r) => !titleLines.includes(r));
-    const by = rest.find((r) => /^by\s+/i.test(r.t.trim()));
+    const by = rest.find((r) => /^by\s+/i.test(r.t.trim()) && nameLike(r.t.trim().replace(/^by\s+/i, '')));
     const author = by ? cleanMeta(by.t.trim().replace(/^by\s+/i, '')) : '';
     return { title, author };
   }
