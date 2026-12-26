@@ -15,11 +15,15 @@ def nodes():
     sh('uiautomator dump /sdcard/u.xml'); t = sh('cat /sdcard/u.xml'); i = t.find('<?xml')
     try: return [(e.get('text') or e.get('content-desc') or '', list(map(int, re.findall(r'\d+', e.get('bounds'))))) for e in X.fromstring(t[i:t.rfind('>') + 1].encode()).iter('node')]
     except Exception as e: print('dump failed', e, t[:200]); return []
+def find(text, exact, seen): return next((b for t, b in seen if (t.lower() == text.lower() if exact else text.lower() in t.lower()) and b[2] > b[0]), None)
 def tap(text, tries=5, exact=False):
     for _ in range(tries):
-        seen = nodes()
-        for t, b in seen:
-            if (t.lower() == text.lower() if exact else text.lower() in t.lower()) and b[2] > b[0]: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', t[:60]); time.sleep(2); return True
+        seen = nodes(); b = find(text, exact, seen)
+        for _ in range(4): # a sheet may still be sliding up: wait until the button stands still
+            if not b: break
+            was = b; time.sleep(.4); seen = nodes(); b = find(text, exact, seen)
+            if b == was: break
+        if b: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', text); time.sleep(2); return True
         if any(t.lower() == text.lower() if exact else text.lower() in t.lower() for t, _ in seen): sh(f'input swipe {W // 2} {H * 7 // 10} {W // 2} {H * 4 // 10} 600') # it is further down: scroll like a finger does
         time.sleep(2)
     print('NOT FOUND', text, [t[:40] for t, _ in nodes() if t][:25]); shot('missing'); return False
