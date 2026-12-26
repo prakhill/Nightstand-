@@ -1,0 +1,18 @@
+// Offline English dictionary: WordNet 3.0, Princeton University (dict/license.txt), split into 32 files.
+const N = 32, shard = new Map(), hash = (w) => { let x = 0; for (const c of w) x = (x * 31 + c.charCodeAt(0)) % N; return x; };
+const IRR = Object.fromEntries('went:go gone:go did:do done:do was:be were:be been:be is:be are:be am:be has:have had:have made:make took:take taken:take gave:give given:give came:come saw:see seen:see knew:know known:know thought:think bought:buy brought:bring sold:sell told:tell held:hold kept:keep left:leave led:lead lent:lend spent:spend sent:send built:build lost:lose won:win paid:pay said:say meant:mean met:meet ran:run grew:grow grown:grow rose:rise risen:rise fell:fall fallen:fall chose:choose chosen:choose wrote:write written:write drove:drive driven:drive broke:break broken:break spoke:speak spoken:speak began:begin begun:begin drew:draw drawn:draw threw:throw thrown:throw showed:show shown:show found:find bound:bind sought:seek caught:catch taught:teach fought:fight stood:stand understood:understand became:become got:get gotten:get sat:sit lay:lie lain:lie bore:bear borne:bear wore:wear worn:wear froze:freeze frozen:freeze hid:hide hidden:hide ate:eat eaten:eat fed:feed dealt:deal felt:feel heard:hear struck:strike sank:sink sunk:sink shrank:shrink shrunk:shrink stole:steal stolen:steal swore:swear sworn:swear tore:tear torn:tear flew:fly flown:fly men:man women:woman children:child people:people feet:foot teeth:tooth mice:mouse geese:goose lives:life wives:wife knives:knife leaves:leaf halves:half selves:self shelves:shelf analyses:analysis crises:crisis theses:thesis hypotheses:hypothesis bases:basis axes:axis criteria:criterion phenomena:phenomenon data:datum media:medium indices:index matrices:matrix appendices:appendix better:good best:good worse:bad worst:bad further:far'.split(' ').map((p) => p.split(':')));
+async function get(w) { const i = hash(w); if (!shard.has(i)) shard.set(i, fetch(new URL(`./dict/${i}.json`, import.meta.url)).then((r) => { if (!r.ok) throw 0; return r.json(); }).catch((e) => { shard.delete(i); throw e; })); const o = await shard.get(i); return Object.hasOwn(o, w) ? o[w] : null; }
+function forms(w) {
+  const f = [w], t = (re, ...to) => { if (re.test(w)) for (const x of to) f.push(w.replace(re, x)); }; if (Object.hasOwn(IRR, w)) f.push(IRR[w]);
+  t(/ies$/, 'y'); t(/(s|x|z|ch|sh)es$/, '$1'); t(/([^s])s$/, '$1'); t(/ied$/, 'y'); t(/([b-df-hj-np-tv-z])\1(ed|ing|er|est)$/, '$1', '$1$1'); t(/(ed|er)$/, 'e', ''); t(/(ing|est)$/, 'e', ''); t(/ily$/, 'y'); t(/ly$/, ''); t(/isation$/, 'ization'); t(/is(e|ed|es|ing)$/, 'ize'); t(/our$/, 'or');
+  return [...new Set(f)].filter((x) => x.length > 1);
+}
+export const clean = (s) => s.toLowerCase().replace(/[\u2019\u2018]/g, "'").replace(/ﬁ/g, 'fi').replace(/ﬂ/g, 'fl').replace(/[‐‑]/g, '-').replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').replace(/'s$/, '').replace(/\s+/g, ' ');
+export async function lookup(word, before = '', after = '') {
+  const w = clean(word), out = [], seen = new Set(); if (!w) return out;
+  const tries = []; if (!w.includes(' ')) { const a = clean(after), b = clean(before); if (a) tries.push(...forms(a).map((x) => `${w} ${x}`)); if (b) tries.push(...forms(w).map((x) => `${b} ${x}`)); }
+  for (const p of tries) { const e = await get(p); if (e) { out.push([p, e]); seen.add(p); break; } }
+  const last = w.lastIndexOf(' ') + 1; let own = 0;
+  for (const x of forms(w.slice(last)).map((q) => w.slice(0, last) + q)) { const e = seen.has(x) ? null : await get(x); if (e) { out.push([x, e]); if (++own === 2) break; } }
+  return out;
+}
