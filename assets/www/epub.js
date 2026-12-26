@@ -44,7 +44,7 @@ export function zip(files) {
 }
 /** The books inside a zip, each unpacked only when its turn comes. Null when the zip is itself a book. */
 export async function booksIn(blob) {
-  const z = await unzip(blob); if (z.files.has('META-INF/container.xml')) return null; const MAX = 5e8;
+  const z = await unzip(blob); if (z.files.has('META-INF/container.xml')) return null; const MAX = 1e8;
   return [...z.files.values()].filter((f) => !/(^|\/)(__MACOSX\/|\.)/.test(f.name) && /\.(pdf|epub|txt|md|zip)$/i.test(f.name)).slice(0, 2000).map((f) => ({ name: f.name.split('/').pop(), folder: f.name.split('/').at(-2) || '', size: f.size, load: async () => {
     if (f.flag & 1) throw { code: 'zip' }; if (f.size > MAX) throw { code: 'big' }; const s = await z.start(f), b = blob.slice(s, s + f.packed); if (!f.how) return b; if (f.how !== 8) throw { code: 'notbook' };
     const rd = b.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), out = []; let n = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; if ((n += value.length) > MAX) { rd.cancel(); throw { code: 'big' }; } out.push(value); } return new Blob(out); } }));
@@ -52,14 +52,15 @@ export async function booksIn(blob) {
 export async function notesIn(blob) { try { const t = await (await unzip(blob)).text(NOTE); return t ? JSON.parse(t) : null; } catch { return null; } }
 
 /* ---- pages ---- */
+const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
 const BLOCK = new Set('p div section article header footer aside main nav h1 h2 h3 h4 h5 h6 ul ol li dl dt dd blockquote pre table tbody thead tfoot tr figure figcaption hr body address center'.split(' ')), SKIP = new Set('script style head title template noscript audio video'.split(' '));
-const path = (base, rel) => { try { return decodeURIComponent(new URL(rel, 'http://x/' + base.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)); } catch { return rel; } };
-export class Pages { // chapters: [{ blocks: [{ type, t } | { img }], ids }]
+const path = (base, rel) => { try { return dec(new URL(rel, 'http://x/' + base.split('/').map(encodeURIComponent).join('/')).pathname.slice(1)); } catch { return rel; } };
+export class Pages { // chapters: [{ blocks: [{ type, t, links? } | { img }], ids }]
   constructor(z, chapters) {
-    this.epub = true; this.z = z; this.toc = []; this.P = [null]; this.S = []; this.at = new Map(); this.pics = new Map();
+    this.epub = true; this.z = z; this.toc = []; this.P = [null]; this.S = []; this.at = new Map(); this.byId = new Map(); this.pics = new Map();
     chapters.forEach((ch, ci) => {
       let pg = [], n = 0; const pages = [], cut = () => { if (pg.length) pages.push(pg); pg = []; n = 0; };
-      const put = (b) => { for (const id of b.ids || []) this.at.set(ci + '#' + id, this.P.length + pages.length); pg.push({ ...b, o: n }); n += b.t.length + 1; };
+      const put = (b) => { for (const id of b.ids || []) { this.at.set(ci + '#' + id, this.P.length + pages.length); if (b.t && !this.byId.has(ci + '#' + id)) this.byId.set(ci + '#' + id, b.t); } pg.push({ ...b, o: n }); n += b.t.length + 1; };
       for (const b of ch.blocks) { if (b.img) { put({ ...b, t: '' }); continue; } let t = b.t, cont = false; if (n > PAGE * .6 && n + t.length > PAGE * 1.3) cut(); while (t.length > PAGE * 1.3) { let k = t.lastIndexOf(' ', PAGE); if (k < PAGE / 2) k = PAGE; put({ ...b, t: t.slice(0, k).trimEnd(), cont }); cut(); t = t.slice(k).trimStart(); cont = true; } put({ ...b, t, cont }); if (n > PAGE) cut(); }
       cut(); this.at.set(ci + '#', this.P.length); if (!pages.length) return;
       for (let i = 0; i < pages.length; i += SEC) { const a = this.P.length, part = pages.slice(i, i + SEC); this.P.push(...part); this.S.push([a, a + part.length - 1]); }
@@ -74,7 +75,7 @@ export class Pages { // chapters: [{ blocks: [{ type, t } | { img }], ids }]
     const [a, b] = this.S[k], blocks = []; let chars = 0;
     for (let p = a; p <= b; p++) for (const x of this.P[p]) {
       if (x.img) { const src = await this.pic(x.img); if (src) blocks.push({ fig: true, src, p, o: x.o, alt: x.alt }); continue; }
-      chars += x.t.length; const last = blocks[blocks.length - 1]; if (x.cont && last?.runs) { last.runs[last.runs.length - 1].t += ' '; last.runs.push({ p, o: x.o, t: x.t }); } else blocks.push({ type: x.type, runs: [{ p, o: x.o, t: x.t }] });
+      chars += x.t.length; const last = blocks[blocks.length - 1]; if (x.cont && last?.runs) { last.runs[last.runs.length - 1].t += ' '; last.runs.push({ p, o: x.o, t: x.t, links: x.links }); } else blocks.push({ type: x.type, runs: [{ p, o: x.o, t: x.t, links: x.links }] });
     }
     return { k, a, b, blocks, chars: chars / (b - a + 1) };
   }
@@ -89,6 +90,12 @@ function blocksOf(doc, base) {
       if (n.nodeType !== 1) continue; const g = n.localName.toLowerCase(); if (SKIP.has(g) || n.hasAttribute('hidden')) continue; if (n.id) (cur && !BLOCK.has(g) ? cur.ids : ids).push(n.id);
       if (g === 'img' || g === 'image') { const s = n.getAttribute('src') || n.getAttribute('href') || n.getAttributeNS('http://www.w3.org/1999/xlink', 'href'); if (s && !/^(data|https?):/i.test(s)) { flush(); out.push({ img: path(base, s), alt: n.getAttribute('alt') || '', ids }); ids = []; } continue; }
       if (g === 'br') { if (cur) cur.t += ' '; continue; } if (g === 'td' || g === 'th') { walk(n, type); if (cur) cur.t += '   '; continue; }
+      if (g === 'a' && n.getAttribute('href') && !/^(https?|mailto|javascript):/i.test(n.getAttribute('href'))) {
+        const txt = (n.textContent || '').replace(/\s+/g, ' ').trim(), href = n.getAttribute('href');
+        const note = /noteref/.test(n.getAttribute('epub:type') || n.getAttribute('role') || '') || /^[\[(]?(\d{1,3}|[*†‡§])[\])]?$/.test(txt);
+        if (note && txt && href.includes('#')) { if (!cur) start(type); (cur.links ||= []).push({ label: txt, href, base }); }
+        walk(n, type); continue;
+      }
       if (!BLOCK.has(g)) { walk(n, type); continue; }
       const t = /^h[1-6]$/.test(g) ? (g === 'h1' ? 'h1' : g === 'h2' ? 'h2' : 'h3') : g === 'li' ? 'li' : g === 'figcaption' ? 'sm' : BLOCK.has(g) && type !== 'p' && !['p', 'div'].includes(g) ? type : type === 'li' ? 'li' : 'p';
       flush(); if (g === 'li') { start('li'); cur.t = '• '; } walk(n, t); if (cur && cur.t === '• ') cur = null; flush();
@@ -104,8 +111,12 @@ export async function openEpub(blob) {
   const items = new Map(tags(d, 'item').map((i) => [i.getAttribute('id'), { href: path(opf, i.getAttribute('href') || ''), type: i.getAttribute('media-type') || '', props: i.getAttribute('properties') || '' }]));
   const spine = tags(d, 'itemref').filter((r) => r.getAttribute('linear') !== 'no').map((r) => items.get(r.getAttribute('idref'))).filter((i) => i && /html|xml/.test(i.type) && !/svg/.test(i.type)), chapters = [];
   for (const i of spine) { const t = await z.text(i.href); chapters.push({ href: i.href, blocks: t ? blocksOf(parse(t, 'application/xhtml+xml'), i.href) : [] }); }
-  const b = new Pages(z, chapters), where = (href, base) => { const [f, id] = href.split('#'), ci = chapters.findIndex((c) => c.href === (f ? path(base, f) : base)); return ci < 0 ? null : b.at.get(ci + '#' + (id ? decodeURIComponent(id) : '')) || b.at.get(ci + '#'); };
-  b.title = tags(d, 'title')[0]?.textContent.trim(); b.author = tags(d, 'creator')[0]?.textContent.trim(); const add = (t, dd, href, base) => { const p = href && where(href, base); if (p && p <= b.N && t.trim()) b.toc.push({ t: t.replace(/\s+/g, ' ').trim(), d: dd, p }); };
+  const b = new Pages(z, chapters), keyOf = (href, base) => { const [f, id] = href.split('#'), ci = chapters.findIndex((c) => c.href === (f ? path(base, f) : base)); return ci < 0 ? null : ci + '#' + (id ? dec(id) : ''); };
+  const where = (href, base) => { const k = keyOf(href, base); return k ? (b.at.get(k) || b.at.get(k.split('#')[0] + '#')) : null; };
+  b.noteFor = (href, base) => { const k = keyOf(href, base); return k ? b.byId.get(k) || null : null; };
+  b.title = tags(d, 'title')[0]?.textContent.trim(); b.author = tags(d, 'creator')[0]?.textContent.trim();
+  b.isbn = tags(d, 'identifier').map((x) => x.textContent.trim()).find((x) => /(?:isbn|97[89]|^\d{9}[\dxX]$)/i.test(x)) || '';
+  const add = (t, dd, href, base) => { const p = href && where(href, base); if (p && p <= b.N && t.trim()) b.toc.push({ t: t.replace(/\s+/g, ' ').trim(), d: dd, p }); };
   const nav = [...items.values()].find((i) => /\bnav\b/.test(i.props)), ncx = [...items.values()].find((i) => /ncx/.test(i.type));
   if (nav) { const n = parse(await z.text(nav.href) || '', 'application/xhtml+xml'), root = tags(n, 'nav').find((x) => /toc/.test(x.getAttribute('epub:type') || x.getAttributeNS('http://www.idpf.org/2007/ops', 'type') || '')) || tags(n, 'nav')[0]; for (const a of root ? tags(root, 'a') : []) { let dd = -1, e = a; while (e && e !== root) { if (e.localName === 'ol') dd++; e = e.parentNode; } add(a.textContent, Math.min(2, Math.max(0, dd)), a.getAttribute('href'), nav.href); } }
   if (!b.toc.length && ncx) for (const p of tags(parse(await z.text(ncx.href) || '', 'application/xml'), 'navPoint')) { let dd = 0, e = p.parentNode; while (e) { if (e.localName === 'navPoint') dd++; e = e.parentNode; } add(tags(p, 'text')[0]?.textContent || '', Math.min(2, dd), tags(p, 'content')[0]?.getAttribute('src'), ncx.href); }

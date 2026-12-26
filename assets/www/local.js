@@ -1,6 +1,7 @@
 // Books that live inside Nightstand itself: articles, books out of a zip, and files opened on the website. Their notes are in the app and in the Drive copy.
 const held = new Map(), MIME = { pdf: 'application/pdf', epub: 'application/epub+zip', txt: 'text/plain', md: 'text/plain' };
-const parts = (uri) => { const [sha, size, ...name] = uri.slice(6).split('/'); return { sha, size: +size, name: decodeURIComponent(name.join('/')) }; };
+const dec = (s) => { try { return decodeURIComponent(s); } catch { return s; } };
+const parts = (uri) => { const [sha, size, ...name] = uri.slice(6).split('/'); return { sha, size: +size, name: dec(name.join('/')) }; };
 export const isLocal = (u) => /^local:/.test(u || '');
 /** Takes in a file's content; its address is the content itself, so the same file taken twice is the same book. */
 export async function hold(blob, name) {
@@ -14,7 +15,7 @@ export const pick = (folder) => new Promise((ok) => {
   i.onchange = () => { const l = [...i.files].filter((f) => /\.(pdf|epub|txt|md|zip)$/i.test(f.name) && !/(^|\/)\./.test(f.webkitRelativePath || '')); i.remove(); ok(l.map((f) => ({ name: f.name, folder: (f.webkitRelativePath || '').split('/').at(-2) || '', size: f.size, load: async () => f }))); };
   i.click();
 });
-export const info = async (uri) => { const { name, size } = parts(uri); return { uri, name, size, mod: 1, write: false, place: 'this phone' }; };
+export const info = async (uri) => { const { name, size } = parts(uri); return { uri, name, size, mod: 1, write: false, place: 'this device' }; };
 export const read = async (uri) => { const b = held.get(uri); if (!b) throw { code: 'read' }; held.delete(uri); return { blob: b, sha: parts(uri).sha }; };
 export const write = async () => { throw { code: 'readonly' }; };
 export const list = async () => [];

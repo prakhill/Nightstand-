@@ -1,2 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources><style name="App" parent="@android:style/Theme.Material.Light.NoActionBar"><item name="android:windowBackground">@color/paper</item><item name="android:colorAccent">#2b5876</item></style><color name="paper">#eceae4</color><color name="night">#14202e</color></resources>
+<resources>
+  <style name="AppBase" parent="@android:style/Theme.Material.Light.NoActionBar">
+    <item name="android:windowBackground">@color/paper</item>
+    <item name="android:colorAccent">#2b5876</item>
+    <item name="android:windowFullscreen">true</item>
+    <item name="android:statusBarColor">@android:color/transparent</item>
+    <item name="android:navigationBarColor">@android:color/transparent</item>
+  </style>
+  <style name="App" parent="AppBase"/>
+  <color name="paper">#eceae4</color>
+  <color name="night">#14202e</color>
+</resources>

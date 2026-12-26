@@ -13,7 +13,10 @@ export class Extractor {
   // words found on a scanned page
   setScan(n, rows) { this.scans.set(n, rows); this.rawC.delete(n); this.secC.delete(this.secOf(n)); }
   raw(n) {
-    if (!this.rawC.has(n)) this.rawC.set(n, this._raw(n).catch((e) => { this.rawC.delete(n); throw e; }));
+    if (!this.rawC.has(n)) {
+      this.rawC.set(n, this._raw(n).catch((e) => { this.rawC.delete(n); throw e; }));
+      if (this.rawC.size > 24) for (const j of this.rawC.keys()) if (Math.abs(j - n) > 10) { this.rawC.delete(j); break; }
+    }
     return this.rawC.get(n);
   }
   async _raw(n) {
@@ -188,6 +191,7 @@ export class Extractor {
       const x = c.getContext('2d', { willReadFrequently: true });
       await page.render({ canvasContext: x, viewport: v }).promise;
       p.thumb = x.getImageData(0, 0, c.width, c.height);
+      c.width = c.height = 0; // free canvas bitmap right away
     }
     const { data, width, height } = p.thumb, X0 = Math.max(0, x0 * s | 0), X1 = Math.min(width, x1 * s | 0), Y0 = Math.max(0, y0 * s | 0), Y1 = Math.min(height, y1 * s | 0);
     let a = 1e9, b = 1e9, c = -1, d = -1, n = 0;

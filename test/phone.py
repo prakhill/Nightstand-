@@ -1,5 +1,5 @@
-"""Drives the installed app on an emulator: open a PDF through Android's picker, look a word up, underline it, check it is saved in the file."""
-import subprocess as sp, re, time, os, sys, xml.etree.ElementTree as X
+"""Drives the installed app on an emulator: full screen (status & nav bars hidden, incl. after picker & keyboard), open a PDF, look a word up, underline, rename in a chosen folder, and verify persistence."""
+import subprocess as sp, re, time, os, sys, zipfile, xml.etree.ElementTree as X
 os.makedirs('shots', exist_ok=True); n = 0
 def adb(*a, b=False): r = sp.run(['adb', *a], capture_output=True, timeout=90); return r.stdout if b else r.stdout.decode(errors='replace') + r.stderr.decode(errors='replace')
 def sh(c): return adb('shell', c)
@@ -24,31 +24,63 @@ def texts(want=None):
         if not want or want in t: break
         time.sleep(3)
     return t
+def bars_hidden():
+    # what the screen itself reports: both bars must be listed, and neither visible
+    d = sh('dumpsys window'); ok = True
+    for kind in ('statusBars', 'navigationBars'):
+        l = [m.group(0).strip() for m in re.finditer(r'InsetsSource[^\n]*' + kind + r'[^\n]*[vV]isible=(true|false)[^\n]*', d)]
+        if not l or any(re.search(r'[vV]isible=true', x) for x in l): ok = False; print('BAR', kind, l[:4] or 'not found in the report')
+    return ok
+
 A = 'in.prateek.nightstand/.MainActivity'
 print(adb('install', '-r', 'out/Nightstand.apk')); adb('push', 'test/one.pdf', '/sdcard/Download/one.pdf'); sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/one.pdf')
-size = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]; x, y = size[0] * 3 // 10, size[1] // 2 # inside the left one of the two pages a tablet shows
+W, H = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]
+x, y = W * 3 // 10, H // 2 # inside the left page on tablet or main column on phone
 adb('logcat', '-c'); sh('am start -W -n ' + A); time.sleep(10); shot('library')
-tap('Open', exact=True); tap('This phone or another app'); time.sleep(3); shot('picker')
+check('full screen on start (status and nav bars hidden)', bars_hidden())
+
+tap('Open', exact=True); tap('This device or another app'); time.sleep(3); shot('picker')
 check('pdf listed in Downloads', tap('one.pdf', 5, exact=True)); time.sleep(8); shot('book'); check('book text shown', 'Working capital' in texts())
+check('full screen after file picker', bars_hidden())
+
 sh('cmd connectivity airplane-mode enable'); time.sleep(3) # the dictionary must work with no internet at all
-sh(f'input swipe {x} {y} {x} {y} 1000'); time.sleep(3); shot('meaning'); t = texts(); check('meaning shown with no internet', re.search(r'\b(noun|verb|adjective|adverb)\b', t)); check('no Android copy bar over it', 'Read aloud' not in t and 'Select all' not in t)
+sh(f'input swipe {x} {y} {x} {y} 1000'); time.sleep(3); shot('meaning'); t = texts(); check('meaning shown with no internet', bool(re.search(r'\b(noun|verb|adjective|adverb)\b', t))); check('no Android copy bar over it', 'Read aloud' not in t and 'Select all' not in t)
 sh('cmd connectivity airplane-mode disable'); check('underline button', tap('Underline')); shot('underlined'); sh('input keyevent 4'); time.sleep(8); shot('saved')
 d = pdf(); check('underline saved inside the PDF', b'NightstandMarks' in d and b'/Underline' in d)
+
+# keyboard open & close in library search: bars must stay hidden after keyboard closes
+if tap('Search your library', 2):
+    time.sleep(2); sh('input text test'); time.sleep(1); sh('input keyevent 4'); time.sleep(2); sh('input keyevent 4'); time.sleep(2)
+    check('full screen after keyboard', bars_hidden())
+
 # killed by Android while reading: comes back to the book, mark still there
 tap('Continue reading'); time.sleep(5); sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(9); shot('after-kill'); check('returns to the book after being killed', 'Working capital' in texts('Working capital'))
+
 # home button straight after marking: saved without closing the book
-sh(f'input swipe {x} {y+260} {x} {y+260} 1000'); time.sleep(3); tap('Highlight Yellow'); sh('input keyevent 3'); time.sleep(8); d = pdf(); check('saved when leaving the app', d.count(b'/Highlight') >= 1 and b'/Underline' in d)
-sh('am start -n ' + A); time.sleep(3); sh(f'input tap {x} {y}'); time.sleep(2); shot('tap-mark'); check('tapping a mark opens it', tap('Done', 3, exact=True)); time.sleep(1); sh(f'input tap {x} {y+400}'); time.sleep(2); shot('menu'); check('menu opens', tap('Original page')); time.sleep(5); shot('original'); sh(f'input stylus swipe {size[0]//2} {y} {size[0]//2+200} {y+60} 600'); time.sleep(2); shot('s-pen'); print('S Pen bar', 'Eraser' in texts()); tap('Stop drawing', 1); sh('input swipe 900 1000 200 1000 150'); time.sleep(4); shot('original-page-2'); tap('Page', 1)
-sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); shot('landscape'); sh('settings put system user_rotation 0'); time.sleep(3); shot('back-to-portrait')
+y2 = min(H - H // 8, y + H // 5)
+sh(f'input swipe {x} {y2} {x} {y2} 1000'); time.sleep(3); tap('Highlight Yellow'); sh('input keyevent 3'); time.sleep(8); d = pdf(); check('saved when leaving the app', d.count(b'/Highlight') >= 1 and b'/Underline' in d)
+sh('am start -n ' + A); time.sleep(3); sh(f'input tap {x} {y}'); time.sleep(2); shot('tap-mark'); check('tapping a mark opens it', tap('Done', 3, exact=True)); time.sleep(1)
+sh(f'input tap {W // 2} {H // 2}'); time.sleep(2); shot('menu'); check('menu opens', tap('Original page')); time.sleep(5); shot('original')
+sh(f'input stylus swipe {W // 2} {y} {min(W - 20, W // 2 + W // 5)} {min(H - 20, y + H // 15)} 600'); time.sleep(2); shot('s-pen'); print('S Pen bar', 'Eraser' in texts()); tap('Stop drawing', 1)
+sh(f'input swipe {W * 8 // 10} {H // 2} {W * 2 // 10} {H // 2} 150'); time.sleep(4); shot('original-page-2'); tap('Page', 1)
+
+sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); shot('landscape'); check('full screen in landscape', bars_hidden()); sh('settings put system user_rotation 0'); time.sleep(3); shot('back-to-portrait')
 sh('input keyevent 4'); time.sleep(3); tap('Display settings'); tap('Night', exact=True); time.sleep(1); shot('night'); sh('input keyevent 4'); time.sleep(1)
 sh('cmd connectivity airplane-mode enable'); time.sleep(2); tap('Continue reading'); time.sleep(4); shot('no-internet'); check('opens with no internet', 'could not' not in texts().lower()); sh('cmd connectivity airplane-mode disable')
-# an article shared from the browser, a whole folder with a folder and a zip in it, and the reading page
+
+# an article shared from the browser, a whole folder with a folder and a zip in it, rename a real file in the chosen folder, and the reading page
 time.sleep(4); sh(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Working capital https://en.wikipedia.org/wiki/Working_capital' -n {A}"); time.sleep(12); t = texts('current assets'); shot('article'); check('a shared article opens in the reader', 'current assets' in t); sh('input keyevent 4'); time.sleep(3)
-import zipfile; raw = open('test/one.pdf', 'rb').read(); os.makedirs('up/Books/Finance', exist_ok=True); open('up/Books/Finance/Two.pdf', 'wb').write(raw + b'\n%2\n'); z = zipfile.ZipFile('up/Books/More.zip', 'w', zipfile.ZIP_DEFLATED); z.writestr('Three.pdf', raw + b'\n%3\n'); z.writestr('in/Lamp.epub', open('test/book.epub', 'rb').read()); z.close(); adb('push', 'up/Books', '/sdcard/Download/')
+raw = open('test/one.pdf', 'rb').read(); os.makedirs('up/Books/Finance', exist_ok=True); open('up/Books/Finance/Two.pdf', 'wb').write(raw + b'\n%2\n'); z = zipfile.ZipFile('up/Books/More.zip', 'w', zipfile.ZIP_DEFLATED); z.writestr('Three.pdf', raw + b'\n%3\n'); z.writestr('in/Lamp.epub', open('test/book.epub', 'rb').read()); z.close(); adb('push', 'up/Books', '/sdcard/Download/')
 tap('Open', exact=True); tap('A whole folder'); time.sleep(3); shot('folder-picker'); tap('Books', exact=True); tap('Use this folder'); tap('Allow', exact=True); time.sleep(4); shot('folder-found'); tap('Import all'); t = texts('Import finished'); shot('imported'); check('a whole folder is imported, zip and all', '3 books added' in t); tap('Done', exact=True); shot('shelves')
-tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', re.search(r'\d+% read, \d+% left', t)); sh('input keyevent 4'); time.sleep(1)
+
+# rename a real file in the chosen folder (Two.pdf -> Find the right name -> Rename) and verify after restart
+check('the badly named book is there', tap('Options for Two', 8)); check('it offers to find the name', tap('Find the right name', 6)); time.sleep(6); shot('rename-offer')
+if not tap('Rename', 6, exact=True): print('OFFER', texts()[:600])
+time.sleep(4); names = sh('ls /sdcard/Download/Books/Finance'); check('the real file has a new name', names.strip().endswith('.pdf') and 'Two.pdf' not in names); print('NAME', names.strip())
+sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(8); shot('after-rename-restart'); check('the book is still there under its new name', re.sub(r'\.pdf$', '', names.strip()).split(' - ')[0] in texts())
+
+tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', bool(re.search(r'\d+% read, \d+% left', t))); sh('input keyevent 4'); time.sleep(1)
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
-# shared from another app (read-only), then the reader is asked to keep a copy
 sh('input keyevent 4'); time.sleep(2); tap('Open', exact=True); tap('Connect Google Drive'); check('Drive button leads somewhere', 'Google' in texts()); shot('drive'); sh('input keyevent 4')
 print('RESULT', 'PASS' if not fails else 'FAIL ' + ', '.join(fails)); sys.exit(1 if fails else 0)

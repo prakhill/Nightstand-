@@ -6,13 +6,18 @@ import android.content.res.Configuration;
 import android.database.Cursor;
 import android.graphics.Color;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import android.util.Base64;
+import android.view.DisplayCutout;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.webkit.*;
 import java.io.*;
 import java.security.MessageDigest;
@@ -20,7 +25,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.json.*;
 
-/** Shows the reader (assets/www) and gives it Android's file access: pick, read and overwrite PDFs in Drive, OneDrive or phone storage. */
+/** Shows the reader (assets/www) and gives it Android's file access: pick, read, rename and overwrite PDFs in Drive, OneDrive or device storage. */
 public class MainActivity extends Activity {
   static final String HOST = "appassets.androidplatform.net", HOME = "https://" + HOST + "/index.html";
   static final int PICK = 1, TREE = 2;
@@ -29,7 +34,8 @@ public class MainActivity extends Activity {
   final ExecutorService io = Executors.newSingleThreadExecutor();
   final Map<String, File> parts = new ConcurrentHashMap<>();
   android.net.ConnectivityManager.NetworkCallback net;
-  String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready; Drive drive;
+  String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready, darkBars;
+  int cutT, cutR, cutB, cutL; Drive drive;
   android.speech.tts.TextToSpeech tts; boolean ttsOk; String nextId, nextText; float nextRate;
 
   @Override protected void onCreate(Bundle b) {
@@ -38,10 +44,26 @@ public class MainActivity extends Activity {
     web = new Page(this);
     web.setBackgroundColor(Color.parseColor("#eceae4"));
     root = new android.widget.FrameLayout(this); root.setBackgroundColor(Color.parseColor("#eceae4")); root.addView(web); setContentView(root);
-    root.setOnApplyWindowInsetsListener((v, in) -> { // keep clear of the status bar, navigation bar and keyboard
-      if (android.os.Build.VERSION.SDK_INT >= 30) { android.graphics.Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime()); ((View) v).setPadding(i.left, i.top, i.right, i.bottom); return WindowInsets.CONSUMED; }
+    hideBars(); root.post(this::hideBars);
+    root.setOnApplyWindowInsetsListener((v, in) -> { // full screen under the cutout; pad only for the keyboard and send cutout insets to CSS
+      float d = Math.max(1f, getResources().getDisplayMetrics().density);
+      if (Build.VERSION.SDK_INT >= 30) {
+        android.graphics.Insets cut = in.getInsets(WindowInsets.Type.displayCutout());
+        android.graphics.Insets ime = in.getInsets(WindowInsets.Type.ime());
+        cutT = Math.round(cut.top / d); cutR = Math.round(cut.right / d); cutB = Math.round(cut.bottom / d); cutL = Math.round(cut.left / d);
+        v.setPadding(0, 0, 0, ime.bottom); sendInsets();
+        if (ime.bottom == 0) v.post(this::hideBars);
+        return WindowInsets.CONSUMED;
+      }
+      if (Build.VERSION.SDK_INT >= 28) {
+        DisplayCutout dc = in.getDisplayCutout();
+        if (dc != null) { cutT = Math.round(dc.getSafeInsetTop() / d); cutR = Math.round(dc.getSafeInsetRight() / d); cutB = Math.round(dc.getSafeInsetBottom() / d); cutL = Math.round(dc.getSafeInsetLeft() / d); sendInsets(); }
+      }
       return v.onApplyWindowInsets(in);
     });
+    if (Build.VERSION.SDK_INT >= 33) { // Android 13-17 predictive back gesture
+      getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
+    }
     WebSettings s = web.getSettings();
     s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setGeolocationEnabled(false); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100); ua = String.valueOf(s.getUserAgentString()).replace("; wv", "");
     web.addJavascriptInterface(new Bridge(), "Native");
@@ -61,6 +83,40 @@ public class MainActivity extends Activity {
     onNewIntent(getIntent());
     web.loadUrl(HOME);
   }
+
+  /** Keeps status and navigation bars hidden from the first frame, after dialogs, pickers, rotation and the keyboard. */
+  void hideBars() {
+    if (Build.VERSION.SDK_INT >= 30) {
+      getWindow().setDecorFitsSystemWindows(false);
+      WindowManager.LayoutParams lp = getWindow().getAttributes();
+      if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        getWindow().setAttributes(lp);
+      }
+      WindowInsetsController c = getWindow().getInsetsController();
+      if (c != null) {
+        c.hide(WindowInsets.Type.systemBars());
+        c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        c.setSystemBarsAppearance(darkBars ? 0 : mask, mask);
+      }
+    } else {
+      if (Build.VERSION.SDK_INT >= 28) {
+        WindowManager.LayoutParams lp = getWindow().getAttributes();
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        getWindow().setAttributes(lp);
+      }
+      @SuppressWarnings("deprecation") int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+      if (!darkBars) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+      getWindow().getDecorView().setSystemUiVisibility(flags);
+    }
+  }
+  void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
+  @Override protected void onResume() { super.onResume(); hideBars(); if (root != null) root.post(this::hideBars); if (ready) js("window.__resume&&__resume()"); }
+  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { hideBars(); if (root != null) root.post(this::hideBars); } }
+  @Override public void onConfigurationChanged(Configuration newConfig) { super.onConfigurationChanged(newConfig); hideBars(); if (root != null) root.post(this::hideBars); }
+
   /** A page without Android's floating Copy/Share bar, which would cover the word meaning. The app has its own bar. */
   static class Page extends WebView {
     Page(Context c) { super(c); }
@@ -76,12 +132,28 @@ public class MainActivity extends Activity {
     @Override public void onGetContentRect(android.view.ActionMode m, View v, android.graphics.Rect r) { if (in instanceof android.view.ActionMode.Callback2) ((android.view.ActionMode.Callback2) in).onGetContentRect(m, v, r); else super.onGetContentRect(m, v, r); }
   }
 
+  private static Uri safeUri(Intent i, String key) {
+    try { Object o = i.getParcelableExtra(key); return o instanceof Uri ? (Uri) o : null; } catch (RuntimeException e) { return null; }
+  }
   @Override protected void onNewIntent(Intent i) {
-    super.onNewIntent(i); if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return; Uri d = i.getData();
-    Uri u = Intent.ACTION_SEND.equals(i.getAction()) ? (Uri) i.getParcelableExtra(Intent.EXTRA_STREAM) : Intent.ACTION_VIEW.equals(i.getAction()) ? d : null;
-    List<Uri> l = new ArrayList<>(); if (u != null) l.add(u); if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) { ArrayList<Uri> m = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM); if (m != null) l.addAll(m); }
-    boolean any = false; for (Uri x : l) if (x != null && "content".equals(x.getScheme()) && !getPackageName().equals(x.getAuthority())) { viewed.add(x); keep(x, i.getFlags()); any = true; }
-    CharSequence t = u == null && Intent.ACTION_SEND.equals(i.getAction()) ? i.getCharSequenceExtra(Intent.EXTRA_TEXT) : null; if (t != null) { link = t.length() > 20000 ? t.subSequence(0, 20000).toString() : t.toString(); any = true; } // an article shared from the browser
+    super.onNewIntent(i); if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+    boolean any = false;
+    // R3: SEND text/plain with an http(s) link wins over a preview picture attached in EXTRA_STREAM
+    CharSequence txt = Intent.ACTION_SEND.equals(i.getAction()) ? i.getCharSequenceExtra(Intent.EXTRA_TEXT) : null;
+    String ts = txt == null ? null : (txt.length() > 20000 ? txt.subSequence(0, 20000).toString() : txt.toString());
+    boolean textLink = ts != null && "text/plain".equals(i.getType()) && ts.toLowerCase(Locale.ROOT).matches("(?s).*https?://\\S+.*");
+    if (textLink) {
+      link = ts; any = true;
+    } else {
+      Uri d = i.getData();
+      Uri u = Intent.ACTION_SEND.equals(i.getAction()) ? safeUri(i, Intent.EXTRA_STREAM) : Intent.ACTION_VIEW.equals(i.getAction()) ? d : null;
+      List<Uri> l = new ArrayList<>(); if (u != null) l.add(u);
+      if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) {
+        try { ArrayList<?> m = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM); if (m != null) for (Object o : m) if (o instanceof Uri) l.add((Uri) o); } catch (RuntimeException ignored) {}
+      }
+      for (Uri x : l) if (x != null && "content".equals(x.getScheme()) && !getPackageName().equals(x.getAuthority())) { viewed.add(x); keep(x, i.getFlags()); any = true; }
+      if (u == null && ts != null) { link = ts; any = true; } // an article shared from the browser
+    }
     if (any) { setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); }
   }
   @Override protected void onDestroy() { if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); }
@@ -91,7 +163,8 @@ public class MainActivity extends Activity {
     if (link != null) { js("window.__link(" + JSONObject.quote(link) + ")"); link = null; }
     final List<Uri> l = new ArrayList<>(viewed); viewed.clear(); if (l.size() == 1) io.execute(() -> js("window.__view(" + meta(l.get(0)) + ")")); else if (!l.isEmpty()) io.execute(() -> { JSONArray a = new JSONArray(); for (Uri u : l) a.put(meta(u)); js("window.__many(" + a + ")"); });
   }
-  @Override public void onBackPressed() { web.evaluateJavascript("window.__back?window.__back():false", r -> { if (!"true".equals(r)) moveTaskToBack(true); }); }
+  void handleBack() { web.evaluateJavascript("window.__back?window.__back():false", r -> { if (!"true".equals(r)) moveTaskToBack(true); }); }
+  @SuppressWarnings("deprecation") @Override public void onBackPressed() { handleBack(); }
   void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
   void reply(String cb, Object o) { js("window.__cb(" + JSONObject.quote(cb) + "," + o + ")"); }
   static JSONObject err(String m) { JSONObject o = new JSONObject(); try { o.put("err", m); } catch (JSONException e) { /* cannot happen */ } return o; }
@@ -107,7 +180,11 @@ public class MainActivity extends Activity {
         h.put("Cache-Control", "no-store");
         return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new FileInputStream(t) { @Override public void close() throws IOException { super.close(); t.delete(); } });
       }
-      if (p.equals("/_web")) return page(u.getQueryParameter("u"));
+      if (p.equals("/_web")) {
+        long cap = 40000000L; String ms = u.getQueryParameter("max");
+        if (ms != null) try { long m = Long.parseLong(ms); if (m > 0 && m < cap) cap = m; } catch (NumberFormatException ignored) {}
+        return page(u.getQueryParameter("u"), cap);
+      }
       String t = p.endsWith(".html") ? "text/html" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".json") ? "application/json" : p.endsWith(".woff2") ? "font/woff2" : p.endsWith(".wasm") ? "application/wasm" : p.endsWith("traineddata") ? "application/octet-stream" : "text/plain";
       return new WebResourceResponse(t, t.startsWith("text/") || t.endsWith("json") ? "utf-8" : null, getAssets().open("www" + p));
     } catch (Exception | OutOfMemoryError e) {
@@ -116,19 +193,42 @@ public class MainActivity extends Activity {
       return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
     }
   }
-  /** Fetches a web page or picture for an article. Only over https and only from the internet, never from this phone or the home network. Sent without cookies. */
-  WebResourceResponse page(String s) throws IOException {
+  /** R8: refuse local, private, CGNAT (100.64.0.0/10), 0.0.0.0/8, multicast and IPv4-mapped IPv6 addresses. */
+  private static boolean blockedV4(int b0, int b1) {
+    return b0 == 0 || b0 == 10 || b0 == 127 || (b0 == 100 && (b1 & 0xc0) == 64) || (b0 == 169 && b1 == 254) || (b0 == 172 && (b1 & 0xf0) == 16) || (b0 == 192 && b1 == 168) || b0 >= 224;
+  }
+  static boolean blocked(java.net.InetAddress a) {
+    if (a.isLoopbackAddress() || a.isAnyLocalAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress() || a.isMulticastAddress()) return true;
+    byte[] b = a.getAddress();
+    if (b.length == 4) return blockedV4(b[0] & 0xff, b[1] & 0xff);
+    if (b.length == 16) {
+      if ((b[0] & 0xfe) == 0xfc) return true; // fc00::/7 unique local
+      if ((b[0] & 0xff) == 0xfe && (b[1] & 0xc0) == 0x80) return true; // fe80::/10 link-local
+      boolean z10 = true; for (int i = 0; i < 10; i++) if (b[i] != 0) { z10 = false; break; }
+      boolean v4map = z10 && ((b[10] == 0 && b[11] == 0) || ((b[10] & 0xff) == 0xff && (b[11] & 0xff) == 0xff)); // ::x.x.x.x or ::ffff:x.x.x.x
+      boolean nat64 = b[0] == 0 && b[1] == 0x64 && (b[2] & 0xff) == 0xff && (b[3] & 0xff) == 0x9b && b[4] == 0 && b[5] == 0 && b[6] == 0 && b[7] == 0 && b[8] == 0 && b[9] == 0 && b[10] == 0 && b[11] == 0;
+      if (v4map || nat64) return blockedV4(b[12] & 0xff, b[13] & 0xff);
+    }
+    return false;
+  }
+  /** Fetches a web page, picture or API answer. Only over https and only from the internet, never from this device or the home network. Sent without cookies. Streams to a temp file (R1). */
+  WebResourceResponse page(String s, long cap) throws IOException {
     java.net.URL u = new java.net.URL(s);
     for (int hop = 0; hop < 8; hop++) {
       if ("http".equals(u.getProtocol())) u = new java.net.URL("https", u.getHost(), u.getFile()); if (!"https".equals(u.getProtocol())) throw new IOException("not a web page");
-      for (java.net.InetAddress a : java.net.InetAddress.getAllByName(u.getHost())) if (a.isLoopbackAddress() || a.isAnyLocalAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress() || a.isMulticastAddress() || (a instanceof java.net.Inet6Address && (a.getAddress()[0] & 0xfe) == 0xfc)) throw new IOException("not on the internet");
+      for (java.net.InetAddress a : java.net.InetAddress.getAllByName(u.getHost())) if (blocked(a)) throw new IOException("not on the internet");
       java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
       try {
-        c.setInstanceFollowRedirects(false); c.setConnectTimeout(12000); c.setReadTimeout(15000); c.setRequestProperty("User-Agent", ua); c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/pdf,image/webp,image/png,image/jpeg,*/*;q=0.5"); c.setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag() + ",en;q=0.7");
+        c.setInstanceFollowRedirects(false); c.setConnectTimeout(12000); c.setReadTimeout(15000); c.setRequestProperty("User-Agent", ua); c.setRequestProperty("Accept", "application/json,text/html,application/xhtml+xml,application/pdf,image/webp,image/png,image/jpeg,*/*;q=0.5"); c.setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag() + ",en;q=0.7");
         int code = c.getResponseCode(); String to = c.getHeaderField("Location"); if (code >= 300 && code < 400 && to != null) { u = new java.net.URL(u, to); continue; } if (code != 200) throw new FileNotFoundException("answer " + code);
-        ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[65536]; int n; try (InputStream in = c.getInputStream()) { while ((n = in.read(b)) > 0) { o.write(b, 0, n); if (o.size() > 40000000) throw new IOException("too big"); } }
-        Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "no-store"); h.put("X-Content-Type-Options", "nosniff"); h.put("X-Url", u.toExternalForm()); h.put("X-Type", String.valueOf(c.getContentType()));
-        return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new ByteArrayInputStream(o.toByteArray())); // never as a page: nothing in it can run
+        final File t = File.createTempFile("web", ".tmp", getCacheDir());
+        try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(t)) {
+          byte[] b = new byte[65536]; int n; long tot = 0;
+          while ((n = in.read(b)) > 0) { tot += n; if (tot > cap) throw new IOException("too big"); o.write(b, 0, n); }
+        } catch (IOException e) { t.delete(); throw e; }
+        Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "no-store"); h.put("X-Content-Type-Options", "nosniff"); h.put("X-Url", u.toExternalForm());
+        String ct = c.getContentType(); if (ct != null) h.put("X-Type", ct); // R7: only when server sent one
+        return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new FileInputStream(t) { @Override public void close() throws IOException { super.close(); t.delete(); } }); // never as a page: nothing in it can run
       } finally { c.disconnect(); }
     }
     throw new IOException("too many redirects");
@@ -162,8 +262,8 @@ public class MainActivity extends Activity {
           i = c.getColumnIndex(Document.COLUMN_FLAGS); if (i >= 0) fl = c.getLong(i);
         }
       } catch (RuntimeException e) { o.put("gone", true); }
-      o.put("write", canWrite(u, fl)); String a = String.valueOf(u.getAuthority());
-      o.put("place", a.contains("google.android.apps.docs") ? "Google Drive" : a.contains("skydrive") || a.contains("onedrive") ? "OneDrive" : "this phone");
+      o.put("write", canWrite(u, fl)); o.put("rename", (fl & Document.FLAG_SUPPORTS_RENAME) != 0); String a = String.valueOf(u.getAuthority());
+      o.put("place", a.contains("google.android.apps.docs") ? "Google Drive" : a.contains("skydrive") || a.contains("onedrive") ? "OneDrive" : "this device");
     } catch (JSONException e) { /* cannot happen */ }
     return o;
   }
@@ -180,6 +280,7 @@ public class MainActivity extends Activity {
   }
 
   @Override protected void onActivityResult(int req, int res, Intent d) {
+    hideBars(); if (root != null) root.post(this::hideBars);
     if (req == Drive.ASK) { drive.answered(res, d, this::connected); return; }
     final String cb = pickCb; pickCb = null;
     if (cb == null && (res != RESULT_OK || d == null)) return;
@@ -199,7 +300,19 @@ public class MainActivity extends Activity {
   }
 
   class Bridge {
-    @JavascriptInterface public void ready() { runOnUiThread(() -> { ready = true; sendViewed(); if (folder != null) { js(folder); folder = null; } }); }
+    @JavascriptInterface public void ready() { runOnUiThread(() -> { ready = true; sendInsets(); sendViewed(); if (folder != null) { js(folder); folder = null; } }); }
+    @JavascriptInterface public String deviceInfo() {
+      JSONObject o = new JSONObject();
+      try {
+        String mk = Build.MANUFACTURER == null ? "" : Build.MANUFACTURER.trim(), md = Build.MODEL == null ? "" : Build.MODEL.trim();
+        String model = !mk.isEmpty() && !md.toLowerCase(Locale.ROOT).startsWith(mk.toLowerCase(Locale.ROOT)) ? mk + " " + md : md;
+        String name = null; try { name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME); } catch (Exception ignored) {}
+        if (name == null || name.trim().isEmpty()) name = model;
+        String ver = ""; try { ver = getPackageManager().getPackageInfo(getPackageName(), 0).versionName; } catch (Exception ignored) {}
+        o.put("name", name.trim()); o.put("model", model); o.put("ver", ver == null ? "" : ver);
+      } catch (JSONException ignored) {}
+      return o.toString();
+    }
     @JavascriptInterface public void pick(String cb, boolean folder) {
       runOnUiThread(() -> {
         Intent i = folder ? new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/pdf", "application/epub+zip", "text/plain", "text/markdown", "application/zip", "application/x-zip-compressed"}).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
@@ -207,11 +320,25 @@ public class MainActivity extends Activity {
         String last = getPreferences(MODE_PRIVATE).getString("last", "content://com.android.externalstorage.documents/document/primary%3ADownload");
         i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(last));
         i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        pickCb = cb; try { startActivityForResult(i, folder ? TREE : PICK); } catch (ActivityNotFoundException e) { pickCb = null; reply(cb, err("No file picker on this phone")); }
+        pickCb = cb; try { startActivityForResult(i, folder ? TREE : PICK); } catch (ActivityNotFoundException e) { pickCb = null; reply(cb, err("No file picker on this device")); }
       });
     }
     @JavascriptInterface public void list(String cb, String tree) { io.execute(() -> { try { Uri t = Uri.parse(tree); JSONArray a = new JSONArray(); String top = DocumentsContract.getTreeDocumentId(t); walk(t, top, top.substring(Math.max(top.lastIndexOf('/'), top.lastIndexOf(':')) + 1), 0, a); reply(cb, a); } catch (Exception e) { reply(cb, err("This folder can no longer be read. Add it again.")); } }); }
     @JavascriptInterface public void info(String cb, String uri) { io.execute(() -> reply(cb, meta(Uri.parse(uri)))); }
+    @JavascriptInterface public void rename(String cb, String uri, String newName) {
+      io.execute(() -> {
+        Uri u = Uri.parse(uri); if (!"content".equals(u.getScheme())) { reply(cb, err("norename")); return; }
+        synchronized (FILE) {
+          try {
+            if (!meta(u).optBoolean("rename", false)) { reply(cb, err("norename")); return; }
+            Uri nu = DocumentsContract.renameDocument(getContentResolver(), u, newName);
+            if (nu == null) { reply(cb, err("norename")); return; }
+            if (!nu.equals(u)) keep(nu, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            reply(cb, meta(nu));
+          } catch (Exception e) { reply(cb, err("norename")); }
+        }
+      });
+    }
     @JavascriptInterface public void part(String key, String b64) throws IOException {
       File f = parts.get(key); if (f == null) parts.put(key, f = File.createTempFile("write", ".tmp", getCacheDir()));
       try (FileOutputStream o = new FileOutputStream(f, true)) { o.write(Base64.decode(b64, Base64.NO_WRAP)); }
@@ -251,7 +378,7 @@ public class MainActivity extends Activity {
     void spoke(String id, boolean ok) { js("window.__spoke&&__spoke(" + JSONObject.quote(id) + "," + ok + ")"); }
     @JavascriptInterface public void hush() { runOnUiThread(() -> { nextId = null; if (tts != null && ttsOk) tts.stop(); }); }
     @JavascriptInterface public void awake(boolean on) { runOnUiThread(() -> { if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }); }
-    @JavascriptInterface public void bars(String color, boolean dark) { runOnUiThread(() -> { int c = Color.parseColor(color); getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); web.setBackgroundColor(c); root.setBackgroundColor(c); getWindow().getDecorView().setSystemUiVisibility(dark ? 0 : View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR); }); }
+    @SuppressWarnings("deprecation") @JavascriptInterface public void bars(String color, boolean dark) { runOnUiThread(() -> { darkBars = dark; int c = Color.parseColor(color); web.setBackgroundColor(c); root.setBackgroundColor(c); if (Build.VERSION.SDK_INT < 30) { getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); } hideBars(); }); }
     @JavascriptInterface public void share(String title, String text) { runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Share notes"))); }
     @JavascriptInterface public void copy(String text) { runOnUiThread(() -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nightstand", text))); }
   }

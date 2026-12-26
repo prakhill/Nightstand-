@@ -1,9 +1,10 @@
-// Google Drive, straight from the phone or browser. No server in between.
+// Google Drive, straight from the device or browser. No server in between.
 import { WEB_ID } from './config.js';
 const app = !!(window.Native && Native.token), API = 'https://www.googleapis.com/drive/v3/files', UP = 'https://www.googleapis.com/upload/drive/v3/files', FIELDS = 'id,name,size,mimeType,modifiedTime,md5Checksum,parents,capabilities/canEdit', FOLDER = 'application/vnd.google-apps.folder', G = 'application/vnd.google-apps.';
 const get = (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set = (k, v) => { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* private mode */ } };
 const here = () => location.origin + location.pathname.replace(/index\.html$/, '');
 let token = null;
+const fCache = new Map(); // R4: cached Drive folder ids (cleared on sign-out or if deleted)
 if (!app) { // back from Google's sign-in page, or a token kept from the last visit
   const h = new URLSearchParams(location.hash.slice(1)), state = sessionStorage.getItem('ns-state'); sessionStorage.removeItem('ns-state');
   const all = (s) => ['auth/drive ', 'auth/drive.appdata '].every((x) => (s + ' ').includes(x));
@@ -22,7 +23,8 @@ export function connect(quiet) {
   const state = crypto.randomUUID(); sessionStorage.setItem('ns-state', state); const q = { client_id: client(), redirect_uri: here(), response_type: 'token', scope: 'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/drive.appdata', state, include_granted_scopes: 'true' };
   if (quiet) q.prompt = 'none'; const who = get('ns-who'); if (who) q.login_hint = who; location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + new URLSearchParams(q));
 }
-export function disconnect() { if (app) Native.signOut(); token = null; for (const k of ['ns-token', 'ns-linked', 'ns-who']) set(k, null); }
+export function disconnect() { fCache.clear(); if (app) Native.signOut(); token = null; for (const k of ['ns-token', 'ns-linked', 'ns-who']) set(k, null); }
+export function clearFolders() { fCache.clear(); }
 // website: a sign-in lasts an hour: renew it without a screen, once per visit, when the site opens
 export function renew() { if (app || !ready() || !linked() || connected() || navigator.onLine === false || sessionStorage.getItem('ns-renew')) return false; sessionStorage.setItem('ns-renew', '1'); connect(true); return true; }
 let askApp = null; export const bridge = (f) => { askApp = f; }; // android.js hands over its way of asking the app
@@ -84,12 +86,26 @@ export async function write(uri, blob, known) {
   const now = await info(uri); if (!now.write) throw { code: 'readonly' }; if (now.sha !== known) throw { code: 'changed' };
   return send('PATCH', `${UP}/${idOf(uri)}`, null, blob, blob.type || 'application/pdf');
 }
+/** Renames a file in Drive (metadata only), adding " (2)" if another file in the same folder already has that name. */
+export async function rename(uri, newName) {
+  const now = await info(uri); if (!now.write) throw { code: 'norename' };
+  const ext = newName.match(/\.[^.]+$/)?.[0] || '', stem = ext ? newName.slice(0, -ext.length) : newName;
+  let want = newName;
+  if (now.parent) {
+    const sibs = await find(`'${esc(now.parent)}' in parents and trashed = false`, null, null, '200').catch(() => ({ files: [] }));
+    const used = new Set(sibs.files.filter((f) => f.id !== now.id).map((f) => f.name.toLowerCase()));
+    for (let k = 2; used.has(want.toLowerCase()) && k < 50; k++) want = `${stem} (${k})${ext}`;
+  }
+  return meta(await json(`${API}/${idOf(uri)}?fields=${FIELDS}&supportsAllDrives=true`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: want }) }));
+}
 export const create = (name, blob, parent, extra = {}, own) => send('POST', UP, { name, ...(parent ? { parents: [parent] } : {}), ...extra }, blob, blob.type || 'application/pdf', own);
 export async function copied(tag) { const r = await find(`appProperties has { key='nsCopy' and value='${esc(tag)}' } and trashed = false`); return r.files[0] ? meta(r.files[0]) : null; }
-// the app's own folder in Drive, for copies it makes, with a folder in it for each shelf
+// the app's own folder in Drive, for copies it makes, with a folder in it for each shelf (cached; recovers if deleted)
 const folder = async (name, parent) => {
-  const r = await find(`name = '${esc(name)}' and mimeType = '${FOLDER}' and '${parent}' in parents and trashed = false`, null, 'createdTime'); if (r.files[0]) return r.files[0].id;
-  return (await json(`${API}?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, ...(parent === 'root' ? {} : { parents: [parent] }) }) })).id;
+  const ck = `${parent}:${name}`; if (fCache.has(ck)) return fCache.get(ck);
+  const r = await find(`name = '${esc(name)}' and mimeType = '${FOLDER}' and '${parent}' in parents and trashed = false`, null, 'createdTime');
+  const id = r.files[0] ? r.files[0].id : (await json(`${API}?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, ...(parent === 'root' ? {} : { parents: [parent] }) }) })).id;
+  fCache.set(ck, id); return id;
 };
 let making = Promise.resolve(); // one at a time, so two books never make the same folder twice
 export function home(shelf) { const p = making.then(async () => { const top = await folder('Nightstand', 'root'); return shelf ? folder(shelf, top) : top; }); making = p.catch(() => {}); return p; }

@@ -27,9 +27,9 @@ export const S = {
   },
   // keep: leave the change time as it is (the change was made on another device)
   async save(c, id, d, keep) { if (!keep || !d.updated) d.updated = Date.now(); const k = c + '/' + id; this[c].set(id, d); if (this.gone.delete(k)) drop('docs', 'gone/' + k); if (!keep) this.ontouch(); await put('docs', k, { d }); },
-  async remove(c, id, at) { const k = c + '/' + id; this[c].delete(id); this.gone.set(k, at || Date.now()); if (!at) this.ontouch(); await put('docs', 'gone/' + k, { at: at || Date.now() }); await drop('docs', k); },
-  async purge(c, id) { this[c].delete(id); await drop('docs', c + '/' + id); }, // gone from this device only, not a deletion to pass on
-  async file(id) { const f = await this.getFile(id); if (f) return f; throw new Error('This book is no longer on the phone. Open it again with the Open button.'); },
+  async remove(c, id, at) { const k = c + '/' + id; this[c]?.delete(id); this.gone.set(k, at || Date.now()); if (!at) this.ontouch(); await put('docs', 'gone/' + k, { at: at || Date.now() }); await drop('docs', k); },
+  async purge(c, id) { this[c]?.delete(id); await drop('docs', c + '/' + id); }, // gone from this device only, not a deletion to pass on
+  async file(id) { const f = await this.getFile(id); if (f) return f; throw new Error('This book is no longer on this device. Open it again with the Open button.'); },
   marksOf(b, t) { return [...this.marks].filter(([, m]) => m.book === b && (!t || m.t === t)).map(([id, m]) => ({ id, ...m })).sort((x, y) => x.p - y.p || (x.o || 0) - (y.o || 0)); },
   // the notes as they stood at each save, so an earlier state can be put back
   async backup(id, list) { const l = await get('files', 'baks:' + id) || [], z = l[l.length - 1]; if (z && JSON.stringify(z.list) === JSON.stringify(list)) return; l.push({ at: Date.now(), list }); await put('files', 'baks:' + id, l.slice(-KEEP)); },

@@ -628,6 +628,26 @@ As Vaswani et al. (2017) showed at Google Research, distributed systems and mach
     want: null
   },
   {
+    name: 'Null: Electricity bill march (bills are not law)',
+    input: { title: 'Electricity bill march', folder: 'Downloads', text: '' },
+    want: null
+  },
+  {
+    name: 'Null: Tax invoice',
+    input: { title: 'Tax Invoice 2026-04.pdf', folder: 'Downloads', text: 'Invoice total Rs 4,500' },
+    want: null
+  },
+  {
+    name: 'Null: Payment receipt',
+    input: { title: 'Payment_Receipt_8821.pdf', folder: '', text: 'Received with thanks' },
+    want: null
+  },
+  {
+    name: 'Finance: CFA Level 1 Notes',
+    input: { title: 'CFA Level 1 Notes', folder: 'Downloads', text: '' },
+    want: 'Finance'
+  },
+  {
     name: 'Medicine: Web article on hypertension & diabetes',
     input: {
       title: 'Understanding Blood Pressure Readings',

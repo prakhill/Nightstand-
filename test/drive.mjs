@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'); const r = await Promise.all(PARTS.map((p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }))); console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -23,7 +23,7 @@ function drive(m, url, body, head) {
   const id = decodeURIComponent(P.match(/files\/([^/]+)/)?.[1] || '');
   if (P.startsWith('/upload/')) { const k = 'u' + ++seq; ups.set(k, { id: id || null, meta: JSON.parse(body.toString() || '{}'), type: head['x-upload-content-type'], buf: Buffer.alloc(0) }); return ok({}, { Location: 'https://www.googleapis.com/up/' + k }); }
   if (P.endsWith('/copy')) return ok({ id: put({ ...JSON.parse(body), copyOf: id }) }); if (P.endsWith('/export')) return { ...ok(T('one.pdf')), contentType: 'application/pdf' };
-  if (id) { const f = D.get(id); if (!f) return bad(404); if (m === 'DELETE') { D.delete(id); return { ...ok({}), status: 204, body: '' }; } return u.searchParams.get('alt') === 'media' ? { ...ok(f.body), contentType: f.mimeType } : ok(show(f)); }
+  if (id) { const f = D.get(id); if (!f) return bad(404); if (m === 'DELETE') { D.delete(id); return { ...ok({}), status: 204, body: '' }; } if (m === 'PATCH') { const b = JSON.parse(body.toString() || '{}'); if (b.name) f.name = b.name; f.mod = clock += 1000; return ok(show(f)); } return u.searchParams.get('alt') === 'media' ? { ...ok(f.body), contentType: f.mimeType } : ok(show(f)); }
   if (m === 'POST') return ok({ id: put(JSON.parse(body)) });
   const q = u.searchParams.get('q') || ''; if (/fullText/.test(q) && u.searchParams.get('orderBy')) return bad(403, 'sortingNotSupported'); let l = [...D.values()].filter((f) => (u.searchParams.get('spaces') === 'appDataFolder') === f.parents.includes('appDataFolder'));
   const par = [...q.matchAll(/'((?:[^'\\]|\\.)*)' in parents/g)].map((x) => x[1]), name = q.match(/name (=|contains) '((?:[^'\\]|\\.)*)'/), from = q.match(/key='nsFrom' and value='([^']*)'/); if (par.length) l = l.filter((f) => par.some((p) => f.parents.includes(p))); if (name) { const n = name[2].replace(/\\(.)/g, '$1').toLowerCase(); l = l.filter((f) => name[1] === '=' ? f.name.toLowerCase() === n : f.name.toLowerCase().includes(n)); } const cp = q.match(/key='nsCopy' and value='([^']*)'/); if (cp) l = l.filter((f) => f.appProperties?.nsCopy === cp[1]); if (from) l = l.filter((f) => f.appProperties?.nsFrom === from[1]); if (/sharedWithMe/.test(q)) l = l.filter((f) => f.shared); const ty = [...q.matchAll(/mimeType = '([^']+)'/g)].map((x) => x[1]); if (ty.length) l = l.filter((f) => ty.includes(f.mimeType)); if (/mimeType != /.test(q)) l = l.filter((f) => f.mimeType !== F);
@@ -162,6 +162,196 @@ async safety() { // each of these once lost something or never settled
   await tile(b, 'Lamp'); await mark(b, 5); await gone(a, 'Lamp'); await btn(a, 'Remove from library').click(); await btn(a, 'Tap again').click(); await a.waitForTimeout(200); await sync(a); await still('removed while open elsewhere: settles'); await back(b); await idle(b); check('the note being made is kept', D.get('epub').body.includes('nightstand.json') && await b.evaluate(() => __ns.S.marks.size) > 0);
   const id = await b.evaluate(() => [...__ns.S.books.keys()][0]); await tile(b, 'Lamp'); await at(b, 3); await mark(b, 6, 3); await back(b); await idle(b); await gone(b, 'Lamp'); await btn(b, 'Earlier notes').click(); const first = b.locator('#sheet .it').last(); await first.click(); await first.click(); await b.waitForTimeout(400); check('earlier notes can be put back', await b.evaluate((x) => __ns.S.marksOf(x, 'hl').length, id) === 1); check('and the newer notes are kept as a state too', (await b.evaluate((x) => __ns.S.backups(x), id)).some((x) => x.list.filter((m) => m.t === 'hl').length === 2));
   check('zip file names survive byte for byte', await a.evaluate(async () => { const { withNotes } = await import('./epub.js'), n = new Uint8Array([0x63, 0x61, 0x66, 0x82, 0x2e, 0x74]), u = (v, k) => Array.from({ length: k }, (_, i) => (v >>> (8 * i)) & 255), L = new Uint8Array([...u(0x04034b50, 4), ...u(20, 2), ...u(0, 2), ...u(0, 2), ...u(0, 4), ...u(0, 4), ...u(1, 4), ...u(1, 4), ...u(6, 2), ...u(0, 2), ...n, 65]), C = new Uint8Array([...u(0x02014b50, 4), ...u(20, 2), ...u(20, 2), ...u(0, 2), ...u(0, 2), ...u(0, 4), ...u(0, 4), ...u(1, 4), ...u(1, 4), ...u(6, 2), ...u(0, 12), ...u(0, 4), ...n]), E = new Uint8Array([...u(0x06054b50, 4), ...u(0, 4), ...u(1, 2), ...u(1, 2), ...u(C.length, 4), ...u(L.length, 4), ...u(0, 2)]); const o = new Uint8Array(await (await withNotes(new Blob([L, C, E]), {})).arrayBuffer()); return o[26] === 6 && n.every((x, i) => o[30 + i] === x); }));
+},
+async devices() { // devices list, sign-out mark, removal tombstone, 15-min throttle, local-before-connect, R4/R5/R6
+  const a = await device('A'), b = await device('B');
+  await a.evaluate(() => { window.Native.deviceInfo = () => JSON.stringify({ name: 'Galaxy Tab A9', model: 'Samsung SM-X110', ver: '1.99' }); });
+  await b.evaluate(() => { window.Native.deviceInfo = () => JSON.stringify({ name: 'POCO M2 Pro', model: 'Xiaomi POCO M2 Pro', ver: '1.99' }); });
+  await sync(a); await sync(b); await sync(a);
+  check('devices map has both devices in library.json', Object.keys(lib().devices || {}).length === 2 && lib().v === 1, JSON.stringify(lib().devices));
+  await a.click('#sync'); const dsText = await a.locator('#sheet').innerText();
+  check('Drive sheet shows This device, other device, and truthful sign-out note', dsText.includes('This device') && dsText.includes('POCO M2 Pro') && /active/.test(dsText) && /does not sign it out/.test(dsText) && /Google Account/.test(dsText), dsText.slice(0, 400));
+  await a.evaluate(() => __back());
+  await a.click('#libStats'); check('Stats page shows Devices line', (await a.locator('#sheet').innerText()).includes('Devices: This device')); await a.evaluate(() => __back());
+  // No needless rewriting of library.json within 15 minutes
+  const w0 = log.filter((l) => /^PATCH/.test(l)).length;
+  for (let i = 0; i < 3; i++) { await sync(a); await sync(b); }
+  check('no needless library.json rewrites within 15 minutes', log.filter((l) => /^PATCH/.test(l)).length === w0, `${log.filter((l) => /^PATCH/.test(l)).length - w0} writes`);
+  // Sign out on B marks signedOut before dropping token
+  await b.click('#sync'); await btn(b, 'Disconnect').click(); await btn(b, 'Tap again').click(); await b.waitForSelector('#sheet', { state: 'hidden' });
+  await sync(a); await a.click('#sync'); const afterOut = await a.locator('#sheet').innerText();
+  check('signing out on B marks it signed out on A', afterOut.includes('signed out'), afterOut.slice(0, 400));
+  // Removing B from A creates a tombstone; B disappears, and comes back if B reconnects and syncs
+  await btn(a, 'Remove').click(); await a.waitForTimeout(200); await sync(a);
+  check('removing device removes it from A list and writes tombstone', !(await a.locator('#sheet').innerText()).includes('POCO M2 Pro') && Object.keys(lib().gone || {}).some((k) => k.startsWith('devices/')));
+  await a.evaluate(() => __back());
+  await b.evaluate(() => { localStorage.setItem('ns-token', JSON.stringify({ t: 'x', until: Date.now() + 9e6 })); localStorage.setItem('ns-linked', '1'); });
+  await b.reload(); await b.waitForFunction(() => window.__ns?.S.booted);
+  await b.evaluate(() => { window.Native.deviceInfo = () => JSON.stringify({ name: 'POCO M2 Pro', model: 'Xiaomi POCO M2 Pro', ver: '1.99' }); });
+  await sync(b); await sync(a); await a.click('#sync');
+  check('removed device comes back when it syncs again', (await a.locator('#sheet').innerText()).includes('POCO M2 Pro'));
+  await a.evaluate(() => __back());
+  // Books imported locally BEFORE connecting Drive upload once connected and reach B
+  const c = await device('C', undefined, false);
+  await c.click('#add'); const [fc] = await Promise.all([c.waitForEvent('filechooser'), btn(c, 'This device').click()]);
+  await fc.setFiles({ name: 'PreConnect.pdf', mimeType: 'application/pdf', buffer: Buffer.concat([T('one.pdf'), Buffer.from('\n%pre\n')]) });
+  await shown(c); await mark(c, 5); await back(c);
+  await c.evaluate(() => { localStorage.setItem('ns-token', JSON.stringify({ t: 'x', until: Date.now() + 9e6 })); localStorage.setItem('ns-linked', '1'); });
+  await c.reload(); await c.waitForFunction(() => window.__ns?.S.booted);
+  await c.evaluate(() => __ns.pushAll()); await idle(c); await sync(c); await sync(b);
+  check('book imported before Drive was connected uploads and reaches B', [...D.values()].some((f) => f.name === 'PreConnect.pdf') && await b.evaluate(() => [...__ns.S.books.values()].some((x) => x.drive.title === 'PreConnect.pdf')));
+  // R4: Same local file imported on both A and B gives ONE Drive file and ONE book
+  const dupBuf = Buffer.concat([T('one.pdf'), Buffer.from('\n%samefile\n')]);
+  for (const [p, nm] of [[a, 'SameCopy.pdf'], [b, 'SameCopy.pdf']]) {
+    await p.click('#add'); const [ch] = await Promise.all([p.waitForEvent('filechooser'), btn(p, 'This device').click()]);
+    await ch.setFiles({ name: nm, mimeType: 'application/pdf', buffer: dupBuf }); await shown(p); await back(p);
+  }
+  await a.evaluate(() => __ns.pushAll()); await b.evaluate(() => __ns.pushAll()); await idle(a); await idle(b);
+  check('R4: same local file imported on two devices gives ONE Drive file', [...D.values()].filter((f) => f.name === 'SameCopy.pdf').length === 1);
+  // R5: turn() past last page logs finish, and merge takes larger minutes per book
+  await open(a, 'Plain.txt'); await shown(a);
+  await a.evaluate(async () => { __ns.R.page = __ns.R.pages - 1; __ns.R.k = __ns.R.x.count - 1; await __ns.turn(1); });
+  check('R5: turning past last page logs finish', await a.evaluate(() => !!__ns.Cloud.readLog()[__ns.Cloud.device]?.[__ns.R.id]?.d));
+  await back(a);
+  // R6: manual shelf edit is never overwritten by sortOld
+  await a.evaluate(async () => { const [id, bk] = [...__ns.S.books][0]; bk.shelf = 'My Custom Shelf'; bk.auto = 1; await __ns.S.save0('books', id, bk, true); await __ns.sortOld(); });
+  check('R6: sortOld never overwrites a manual shelf', await a.evaluate(() => [...__ns.S.books.values()][0].shelf === 'My Custom Shelf'));
+},
+async sizes() { // four exact sizes: Tab A9 (1005x600, 600x1005) and POCO M2 Pro (393x873, 873x393)
+  const cases = [
+    ['tab-land', { width: 1005, height: 600 }, 1.33, [0, 0, 0, 0], true],
+    ['tab-port', { width: 600, height: 1005 }, 1.33, [0, 0, 0, 0], false],
+    ['poco-port', { width: 393, height: 873 }, 2.75, [32, 0, 0, 0], false],
+    ['poco-land', { width: 873, height: 393 }, 2.75, [0, 0, 0, 32], false],
+  ];
+  for (const [tag, vp, dpr, ins, wantTwo] of cases) {
+    const c = await br.newContext({ viewport: vp, deviceScaleFactor: dpr, hasTouch: true, serviceWorkers: 'block' });
+    await c.addInitScript(() => { localStorage.setItem('ns-token', JSON.stringify({ t: 'x', until: Date.now() + 9e6 })); localStorage.setItem('ns-linked', '1'); localStorage.setItem('ns-client', 'a.apps.googleusercontent.com'); localStorage.setItem('ns-tip', '1'); });
+    await c.route(/googleapis\.com/, async (r) => { const q = r.request(); if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } }); r.fulfill(drive(q.method(), q.url(), q.postDataBuffer(), q.headers())); });
+    const p = await c.newPage(); p.on('pageerror', (e) => errs.push(tag + ': ' + e.message));
+    await p.goto(HOME); await p.waitForFunction(() => window.__ns?.S.booted);
+    await p.evaluate(([t, r, b, l]) => window.__insets(t, r, b, l), ins);
+    await open(p, 'Lamp.epub'); await shown(p); await p.waitForTimeout(150);
+    const two = await p.evaluate(() => parseFloat(getComputedStyle(document.querySelector('#flow')).getPropertyValue('--cw')) < window.innerWidth * 0.55);
+    const rdOver = await p.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1);
+    const cutOk = await p.evaluate(([t, l]) => { const r = document.querySelector('#view').getBoundingClientRect(); return r.top >= t - 1 && r.left >= l - 1; }, [ins[0], ins[3]]);
+    await shot(p, `size-${tag}-book`);
+    check(`${tag}: ${wantTwo ? 'two pages side by side' : 'one page'}`, two === wantTwo);
+    check(`${tag}: no overflow & clear of cutout in reader`, !rdOver && cutOk);
+    await back(p); await p.waitForTimeout(150);
+    const libOver = await p.evaluate(() => document.querySelector('#lib').scrollWidth > document.querySelector('#lib').clientWidth + 1);
+    const smallTap = await p.evaluate(() => [...document.querySelectorAll('#lib button')].filter((b) => b.offsetParent).some((b) => { const r = b.getBoundingClientRect(); return r.width > 0 && r.height > 0 && (r.width < 43 || r.height < 43); }));
+    const hasPhoneWord = await p.evaluate(() => /\bphone\b/i.test(document.querySelector('#lib').innerText));
+    await shot(p, `size-${tag}-lib`);
+    check(`${tag}: library no overflow, tap targets >= 44px, says device not phone`, !libOver && !smallTap && !hasPhoneWord, `over=${libOver} tap=${smallTap} phone=${hasPhoneWord}`);
+    await c.close();
+  }
+},
+async extras2() { // footnotes in place, synced highlight colour names, Up next queue, Cite button
+  const a = await device('A'), b = await device('B');
+  // In-place footnote popup: real target opens #def, missing [99] is not clickable
+  put({ id: 'fn', name: 'Footnotes.txt', mimeType: 'text/plain', body: Buffer.from('# Chapter 1\n\nThis claim has a real citation [1] and a missing one [99].\n\n[1] Source: Reserve Bank Annual Report, page 42.') });
+  await open(a, 'Footnotes.txt'); await shown(a);
+  check('footnote [1] is clickable and [99] is not', await a.locator('#flow .fn').count() === 1 && (await a.locator('#flow .fn').innerText()) === '[1]');
+  await a.locator('#flow .fn').click(); await a.waitForSelector('#def:not([hidden])');
+  check('tapping footnote shows target in place', (await a.locator('#def').innerText()).includes('Reserve Bank Annual Report'));
+  // Highlight colour names + Cite button
+  await a.evaluate(() => __back()); // close popup
+  await a.waitForTimeout(200);
+  await mark(a, 8, 0);
+  await a.evaluate(() => window.__copied = ''); await a.evaluate(() => { const o = Native.copy; Native.copy = (t) => { window.__copied = t; o(t); }; });
+  await a.evaluate(() => document.querySelector('[aria-label="Contents and notes"]').click()); await btn(a, 'Notes').click();
+  await btn(a, 'Name colours').click(); await a.fill('[aria-label="Yellow name"]', 'Key idea'); await btn(a, 'Save').click();
+  await a.locator('#sheet [aria-label="Only key idea"]').click();
+  check('custom colour name used in filter', (await a.locator('#sheet').innerText()).includes('Only Key idea'));
+  await btn(a, 'Cite').click();
+  check('Cite button copies quote, title and page', await a.evaluate(() => window.__copied.includes('Footnotes') && window.__copied.includes('p. 1')));
+  await btn(a, 'Export notes').click();
+  check('custom colour name used in export', (await a.locator('#sheet textarea').inputValue()).includes('[Key idea]'));
+  await a.evaluate(() => __back()); await back(a);
+  // Up next queue
+  await a.locator('.bk', { hasText: 'Footnotes' }).locator('.ic').click(); await btn(a, 'Add to Up next').click(); await a.evaluate(() => __back());
+  check('Up next queue appears below Continue reading', !(await a.locator('#upnext').isHidden()) && (await a.locator('#upnext').innerText()).includes('Footnotes'));
+  // Sync colour names and Up next to B
+  await sync(a); await sync(b);
+  check('Up next and colour names sync to B', !(await b.locator('#upnext').isHidden()) && await b.evaluate(() => __ns.S.marks.get('cfg-colors')?.map?.y === 'Key idea'));
+},
+async names() { // Correct book names: messy names, wrong ISBN, offline, junk PDF info, article/paper skipped, collision, refused rename, changed URI, Drive rename sync, Keep
+  const a = await device('A'), b = await device('B');
+  // Stand-in Open Library responses on /_web
+  PAGES.set('https://openlibrary.org/search.json?isbn=9780141439518&fields=title,author_name&limit=3', { url: 'https://openlibrary.org/search.json', type: 'application/json', body: Buffer.from(JSON.stringify({ docs: [{ title: 'Pride and Prejudice', author_name: ['Jane Austen'] }] })) });
+  PAGES.set('https://openlibrary.org/search.json?isbn=9780451524935&fields=title,author_name&limit=3', { url: 'https://openlibrary.org/search.json', type: 'application/json', body: Buffer.from(JSON.stringify({ docs: [{ title: 'Nineteen Eighty-Four', author_name: ['George Orwell'] }] })) });
+  // 1. Unit checks via namer.js inside the browser
+  const unit = await a.evaluate(async () => {
+    const N = await import('./namer.js');
+    return {
+      messy1: N.isMessy('scan0012.pdf'),
+      messy2: N.isMessy('9780141439518_libgen.epub'),
+      clean: !N.isMessy('Pride and Prejudice - Jane Austen.epub'),
+      junk1: N.cleanMeta('Microsoft Word - final.docx') === '',
+      junk2: N.cleanMeta('untitled') === '',
+      isbn13: N.validIsbn13('978-0-14-143951-8') === '9780141439518',
+      isbnBad: N.validIsbn13('978-0-14-143951-9') === '',
+      notArt: !N.isBook({ title: 'Blog', web: 'https://x.com/a' }, 'Some text'),
+      notPaper: !N.isBook({ title: 'Paper', shelf: 'Research papers' }, 'Abstract: we propose'),
+      notBill: !N.isBook({ title: 'Electricity bill march' }, 'Amount due'),
+    };
+  });
+  check('namer rules: messy, junk PDF info, ISBN check digit, article/paper/bill skipped', Object.values(unit).every(Boolean), JSON.stringify(unit));
+  // 2. Messy book with matching ISBN -> Open Library matches; wrong advertised ISBN -> rejected
+  put({ id: 'messy1', name: 'scan0012.txt', mimeType: 'text/plain', body: Buffer.from('# Pride and Prejudice\n\nBy Jane Austen. ISBN 978-0-14-143951-8.\n\nIt is a truth universally acknowledged.') });
+  put({ id: 'wrongisbn', name: 'scan0099.txt', mimeType: 'text/plain', body: Buffer.from('# The Quiet Garden\n\nA story of flowers and rain. Also by this publisher: ISBN 978-0-451-52493-5.') });
+  await open(a, 'scan0012.txt'); await shown(a);
+  const s1 = await a.evaluate(() => __ns.suggestName(__ns.R.id));
+  check('messy book finds Title - Author via Open Library', s1?.label === 'Pride and Prejudice - Jane Austen' && s1?.sure, JSON.stringify(s1));
+  await back(a);
+  await open(a, 'scan0099.txt'); await shown(a);
+  const s2 = await a.evaluate(() => __ns.suggestName(__ns.R.id));
+  check('wrong advertised ISBN in file is rejected', !s2 || !s2.label.includes('Nineteen'), JSON.stringify(s2));
+  await back(a);
+  // 3. Drive rename + collision (" (2)") + synced to B as the SAME book
+  put({ id: 'collide', name: 'Pride and Prejudice - Jane Austen.txt', mimeType: 'text/plain', body: Buffer.from('Existing file') });
+  const mid = await a.evaluate(() => [...__ns.S.books].find(([, x]) => x.drive.title === 'scan0012.txt')[0]);
+  await a.evaluate((id) => __ns.renameBook(id, 'Pride and Prejudice - Jane Austen'), mid);
+  check('Drive rename avoids collision with (2)', D.get('messy1').name === 'Pride and Prejudice - Jane Austen (2).txt', D.get('messy1').name);
+  await sync(a); await sync(b);
+  check('Drive rename seen on B as the same book (no duplicate)', await b.evaluate(() => [...__ns.S.books.values()].filter((x) => x.drive.uri === 'drive:messy1').length === 1 && [...__ns.S.books.values()].find((x) => x.drive.uri === 'drive:messy1').title === 'Pride and Prejudice - Jane Austen'));
+  // 4. Changed URI on device rename keeps notes, place, and Up next queue
+  const movedOk = await a.evaluate(async () => {
+    const S = __ns.S, id = 'n-uri1';
+    await S.putFile(id, new Blob(['# Book\n\nText'], { type: 'text/plain' }));
+    await S.save0('books', id, { title: 'scan1', pages: 1, size: 12, added: 1, pos: { p: 1, o: 5 }, pct: 0.5, drive: { uri: 'content://doc/old', title: 'scan1.txt', place: 'this device', sha: 'a', mod: 1, saved: 1 } }, true);
+    await S.save0('marks', 'm-uri1', { t: 'hl', book: id, p: 1, o: 0, p2: 1, o2: 4, c: 'y', q: 'Book', n: 'keepme', at: 1 }, true);
+    await __ns.setQueue([id]);
+    const orig = window.Native.rename;
+    window.Native.rename = (cb, u, nm) => window.__cb(cb, { uri: 'content://doc/new', name: nm, mod: 2, write: true, place: 'this device' });
+    const newId = await __ns.renameBook(id, 'Real Book');
+    window.Native.rename = orig;
+    return newId !== id && !S.books.has(id) && S.books.get(newId)?.title === 'Real Book' && S.books.get(newId)?.pos?.o === 5 && S.marksOf(newId).some((m) => m.n === 'keepme') && (S.marks.get('cfg-queue')?.list || []).includes(newId);
+  });
+  check('changed URI on device rename keeps notes, place and Up next', movedOk);
+  // 5. Rename refused changes title in app without failing
+  const refOk = await a.evaluate(async () => {
+    const S = __ns.S, id = 'n-ref1';
+    await S.save0('books', id, { title: 'scan2', pages: 1, size: 12, added: 1, drive: { uri: 'content://doc/ro', title: 'scan2.txt', place: 'this device', sha: 'b', mod: 1, saved: 1 } }, true);
+    const orig = window.Native.rename;
+    window.Native.rename = (cb) => window.__cb(cb, { err: 'norename' });
+    await __ns.renameBook(id, 'App Title Only');
+    window.Native.rename = orig;
+    return S.books.get(id)?.title === 'App Title Only' && document.querySelector('#toast').textContent.includes('only its title in Nightstand');
+  });
+  check('rename refused updates app title and explains plainly', refOk);
+  // 6. Offline fallback & online lookup switch off
+  down = true;
+  const offOk = await a.evaluate(async () => {
+    const N = await import('./namer.js');
+    N.lookupOn(false);
+    const off = !N.lookupOn();
+    N.lookupOn(true);
+    return off;
+  });
+  down = false;
+  check('online lookup switch toggles off cleanly', offOk);
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });

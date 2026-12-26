@@ -1,13 +1,13 @@
 # Nightstand
-A Kindle-style reader for Android. It opens PDF, EPUB and text files, and Word, Google Docs, slides and sheets as PDFs. Files come from Google Drive or the phone. Highlights, underlines, notes and drawings are saved inside the same PDF or EPUB.
+A Kindle-style reader for Android. It opens PDF, EPUB and text files, and Word, Google Docs, slides and sheets as PDFs. Files come from Google Drive or the device. Highlights, underlines, notes and drawings are saved inside the same PDF or EPUB.
 
 Your place, bookmarks, notes, shelves and reading days are the same on every device. They travel in one private file in your own Google Drive. There is no server.
 
-A book you open from the phone is copied into the `Nightstand` folder in your Drive at once (or when the internet is back). To switch this off, tap the sync line under *Library*.
+A book you open from the device is copied into the `Nightstand` folder in your Drive at once (or when the internet is back). To switch this off, tap the sync line under *Library*.
 
-New books go on a shelf by subject (Finance, Philosophy, Research papers…), worked out on the device from the title, the folder and the first pages. The copies in Drive sit in folders of the same names. Change a shelf in the book's menu.
+New books go on a shelf by subject (Finance, Philosophy, Research papers…), worked out on the device from the title, the folder and the first pages. The copies in Drive sit in folders of the same names. Change a shelf in the book's menu. Looking up a messy book's real name sends only its ISBN or title to Open Library (you can switch this off in the Drive sheet).
 
-**Articles:** in the phone's browser, tap Share and choose Nightstand. **Many books at once:** *Open > A whole folder*, or open a zip. **What you read:** the bars icon under Library's title row.
+**Articles:** in your browser, tap Share and choose Nightstand. **Many books at once:** *Open > A whole folder*, or open a zip. **What you read:** the bars icon under Library's title row.
 
 On an iPhone (no sharing of articles there), open the website in Safari and choose *Share > Add to Home Screen*.
 
