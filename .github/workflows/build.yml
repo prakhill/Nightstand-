@@ -37,25 +37,15 @@ jobs:
   tab: # Samsung Galaxy Tab A9 (800x1340, density 213, Android 14)
     needs: apk
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: apk, path: out }
       - name: Start virtual Tab A9
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          IMG='system-images;android-34;google_apis;x86_64'
-          for i in 1 2 3 4; do (yes || true) | sdkmanager "$IMG" emulator platform-tools >/dev/null && break; [ $i = 4 ] && exit 1; echo "The download broke off, once more"; sleep 10; done
-          export ANDROID_AVD_HOME=$HOME/avd; mkdir -p $ANDROID_AVD_HOME
-          echo no | avdmanager create avd -n tab -k "$IMG" -d pixel_tablet -p $ANDROID_AVD_HOME/tab.avd
-          nohup emulator -avd tab -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
-          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { cat emu.log; exit 1; }
-          adb shell wm size 800x1340 && adb shell wm density 213
-          sleep 15
-          python3 test/phone.py
+          test/device.sh tab 'system-images;android-34;google_apis;x86_64' pixel_tablet 800x1340 213
       - name: Keep the screenshots
         if: always()
         run: |
@@ -64,28 +54,17 @@ jobs:
   poco: # POCO M2 Pro (1080x2400, density 440, Android 17 / API 37 if available else newest google_apis)
     needs: apk
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with: { name: apk, path: out }
       - name: Start virtual POCO M2 Pro
         run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           IMG=$(sdkmanager --list 2>/dev/null | grep -oE 'system-images;android-(37|36|35|34);google_apis;x86_64' | sort -V | tail -1)
-          [ -n "$IMG" ] || IMG='system-images;android-35;google_apis;x86_64'
-          echo "Using emulator image: $IMG"
-          for i in 1 2 3 4; do (yes || true) | sdkmanager "$IMG" emulator platform-tools >/dev/null && break; [ $i = 4 ] && exit 1; echo "The download broke off, once more"; sleep 10; done
-          export ANDROID_AVD_HOME=$HOME/avd; mkdir -p $ANDROID_AVD_HOME
-          echo no | avdmanager create avd -n poco -k "$IMG" -d pixel_6 -p $ANDROID_AVD_HOME/poco.avd
-          nohup emulator -avd poco -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
-          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done' || { cat emu.log; exit 1; }
-          adb shell wm size 1080x2400 && adb shell wm density 440
-          adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole || true
-          sleep 15
-          python3 test/phone.py
+          echo "Using emulator image: ${IMG:=system-images;android-35;google_apis;x86_64}"
+          test/device.sh poco "$IMG" pixel_6 1080x2400 440 punch
       - name: Keep the screenshots
         if: always()
         run: |

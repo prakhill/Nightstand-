@@ -1,7 +1,10 @@
 """Drives the installed app on an emulator: full screen (status & nav bars hidden, incl. after picker & keyboard), open a PDF, look a word up, underline, rename in a chosen folder, and verify persistence."""
 import subprocess as sp, re, time, os, sys, zipfile, xml.etree.ElementTree as X
 os.makedirs('shots', exist_ok=True); n = 0
-def adb(*a, b=False): r = sp.run(['adb', *a], capture_output=True, timeout=90); return r.stdout if b else r.stdout.decode(errors='replace') + r.stderr.decode(errors='replace')
+def adb(*a, b=False):
+    try: r = sp.run(['adb', *a], capture_output=True, timeout=150)
+    except sp.TimeoutExpired: print('NO ANSWER in 150 s:', *a[:4]); return b'' if b else '' # the checks after it tell whether that mattered
+    return r.stdout if b else r.stdout.decode(errors='replace') + r.stderr.decode(errors='replace')
 def sh(c):
     r = adb('shell', c)
     if 'no devices/emulators found' in r: print('CHECK the virtual device is still alive FAILED'); print('RESULT FAIL the virtual device died'); os.system('tail -40 emu.log'); sys.exit(1)
@@ -14,8 +17,10 @@ def nodes():
     except Exception as e: print('dump failed', e, t[:200]); return []
 def tap(text, tries=5, exact=False):
     for _ in range(tries):
-        for t, b in nodes():
+        seen = nodes()
+        for t, b in seen:
             if (t.lower() == text.lower() if exact else text.lower() in t.lower()) and b[2] > b[0]: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', t[:60]); time.sleep(2); return True
+        if any(t.lower() == text.lower() if exact else text.lower() in t.lower() for t, _ in seen): sh(f'input swipe {W // 2} {H * 7 // 10} {W // 2} {H * 4 // 10} 600') # it is further down: scroll like a finger does
         time.sleep(2)
     print('NOT FOUND', text, [t[:40] for t, _ in nodes() if t][:25]); shot('missing'); return False
 fails = []
