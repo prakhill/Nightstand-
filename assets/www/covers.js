@@ -1,11 +1,11 @@
 // Real covers for books (never articles, papers, or bills). Lazy-loaded; all network calls go through /_web.
+import { isBook } from './kinds.js';
 const RETRY_MS = 30 * 86400e3;
 const MAX_SYNC_BYTES = 61440; // 60 KB
 const BILL_RE = /\b(invoice|receipt|statement|bill|payslip|tax\s*return|form\s*16|it\s*return|boarding\s*pass|ticket|voucher|challan)\b/i;
 
 export function isBookForCover(b) {
-  if (!b || b.web) return false;
-  if (b.shelf === 'Research papers' || b.shelf === 'Articles') return false;
+  if (!isBook(b)) return false;
   if (BILL_RE.test(b.title || '')) return false;
   return true;
 }

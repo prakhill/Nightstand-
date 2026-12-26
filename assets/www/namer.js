@@ -2,6 +2,8 @@
 // (a) inside the file (EPUB/PDF info, ISBN-10/13 in first/last pages), (b) cover/title page (or offline OCR), (c) Open Library free API.
 // Loaded only when needed. Books only: never articles, research papers, reports, bills or other documents.
 
+import { isBook as isBookKind } from './kinds.js';
+
 const JUNK = /^(microsoft\s+(word|powerpoint|excel)|untitled|document\d*|scan\d*|img[_ -]?\d+|adobe\s+|acrobat|pages|google\s+docs|calibre|latex|presentation|slide|book\d*|file\d*|new\s+doc|draft|output|export|print|converted|index|chapter\s*\d+|ch\d+|none|[(\[\"']?(unknown|anonymous|unspecified)( author)?[)\]\"']?|author|user|owner|admin|administrator|null|n\/a|\d+)$/i;
 const NOT_BOOK = /\b(annual\s+report|quarterly\s+results|earnings\s+call|balance\s+sheet|income\s+statement|cash\s+flow\s+statement|bank\s+statement|account\s+statement|contract\s+note|tax\s+invoice|invoice|receipt|electricity\s+bill|water\s+bill|gas\s+bill|broadband\s+bill|mobile\s+bill|phone\s+bill|utility\s+bill|boarding\s+pass|e-?ticket|train\s+ticket|flight\s+ticket|payslip|salary\s+slip|form\s+16|itr|working\s+paper|arxiv|preprint|abstract|doi:|10\.\d{4,9}\/)\b/i;
 const MESSY = /(^|\b)(scan\d+|img[_-]?\d+|doc(ument)?\d*|untitled|final|copy|v\d+|z-?lib|libgen|oceanofpdf|pdfdrive|annas[-_ ]?archive|epub|pdf|ocr)(\b|$)|^[\d\s._-]+$|^[a-f0-9]{12,}$|__|_\d+\(\d+\)|\(\d+\)$|^97[89][\d-]{9,}/i;
@@ -17,7 +19,7 @@ export function isMessy(fileName, title) {
 }
 
 export function isBook(b, text = '') {
-  if (!b || b.web || b.shelf === 'Research papers') return false;
+  if (!isBookKind(b)) return false;
   const hay = `${b.title || ''} ${b.drive?.title || ''} ${text.slice(0, 2500)}`;
   if (NOT_BOOK.test(hay)) return false;
   if (/(?:^|\n)\s*abstract\s*[:.\n]/i.test(text.slice(0, 2500)) && /(?:references|bibliography|keywords|1\.\s+introduction)/i.test(text.slice(0, 6000))) return false;

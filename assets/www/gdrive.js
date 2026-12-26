@@ -108,7 +108,7 @@ const folder = async (name, parent) => {
   fCache.set(ck, id); return id;
 };
 let making = Promise.resolve(); // one at a time, so two books never make the same folder twice
-export function home(shelf) { const p = making.then(async () => { const top = await folder('Nightstand', 'root'); return shelf ? folder(shelf, top) : top; }); making = p.catch(() => {}); return p; }
+export function home(shelf, sub) { const p = making.then(async () => { let cur = await folder('Nightstand', 'root'); if (shelf) cur = await folder(shelf, cur); if (sub) cur = await folder(sub, cur); return cur; }); making = p.catch(() => {}); return p; }
 // Docs, Word, slides, sheets: Drive makes a PDF, kept in the Nightstand folder so notes have somewhere to live. The original is never touched.
 export async function made(f) { const r = await find(`appProperties has { key='nsFrom' and value='${esc(f.id)}' } and trashed = false`); const m = r.files[0] && meta(r.files[0]); return m ? { ...m, old: m.mod < f.mod } : null; }
 export async function make(f) {

@@ -3,6 +3,7 @@ import { Extractor } from './extract.js';
 import * as File from './device.js';
 import { kind, openEpub, openText, notesIn, withNotes, booksIn } from './epub.js';
 import * as Cloud from './cloud.js';
+import { KINDS, KIND_LABEL, kindOf, isBook, categoryOf, topicOf } from './kinds.js';
 
 // Lazy-loaded modules: keeps cold start fast on Helio G99 and Snapdragon 720G
 let _sorter, _dict, _ann, _art, _namer, _disc, _turn, _cov, _und, Tmod = null;
@@ -162,14 +163,14 @@ async function loadCover(id, box) {
   const u = await covers.get(id);
   if (u && box.isConnected) {
     const prog = box.querySelector('.prog');
-    box.replaceChildren(h('img', { src: u, alt: '', decoding: 'async' }), prog || null);
+    box.replaceChildren(h('img', { src: u, alt: '', decoding: 'async' }), ...(prog ? [prog] : []));
   } else if (!u) covers.delete(id);
 }
 function cover(id, box, eager) {
   const b = S.books.get(id);
   const pct = b && (b.opened || b.pct || b.done) ? pctOf(b) : 0;
   const prog = pct > 0 ? h('span', { class: 'prog' }, h('i', { style: `width:${pct}%` })) : null;
-  box.replaceChildren(madeCoverEl(b), prog);
+  box.replaceChildren(madeCoverEl(b), ...(prog ? [prog] : []));
   if (b?.cover?.mode === 'made') return;
   if (eager || !covObs) loadCover(id, box); else { box.dataset.cid = id; covObs.observe(box); }
 }
@@ -190,7 +191,7 @@ async function makeCover(id, pdf, forceOwn = false) {
   const pg = await pdf.getPage(1), v0 = pg.getViewport({ scale: 1 }), v = pg.getViewport({ scale: 360 / v0.width }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
   await pg.render({ canvasContext: c.getContext('2d'), viewport: v }).promise;
   let keepOwn = forceOwn;
-  if (!keepOwn && b && !b.web && b.shelf !== 'Research papers') {
+  if (!keepOwn && isBook(b)) {
     const tc = await pg.getTextContent().catch(() => null);
     const textLen = tc ? tc.items.reduce((s, it) => s + (it.str?.length || 0), 0) : 0;
     const C = await getCov();
@@ -211,8 +212,8 @@ const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 function reading() { // minutes today and days in a row, over all devices
   const sum = {}; for (const m of Object.values(Cloud.days())) for (const [k, n] of Object.entries(m)) sum[k] = (sum[k] || 0) + n; const d = new Date(); let row = 0; if (!sum[day(d)]) d.setDate(d.getDate() - 1); while (sum[day(d)]) { row++; d.setDate(d.getDate() - 1); } return { today: sum[day()] || 0, row };
 }
-const LV = { sort: 'opened', shelf: '', q: '', view: 'covers' }; try { Object.assign(LV, JSON.parse(localStorage.getItem('ns-view') || '{}'), { q: '' }); } catch { /* defaults */ }
-const setLV = (k, v) => { LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, shelf: LV.shelf, view: LV.view })); library(true); };
+const LV = { sort: 'opened', kind: '', shelf: '', topic: '', q: '', view: 'covers' }; try { Object.assign(LV, JSON.parse(localStorage.getItem('ns-view') || '{}'), { q: '' }); } catch { /* defaults */ }
+const setLV = (k, v) => { if (k === 'kind' && LV.kind !== v) { LV.shelf = ''; LV.topic = ''; } if (k === 'shelf' && LV.shelf !== v) LV.topic = ''; LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, kind: LV.kind, shelf: LV.shelf, topic: LV.topic, view: LV.view })); library(true); };
 let feed = [], libSig = '', bookRev = 0, pendingOpen = null, snapLibT = 0, gridMore = null; // new files in your Drive folders, not opened yet
 const PAGE_TILES = 48;
 const gridObs = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((es) => {
@@ -275,7 +276,7 @@ function syncBar() {
 function library(force) {
   syncBar();
   const qList = queue(), t = reading(), wList = Object.values(Cloud.wish()).sort((a, b) => (b.updated || 0) - (a.updated || 0)), rtMap = Cloud.ratings();
-  const sig = `${LV.sort}|${LV.shelf}|${LV.q}|${LV.view}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
+  const sig = `${LV.sort}|${LV.kind}|${LV.shelf}|${LV.topic}|${LV.q}|${LV.view}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
   if (!force && sig === libSig) return;
   libSig = sig;
   const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
@@ -292,13 +293,24 @@ function library(force) {
     $('#wishline').textContent = wList.length === 1 ? `Read later: ${wList[0].title}` : `Read later: ${wList[0].title} + ${wList.length - 1} more`;
     $('#wishline').onclick = () => openDiscoverSheet('foryou');
   }
-  const shelves = [...new Set(list.map(([, b]) => b.shelf).filter(Boolean))].sort((a, b) => a.localeCompare(b)); if (LV.shelf && !shelves.includes(LV.shelf)) LV.shelf = '';
+  const kindsPresent = KINDS.filter((k) => list.some(([, b]) => kindOf(b) === k));
+  if (LV.kind && !kindsPresent.includes(LV.kind)) { LV.kind = ''; LV.shelf = ''; LV.topic = ''; }
+  $('#kinds').hidden = kindsPresent.length < 2;
+  if (kindsPresent.length >= 2) $('#kinds').replaceChildren(...['', ...kindsPresent].map((k) => h('button', { class: 'chip' + (LV.kind === k ? ' on' : ''), onclick: () => setLV('kind', k) }, k ? KIND_LABEL[k] : 'All')));
+  const byKind = LV.kind ? list.filter(([, b]) => kindOf(b) === LV.kind) : list;
+  const catOf = (b) => LV.kind ? categoryOf(b) : (kindOf(b) === 'paper' ? 'Research papers' : kindOf(b) === 'document' ? 'Documents' : categoryOf(b));
+  const shelves = [...new Set(byKind.map(([, b]) => catOf(b)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  if (LV.shelf && !shelves.includes(LV.shelf)) { LV.shelf = ''; LV.topic = ''; }
   $('#tools').hidden = !list.length; $('#sort').value = LV.sort; $('#shelves').hidden = !shelves.length;
   document.querySelectorAll('#viewTog button').forEach((x) => x.classList.toggle('on', x.dataset.v === LV.view));
   $('#grid').classList.toggle('shelf', LV.view === 'shelf');
   $('#shelves').replaceChildren(...['', ...shelves].map((x) => h('button', { class: 'chip' + (LV.shelf === x ? ' on' : ''), onclick: () => setLV('shelf', x) }, x || 'All')));
+  const topics = LV.shelf ? [...new Set(byKind.filter(([, b]) => catOf(b) === LV.shelf).map(([, b]) => topicOf(b)).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [];
+  if (LV.topic && !topics.includes(LV.topic)) LV.topic = '';
+  $('#topics').hidden = topics.length < 2;
+  if (topics.length >= 2) $('#topics').replaceChildren(...['', ...topics].map((x) => h('button', { class: 'chip' + (LV.topic === x ? ' on' : ''), onclick: () => setLV('topic', x) }, x || 'All')));
   const q = LV.q.toLowerCase(), by = { opened: () => 0, title: (a, b) => a[1].title.localeCompare(b[1].title, undefined, { numeric: true }), added: (a, b) => b[1].added - a[1].added, left: (a, b) => (pctOf(a[1]) === 100) - (pctOf(b[1]) === 100) || pctOf(b[1]) - pctOf(a[1]) }[LV.sort] || (() => 0);
-  const shown = list.filter(([, b]) => (!LV.shelf || b.shelf === LV.shelf) && (!q || `${b.title} ${b.shelf || ''}`.toLowerCase().includes(q))).sort(by);
+  const shown = byKind.filter(([, b]) => (!LV.shelf || catOf(b) === LV.shelf) && (!LV.topic || topicOf(b) === LV.topic) && (!q || `${b.title} ${b.shelf || ''} ${b.field || ''} ${b.topic || ''}`.toLowerCase().includes(q))).sort(by);
   const tileOf = ([id, b]) => {
     const cv = h('div', { class: 'cv' }); cover(id, cv, false);
     const baseNote = saving.has(id) ? 'Saving…' : b.missing ? 'Not in Drive any more' : !b.drive?.sha ? 'Not downloaded yet' : unsaved(b) && !b.drive.off ? 'Waiting to save' : b.opened || b.pct ? pctOf(b) + '%' : 'New';
@@ -306,7 +318,7 @@ function library(force) {
     const note = rt?.v ? `${baseNote} · ★ ${Number(rt.v).toFixed(1)}` : baseNote;
     return h('div', { class: 'bk', 'data-bid': id }, h('button', { class: 'open', onclick: () => openBook(id, null, false, cv) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
   };
-  const groups = shelves.length && !LV.shelf && !q ? [...shelves, ''].map((x) => [x || 'Not sorted', shown.filter(([, b]) => (b.shelf || '') === x)]).filter(([, l]) => l.length) : [['', shown]];
+  const groups = shelves.length && !LV.shelf && !q ? [...shelves, ''].map((x) => [x || 'Not sorted', shown.filter(([, b]) => catOf(b) === x)]).filter(([, l]) => l.length) : [['', shown]];
   const flat = [];
   for (const [n, l] of groups) { if (n) flat.push({ h: n, c: l.length }); for (const x of l) flat.push({ b: x }); }
   let at = 0; gridObs?.disconnect(); gridMore = null;
@@ -325,7 +337,7 @@ function library(force) {
   gridMore = () => renderChunk(false);
   renderChunk(true);
   if (list.length && !shown.length) grid.append(h('p', { class: 'dim', style: 'grid-column:1/-1' }, 'No book matches.'));
-  if (!LV.q && !LV.shelf) saveLibSnap(first, qList, shelves, groups);
+  if (!LV.q && !LV.shelf && !LV.kind) saveLibSnap(first, qList, shelves, groups);
   const news = feed.filter((f) => !S.books.has(idFor(f.uri))); $('#feed').hidden = !news.length;
   $('#feed').replaceChildren(h('h2', {}, 'New in your Drive folders'), ...news.slice(0, 5).map((f) => h('button', { class: 'it', onclick: () => openFile(f) }, f.name)), ...(news.length > 5 ? [h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => fileSheet() }, `See all ${news.length}`)] : []));
 }
@@ -336,25 +348,50 @@ function openExternal(u) {
   const s = String(u || ''); if (!s.startsWith('https://')) return;
   File.web ? window.open(s, '_blank', 'noopener') : location.assign(s);
 }
-const discCtx = () => ({ S, Cloud, h, sheet, closeSheet, toast, openLink, openExternal, lookupOn: lookupSetting, syncSoon, refreshLib: () => library(true) });
+const discCtx = () => ({ S, Cloud, h, sheet, closeSheet, toast, openLink, openExternal, lookupOn: lookupSetting, syncSoon, refreshLib: () => library(true), isBook, kindOf, categoryOf });
 async function openDiscoverSheet(tab = 'foryou') {
   const D = await getDisc();
   D.openDiscover(discCtx(), tab);
 }
 
 function bookSheet(id) {
-  const b = S.books.get(id), t = h('input', { value: b.title, 'aria-label': 'Title' }), shelf = h('input', { value: b.shelf || '', placeholder: 'For example: Finance', 'aria-label': 'Shelf', maxLength: 40 }); shelf.setAttribute('list', 'shelfs');
-  const names = h('datalist', { id: 'shelfs' }, ...[...new Set([...S.books.values()].map((x) => x.shelf).filter(Boolean))].map((x) => h('option', { value: x }))), risk = (unsaved(b) || !!b.drive.off || !b.drive.sha) && S.marksOf(id).some((m) => m.t !== 'bm'), wide = 'width:100%;margin-top:10px';
+  const b = S.books.get(id), initKind = kindOf(b), t = h('input', { value: b.title, 'aria-label': 'Title' });
+  const kindSel = b.web ? null : h('select', { 'aria-label': 'Kind' }, h('option', { value: 'book' }, 'Book'), h('option', { value: 'paper' }, 'Research paper'), h('option', { value: 'document' }, 'Document'));
+  if (kindSel) kindSel.value = initKind;
+  const catLabel = h('div', { class: 'lab' }, initKind === 'paper' ? 'Field' : initKind === 'document' ? 'Type' : 'Shelf');
+  const shelf = h('input', { value: categoryOf(b), placeholder: initKind === 'paper' ? 'For example: Finance' : initKind === 'document' ? 'For example: Manuals' : 'For example: Finance', 'aria-label': 'Shelf', maxLength: 40 }); shelf.setAttribute('list', 'shelfs');
+  const topicLab = h('div', { class: 'lab', hidden: initKind === 'document' }, 'Topic');
+  const topic = h('input', { value: b.topic || '', placeholder: 'For example: Investing', 'aria-label': 'Topic', maxLength: 40, hidden: initKind === 'document' }); topic.setAttribute('list', 'topics-dl');
+  const names = h('datalist', { id: 'shelfs' }, ...[...new Set([...S.books.values()].map((x) => categoryOf(x)).filter(Boolean))].map((x) => h('option', { value: x })));
+  const tNames = h('datalist', { id: 'topics-dl' });
+  const fillLists = (SR) => {
+    const k = kindSel ? kindSel.value : initKind;
+    catLabel.textContent = k === 'paper' ? 'Field' : k === 'document' ? 'Type' : 'Shelf';
+    shelf.placeholder = k === 'paper' ? 'For example: AI and computing' : k === 'document' ? 'For example: Manuals' : 'For example: Finance';
+    topicLab.hidden = topic.hidden = k === 'document';
+    const baseS = SR ? (k === 'paper' ? SR.PAPER_FIELDS : k === 'document' ? SR.DOC_TYPES : SR.BOOK_SHELVES) : [];
+    const curS = [...S.books.values()].filter((x) => kindOf(x) === k).map((x) => categoryOf(x)).filter(Boolean);
+    names.replaceChildren(...[...new Set([...baseS, ...curS])].map((x) => h('option', { value: x })));
+    const sv = shelf.value.trim();
+    const baseT = SR ? (k === 'paper' ? (SR.PAPER_TOPICS[sv] || []) : (SR.TOPICS[sv] || [])) : [];
+    const curT = [...S.books.values()].filter((x) => kindOf(x) === k && (!sv || categoryOf(x) === sv)).map((x) => x.topic).filter(Boolean);
+    tNames.replaceChildren(...[...new Set([...baseT, ...curT])].map((x) => h('option', { value: x })));
+  };
+  let srMod = null;
+  getSorter().then((SR) => { srMod = SR; if (names.isConnected) fillLists(SR); }).catch(() => {});
+  if (kindSel) kindSel.onchange = () => fillLists(srMod);
+  shelf.oninput = () => fillLists(srMod);
+  const risk = (unsaved(b) || !!b.drive.off || !b.drive.sha) && S.marksOf(id).some((m) => m.t !== 'bm'), wide = 'width:100%;margin-top:10px';
   const del = h('button', { class: 'btn q', style: wide, onclick: () => {
     if (!del.dataset.sure) { del.dataset.sure = 1; del.classList.add('bad'); del.textContent = risk ? 'Some of your notes may NOT be in the file. Tap again to lose them' : b.drive.off === 'app' ? 'Tap again: deletes it, it is kept only in Nightstand' : 'Tap again: removes it here and on your other devices. The file stays'; return; }
     onClose = null; closeSheet(); const ql = queue(); if (ql.includes(id)) setQueue(ql.filter((x) => x !== id)); S.removeBook(id).then(() => library(true)); } }, 'Remove from library');
   const qBtn = h('button', { class: 'btn q', style: wide, onclick: () => { const ql = queue(), on = ql.includes(id); setQueue(on ? ql.filter((x) => x !== id) : [...ql, id]); qBtn.textContent = on ? 'Add to Up next' : 'Remove from Up next'; library(true); } }, inQueue(id) ? 'Remove from Up next' : 'Add to Up next');
-  const isRealBook = !b.web && b.shelf !== 'Research papers';
+  const isRealBook = isBook(b);
   const rt0 = Cloud.ratings()[id];
   const ratText = (r) => r?.v ? `★ ${Number(r.v).toFixed(1)}${r.n ? ` (${Number(r.n).toLocaleString()} ratings)` : ''} · ${r.src || 'Open Library'}` : '';
   const ratLine = isRealBook ? h('p', { class: 'dim', style: 'margin:6px 0 0', hidden: !rt0?.v }, ratText(rt0)) : null;
   const grBtn = isRealBook ? h('button', { class: 'btn q', style: wide, onclick: () => openExternal('https://www.goodreads.com/search?q=' + encodeURIComponent(b.title)) }, 'See on Goodreads') : null;
-  sheet('Book', h('div', { class: 'lab' }, 'Title'), t, h('div', { class: 'lab' }, 'Shelf'), shelf, names, h('p', { class: 'dim' }, `${b.pages} pages, ${mb(b.size)}. ${driveNote(b)}`), ratLine,
+  sheet('Book', h('div', { class: 'lab' }, 'Title'), t, kindSel ? h('div', { class: 'lab' }, 'Kind') : null, kindSel, catLabel, shelf, names, topicLab, topic, tNames, h('p', { class: 'dim' }, `${b.pages} pages, ${mb(b.size)}. ${driveNote(b)}`), ratLine,
     unsaved(b) && !['readonly', 'text'].includes(b.drive.off) ? h('button', { class: 'btn', style: 'width:100%', onclick: () => { closeSheet(); saveDrive(id, true); } }, 'Save in the file now') : null,
     b.drive.off === 'readonly' && File.cloud.connected() ? h('button', { class: 'btn', style: wide, onclick: () => { closeSheet(); copyToDrive(id); } }, 'Save a copy in my Drive') : null,
     isRealBook ? h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); findRightName(id, true); } }, 'Find the right name') : null,
@@ -370,11 +407,17 @@ function bookSheet(id) {
     }).catch(() => {});
   }
   onClose = () => {
-    const v = t.value.trim() || b.title, f = shelf.value.trim();
-    if (v !== b.title || f !== (b.shelf || '')) {
-      if (v !== b.title) b.nameKeep = 1; // never touch a title the owner typed
-      if (f !== (b.shelf || '')) b.auto = 1; // never move a book the owner put on a shelf by hand
-      b.title = v; b.shelf = f || undefined; b.metaAt = Date.now(); S.save('books', id, b); library(true);
+    const v = t.value.trim() || b.title, newK = kindSel ? kindSel.value : initKind, f = shelf.value.trim(), tp = newK === 'document' ? '' : topic.value.trim();
+    const oldCat = categoryOf(b);
+    if (v !== b.title || newK !== initKind || f !== oldCat || tp !== (b.topic || '')) {
+      if (v !== b.title) b.nameKeep = 1;
+      if (newK !== initKind) { b.kind = newK; b.kindBy = 'me'; }
+      if (f !== oldCat || tp !== (b.topic || '')) b.shelfBy = 'me';
+      b.title = v;
+      if (newK === 'paper') { b.shelf = 'Research papers'; b.field = f || undefined; b.topic = tp || undefined; }
+      else if (newK === 'document') { b.shelf = f || undefined; b.field = undefined; b.topic = undefined; }
+      else { b.shelf = f || undefined; b.field = undefined; b.topic = tp || undefined; }
+      b.metaAt = Date.now(); S.save('books', id, b); library(true);
     }
   };
 }
@@ -420,7 +463,7 @@ async function renameBook(id, newLabel) {
 }
 
 async function suggestName(id) {
-  const b = S.books.get(id); if (!b || b.web || b.shelf === 'Research papers') return null;
+  const b = S.books.get(id); if (!isBook(b)) return null;
   const f = await S.getFile(id); if (!f) return null;
   const N = await getNamer(); let pdf = null;
   try { pdf = await openPdf(f, true); return await N.findName(b, pdf, extractor(pdf)); } catch { return null; } finally { pdf?.destroy(); }
@@ -673,27 +716,110 @@ async function refresh(id, uri, quick) {
 async function slides(pdf) { if (pdf.epub) return false; const v = (await pdf.getPage(Math.min(2, pdf.numPages))).getViewport({ scale: 1 }); return v.width > v.height * 1.05; }
 // which shelf a new book goes on: by its title, its folder and its first pages; else the name of the folder it came from
 const PLAIN = /^(downloads?|documents?|books?|e-?books?|pdfs?|files?|new folder.*|my files|nightstand|folder|misc|others?|storage|primary|sdcard|telegram.*|whatsapp.*|\d*)$/i;
-async function sortBook(pdf, title, folder = '', art) {
-  let text = ''; try { for (let n = 1; n <= Math.min(6, pdf.numPages) && text.length < 12000; n++) text += (pdf.epub ? (await pdf.raw(n)).text : (await (await pdf.getPage(n)).getTextContent()).items.map((x) => x.str + (x.hasEOL ? '\n' : '')).join(' ')) + '\n'; } catch { /* the title has to do */ }
-  try { const { shelfFor } = await getSorter(); const s = shelfFor({ title, folder, text: text.slice(0, 12000), article: !!art }); if (s) return s; } catch (e) { console.warn(e); } const n = folder.trim(); return n && !PLAIN.test(n) ? n.slice(0, 40) : undefined;
+const SORT_VER = 2;
+async function sortBook(pdf, title, folder = '', art, opts = {}) {
+  let text = '', author = '', subjects = [], twoCol = false;
+  try {
+    if (pdf.epub) {
+      author = pdf.author || '';
+      subjects = pdf.subjects || [];
+      for (let n = 1; n <= Math.min(6, pdf.numPages) && text.length < 12000; n++) text += (await pdf.raw(n)).text + '\n';
+    } else {
+      const m = await pdf.getMetadata?.().catch(() => null);
+      author = m?.info?.Author || '';
+      if (m?.info?.Subject) subjects.push(m.info.Subject);
+      if (m?.info?.Keywords) subjects.push(m.info.Keywords);
+      for (let n = 1; n <= Math.min(6, pdf.numPages) && text.length < 12000; n++) {
+        const pg = await pdf.getPage(n), tc = await pg.getTextContent();
+        if (n === 1 && tc.items.length >= 20) {
+          const w = pg.getViewport({ scale: 1 }).width || 600;
+          let left = 0, right = 0, span = 0;
+          for (const it of tc.items) { const x = it.transform?.[4] || 0, iw = it.width || 0; if (iw > w * 0.55) span++; else if (x + iw < w * 0.49) left++; else if (x > w * 0.51) right++; }
+          if (left >= 8 && right >= 8 && span <= 4) twoCol = true;
+        }
+        text += tc.items.map((x) => x.str + (x.hasEOL ? '\n' : '')).join(' ') + '\n';
+      }
+    }
+  } catch { /* the title has to do */ }
+  try {
+    const { classify } = await getSorter();
+    const res = classify({ title, author, folder, subjects, text: text.slice(0, 12000), article: !!art, pages: pdf.numPages || 0, epub: !!pdf.epub, slides: !!opts.slides, twoCol, knownKind: opts.knownKind, knownShelf: opts.knownShelf, knownField: opts.knownField });
+    if (!res.shelf && res.kind === 'book') { const n = folder.trim(); if (n && !PLAIN.test(n)) res.shelf = n.slice(0, 40); }
+    return res;
+  } catch (e) { console.warn(e); }
+  const n = folder.trim();
+  return { kind: art ? 'article' : 'book', shelf: n && !PLAIN.test(n) ? n.slice(0, 40) : undefined, field: undefined, topic: undefined };
 }
-async function sortOld() { // R6: books from before shelves were filled in by themselves, once each; never compete with an open book or overwrite manual edits
+let lastOnlineSort = 0;
+async function sortOnline({ gapMs = 20000, max = 1 } = {}) {
+  if (R.id || importing || document.hidden || !lookupSetting() || navigator.onLine === false) return 0;
+  if (gapMs > 0 && Date.now() - lastOnlineSort < gapMs) return 0;
+  const todo = [...S.books].filter(([, b]) => isBook(b) && b.shelfBy !== 'me' && (!b.shelf || !b.topic));
+  if (!todo.length) return 0;
+  let updated = 0;
+  try {
+    const { lookupOnline, isMissed, recordMiss } = await getSorter();
+    for (const [id, b] of todo) {
+      if (R.id || importing || document.hidden || !lookupSetting() || navigator.onLine === false) break;
+      if (isMissed(id)) continue;
+      const origMeta = b.metaAt || 0;
+      try {
+        lastOnlineSort = Date.now();
+        const res = await lookupOnline(b, { id, lookupOn: lookupSetting });
+        if (res.status === 'offline') break; // dropped connection is NOT a miss
+        if (res.status === 'ok') {
+          const n = S.books.get(id);
+          if (n && n.shelfBy !== 'me' && (n.metaAt || 0) === origMeta) {
+            let chg = false;
+            if (!n.shelf && res.shelf) { n.shelf = res.shelf; chg = true; }
+            if (!n.topic && res.topic) { n.topic = res.topic; chg = true; }
+            if (chg) { n.metaAt = Date.now(); await S.save0('books', id, n, true); updated++; }
+          }
+          if (n && (!n.shelf || !n.topic)) recordMiss(id); // it is known there, but no better: do not ask again every time
+        }
+        if (res.status === 'ok' || res.status === 'miss') {
+          if (updated >= max || max <= 1) break;
+        }
+      } catch { /* one failing book never blocks the ones after it */ }
+    }
+  } catch { /* ignore */ }
+  if (updated) { if (!R.id) library(true); syncSoon(); }
+  return updated;
+}
+async function sortOld() { // R6: re-sort once per rule version for auto-sorted books missing shelf/topic/field; never move hand-placed books or overwrite existing shelves on old books
   let movedAny = false;
   for (const [id, b] of [...S.books]) {
     if (R.id || importing) break;
-    if (b.auto || b.shelf) continue;
+    if (b.shelfBy === 'me' && (b.kindBy === 'me' || b.web || b.kind)) continue;
+    const k0 = kindOf(b);
+    const needs = (b.auto || 0) < SORT_VER && (!b.shelf || (!b.topic && k0 !== 'document') || (!b.kind && !b.web) || (k0 === 'paper' && !b.field));
+    if (!needs) continue;
     const f = await S.getFile(id); if (!f) continue;
     const origMeta = b.metaAt || 0; let pdf = null;
     try {
       pdf = await openPdf(f, true);
       if (R.id || importing) break;
-      const s = await sortBook(pdf, `${b.title} ${b.drive?.title || ''}`, '', b.web), n = S.books.get(id);
-      if (n && !n.shelf && !n.auto && (n.metaAt || 0) === origMeta) {
-        n.auto = 1; if (s) { n.shelf = s; n.metaAt = Date.now(); movedAny = true; }
+      const keepShelf = b.shelfBy === 'me' || !!b.shelf;
+      const keepKind = b.kindBy === 'me' || !!b.kind; // what a thing is was never asked before, so it is decided once for older ones too
+      const res = await sortBook(pdf, `${b.title} ${b.drive?.title || ''}`, '', b.web, {
+        slides: b.mode === 'page',
+        knownKind: keepKind ? k0 : undefined,
+        knownShelf: keepShelf && b.shelf !== 'Research papers' && (keepKind || b.shelfBy === 'me') ? b.shelf : undefined,
+        knownField: b.field || undefined
+      });
+      const n = S.books.get(id);
+      if (n && (n.metaAt || 0) === origMeta) {
+        let chg = false;
+        if (!keepKind && !n.web && res.kind && res.kind !== n.kind) { n.kind = res.kind; chg = true; }
+        if (!keepShelf && !n.shelf && res.shelf) { n.shelf = res.shelf; chg = true; }
+        if (kindOf(n) === 'paper' && !n.field && res.field) { n.field = res.field; chg = true; }
+        if (kindOf(n) !== 'document' && !n.topic && res.topic && (kindOf(n) !== 'book' || n.shelf === res.shelf)) { n.topic = res.topic; chg = true; }
+        n.auto = SORT_VER;
+        if (chg) { n.metaAt = Date.now(); movedAny = true; }
         await S.save0('books', id, n, true);
       }
     } catch {
-      const n = S.books.get(id); if (n && !n.auto) { n.auto = 1; await S.save0('books', id, n, true); } // remember failures
+      const n = S.books.get(id); if (n && (n.auto || 0) < SORT_VER) { n.auto = SORT_VER; await S.save0('books', id, n, true); }
     } finally { pdf?.destroy(); }
   }
   if (movedAny) { if (!R.id) library(true); syncSoon(); }
@@ -708,16 +834,17 @@ async function openFile(f, quiet) {
   try {
     const m = await File.info(f.uri), r = await refresh(id, f.uri), twin = r.sha && [...S.books].find(([k, o]) => k !== id && o.drive?.sha === r.sha);
     if (twin && !(m.write && twin[1].drive.off)) { await S.dropFile(id); for (const x of S.marksOf(id)) await S.purge('marks', x.id); return quiet ? null : openBook(twin[0]); } // the same file, already here
-    const pdf = await openPdf(r.blob, quiet === 'many'); await makeCover(id, pdf).catch(() => {}); const was = await Cloud.recall(id, r.sha).catch(() => null), old = was?.book || {}, shelf = old.shelf || await sortBook(pdf, `${pdf.title || ''} ${f.name}`, f.folder, f.web);
+    const pdf = await openPdf(r.blob, quiet === 'many'); await makeCover(id, pdf).catch(() => {}); const was = await Cloud.recall(id, r.sha).catch(() => null), old = was?.book || {}, isSlide = await slides(pdf);
+    const sorted = old.shelf && old.kind ? { kind: old.kind, shelf: old.shelf, field: old.field, topic: old.topic } : await sortBook(pdf, `${pdf.title || ''} ${f.name}`, f.folder, f.web, { slides: isSlide, knownKind: old.kindBy === 'me' ? old.kind : undefined, knownShelf: old.shelf || undefined, knownField: old.field || undefined });
     const title = old.title || pdf.title || f.name.replace(/\.(pdf|epub|txt|md)$/i, '');
-    await S.save0('books', id, { title, pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, shelf, auto: 1, nameKeep: old.nameKeep, metaAt: old.metaAt || Date.now(), opened: old.opened, mode: await slides(pdf) ? 'page' : 'book', ...(f.web ? { web: f.web, site: f.site } : {}), drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: File.isLocal(f.uri) ? 'app' : 'readonly' }) } });
+    await S.save0('books', id, { title, pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, kind: old.kind || sorted.kind, shelf: old.shelf || sorted.shelf || undefined, field: old.field || sorted.field || undefined, topic: old.topic || sorted.topic || undefined, shelfBy: old.shelfBy, kindBy: old.kindBy, auto: SORT_VER, nameKeep: old.nameKeep, metaAt: old.metaAt || Date.now(), opened: old.opened, mode: isSlide ? 'page' : 'book', ...(f.web ? { web: f.web, site: f.site } : {}), drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: File.isLocal(f.uri) ? 'app' : 'readonly' }) } });
     let back = 0; for (const [k, x] of was?.marks || []) { const o = S.marks.get(k); if (!o || (o.updated || 0) < (x.updated || 0)) { await S.save0('marks', k, x, true); back++; } } if (back) { const b = S.books.get(id); b.chg = Date.now() + 1; await S.save0('books', id, b, true); }
     pdf.destroy(); if (twin) await adopt(twin[0], id); if (onPhone(S.books.get(id) || {}) && phoneSync() && File.cloud.connected() && navigator.onLine !== false && quiet !== 'many') copyToDrive(id, true); /* into Drive right away, while it is being read */
     if (Object.keys(Cloud.wish()).length) getDisc().then((D) => D.matchWishOnImport(S.books.get(id), Cloud)).then((hit) => { if (hit) { if (!R.id) library(true); syncSoon(); } }).catch(() => {});
     if (!quiet) {
       await openBook(id);
       const b = S.books.get(id);
-      if (b && !b.nameKeep && !b.web && b.shelf !== 'Research papers') {
+      if (b && !b.nameKeep && isBook(b)) {
         getNamer().then((N) => { if (N.isMessy(f.name, b.title)) findRightName(id, false); }).catch(() => {});
       }
     }
@@ -754,14 +881,14 @@ async function copyToDrive(id, quiet) {
     const contentTag = b.web ? 'w-' + idFor(b.web) : b.drive?.sha ? 's-' + b.drive.sha.slice(0, 32) : `${Cloud.device}-${id}`;
     const oldTag = b.drive.copy && b.drive.copy !== contentTag ? b.drive.copy : null;
     if (!b.drive.copy) { b.drive.copy = contentTag; await S.save0('books', id, b, true); }
-    const makeCopy = async () => File.cloud.create((b.drive.title || b.title).replace(/\.(pdf|epub|txt)$/i, '') + ext, new Blob([f], { type: k === 'epub' ? 'application/epub+zip' : k === 'text' ? 'text/plain' : 'application/pdf' }), await File.cloud.home(b.shelf), { appProperties: { nsCopy: b.drive.copy } });
+    const makeCopy = async () => { const bkKind = kindOf(b), dir = bkKind === 'paper' ? await File.cloud.home('Research papers', b.field || '') : bkKind === 'document' ? await File.cloud.home('Documents', b.shelf || '') : await File.cloud.home(b.shelf); return File.cloud.create((b.drive.title || b.title).replace(/\.(pdf|epub|txt)$/i, '') + ext, new Blob([f], { type: k === 'epub' ? 'application/epub+zip' : k === 'text' ? 'text/plain' : 'application/pdf' }), dir, { appProperties: { nsCopy: b.drive.copy } }); };
     let n = await File.cloud.copied(contentTag) || (oldTag ? await File.cloud.copied(oldTag) : null);
     if (!n) try { n = await makeCopy(); } catch (e) { if (e?.code === 'gone') { File.cloud.clearFolders(); n = await makeCopy(); } else throw e; } // R4: recover if owner deleted cached folder
     const to = idFor(n.uri);
     if (!S.books.has(id) || (quiet && (R.id === id || saving.has(id)))) { if (S.books.has(id) && !b.drive.sent) { b.drive.sent = 1; await S.save0('books', id, b, true); toast('Added to your Google Drive'); } return null; } // opened or removed meanwhile: later, with the same copy
     swap.add(id);
     await S.putFile(to, f); const c = await S.getFile('cover:' + id); if (c) await S.putFile('cover:' + to, c);
-    if (!S.books.has(to)) await S.save0('books', to, { title: b.title, pages: b.pages, size: b.size, added: Date.now(), web: b.web, site: b.site, auto: b.auto, nameKeep: b.nameKeep, drive: { uri: n.uri, title: n.name, place: 'Google Drive', sha: n.sha, mod: n.mod, saved: Date.now(), ...(['readonly', 'app'].includes(b.drive.off) || !b.drive.off ? {} : { off: b.drive.off }) } });
+    if (!S.books.has(to)) await S.save0('books', to, { title: b.title, pages: b.pages, size: b.size, added: Date.now(), web: b.web, site: b.site, kind: b.kind, shelf: b.shelf, field: b.field, topic: b.topic, shelfBy: b.shelfBy, kindBy: b.kindBy, auto: b.auto, nameKeep: b.nameKeep, drive: { uri: n.uri, title: n.name, place: 'Google Drive', sha: n.sha, mod: n.mod, saved: Date.now(), ...(['readonly', 'app'].includes(b.drive.off) || !b.drive.off ? {} : { off: b.drive.off }) } });
     mem('ns-moved', JSON.stringify({ ...moved(), [id]: to })); await adopt(id, to); swap.delete(id); if (!R.id) library(true);
     if (quiet) { if (unsaved(S.books.get(to))) await saveDrive(to); return null; }
     toast('Saved in the Nightstand folder in your Drive'); openBook(to); return null;
@@ -771,7 +898,7 @@ async function copyToDrive(id, quiet) {
 async function adopt(from, to) {
   const o = S.books.get(from), n = S.books.get(to); if (!o || !n) return;
   for (const { id: k, ...m } of S.marksOf(from)) await S.save0('marks', k.includes(from) ? k.replace(from, to) : `${k}~${to.slice(-5)}`, { ...m, book: to });
-  Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, done: o.done, posAt: Date.now(), shelf: o.shelf, nameKeep: o.nameKeep, metaAt: Date.now(), opened: o.opened, mode: o.mode }); Cloud.moveRead(from, to); Cloud.moveRating(from, to);
+  Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, done: o.done, posAt: Date.now(), kind: o.kind, shelf: o.shelf, field: o.field, topic: o.topic, shelfBy: o.shelfBy, kindBy: o.kindBy, nameKeep: o.nameKeep, metaAt: Date.now(), opened: o.opened, mode: o.mode }); Cloud.moveRead(from, to); Cloud.moveRating(from, to);
   const ql = S.marks.get('cfg-queue')?.list; if (ql?.includes(from)) await setQueue(ql.map((x) => x === from ? to : x));
   if (S.marksOf(to).length) n.chg = Date.now() + 1; await S.save0('books', to, n);
   for (const k of ['ocr:', 'baks:']) { const v = await S.getFile(k + from); if (v && !await S.getFile(k + to)) await S.putFile(k + to, k === 'baks:' ? v.map((x) => ({ ...x, list: x.list.map((m) => ({ ...m, id: m.id.replace(from, to) })) })) : v); }
@@ -1638,7 +1765,7 @@ S.boot().then(() => {
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { if (R.id && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { Cloud.addMinute(day()); Cloud.noteRead(R.id, (e) => { e.m++; }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
-window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet };
+window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
 window.__turnDone = () => Tmod?.finishNow();
 window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
@@ -1657,7 +1784,7 @@ function pushAll() {
     } finally { pushJob = null; }
   })();
 }
-setTimeout(pushAll, 4000); setTimeout(sortOld, 6000); setTimeout(() => { if (!document.hidden && !R.id) getCov().then((C) => C.startIdleCovers(covCtx())).catch(() => {}); }, 9000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000);
+setTimeout(pushAll, 4000); setTimeout(sortOld, 6000); setTimeout(() => { if (!document.hidden && !R.id) getCov().then((C) => C.startIdleCovers(covCtx())).catch(() => {}); }, 9000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000); setInterval(() => { if (!document.hidden && !R.id) sortOnline(); }, 25000);
 addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } });
 window.__resume = () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } };
 window.__online = () => { setTimeout(pushAll, 1500); syncNow(); };

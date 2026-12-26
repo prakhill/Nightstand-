@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -777,6 +777,133 @@ look: async () => {
     check(`look shelf ${tag}: no horizontal overflow`, !over);
     await c.close();
   }
+},
+async shelves() {
+  const a = await device('A', { width: 393, height: 873 }), b = await device('B', { width: 393, height: 873 });
+  // 1. sorter.js must stay lazy-loaded (not loaded at launch)
+  check('sorter.js not loaded at launch', await a.evaluate(() => !performance.getEntriesByType('resource').some((r) => r.name.includes('sorter.js'))));
+
+  // 2. Seed books, papers, articles, documents; verify kind tabs & topic chips
+  await a.evaluate(async () => {
+    const S = __ns.S, now = Date.now();
+    const putB = (id, o) => S.save0('books', id, { pages: 200, size: 1e5, added: now, pct: 0, pos: { p: 1, o: 0 }, auto: 2, metaAt: now, ...o, drive: { uri: 'drive:' + id, title: id + '.pdf', place: 'Google Drive', sha: 's-' + id, saved: now } }, true);
+    await putB('bk1', { title: 'The Intelligent Investor', kind: 'book', shelf: 'Finance', topic: 'Investing' });
+    await putB('bk2', { title: 'Option Volatility and Pricing', kind: 'book', shelf: 'Finance', topic: 'Options and trading' });
+    await putB('bk3', { title: 'The Little Book of Valuation', kind: 'book', shelf: 'Finance', topic: 'Valuation' });
+    await putB('bk4', { title: 'Meditations', kind: 'book', shelf: 'Philosophy', topic: 'Stoicism' });
+    __ns.discCtx().refreshLib();
+  });
+  check('kinds row hidden when only 1 kind exists', await a.locator('#kinds').isHidden());
+  check('topics row hidden when no shelf selected', await a.locator('#topics').isHidden());
+  // Select Finance -> 3 topics in use -> topics row appears and filters
+  await a.locator('#shelves .chip', { hasText: 'Finance' }).click();
+  await a.waitForSelector('#topics .chip');
+  check('topics row shows when shelf has 2+ topics', (await a.locator('#topics .chip').allInnerTexts()).join('|').includes('Investing') && (await a.locator('#topics .chip').allInnerTexts()).includes('Options and trading'));
+  const tapSmall = await a.evaluate(() => [...document.querySelectorAll('#topics .chip, #shelves .chip')].some((x) => x.getBoundingClientRect().height < 43));
+  const over393 = await a.evaluate(() => document.querySelector('#lib').scrollWidth > document.querySelector('#lib').clientWidth + 1);
+  check('topic chips >= 44px height and no overflow at 393px', !tapSmall && !over393, `small=${tapSmall} over=${over393}`);
+  await a.locator('#topics .chip', { hasText: 'Options and trading' }).click();
+  check('tapping topic chip filters books', await a.locator('#grid .bk').count() === 1 && (await a.locator('#grid').innerText()).includes('Option Volatility'));
+  // Philosophy has only 1 topic -> topics row stays hidden
+  await a.locator('#shelves .chip', { hasText: 'Philosophy' }).click();
+  check('topics row hidden when shelf has < 2 topics', await a.locator('#topics').isHidden());
+
+  // 3. Add papers, documents, articles -> kinds row appears with All/Books/Papers/Articles/Documents
+  await a.evaluate(async () => {
+    const S = __ns.S, now = Date.now();
+    const putB = (id, o) => S.save0('books', id, { pages: 20, size: 5e4, added: now, pct: 0, pos: { p: 1, o: 0 }, auto: 2, metaAt: now, ...o, drive: { uri: 'drive:' + id, title: id + '.pdf', place: 'Google Drive', sha: 's-' + id, saved: now } }, true);
+    await putB('p1', { title: 'Sparse Attention LLMs', kind: 'paper', shelf: 'Research papers', field: 'AI and computing', topic: 'Language models' });
+    await putB('p2', { title: 'Object Detection ViT', kind: 'paper', shelf: 'Research papers', field: 'AI and computing', topic: 'Vision' });
+    await putB('p3', { title: 'Implied Volatility Skew', kind: 'paper', shelf: 'Research papers', field: 'Finance', topic: 'Options and volatility' });
+    await putB('d1', { title: 'Electricity Bill May', kind: 'document', shelf: 'Bills and receipts' });
+    await putB('a1', { title: 'Cash Flow Essay', kind: 'article', web: 'https://example.com/cf', shelf: 'Finance' });
+    __ns.discCtx().refreshLib();
+  });
+  await a.locator('#shelves .chip', { hasText: 'All' }).first().click();
+  await a.waitForSelector('#kinds .chip');
+  const kLabels = await a.locator('#kinds .chip').allInnerTexts();
+  check('kinds row shows All/Books/Papers/Articles/Documents', ['All', 'Books', 'Papers', 'Articles', 'Documents'].every((x) => kLabels.includes(x)), kLabels.join());
+  const stray = await a.evaluate(() => { const w = document.createTreeWalker(document.body, 4), out = []; let n; while ((n = w.nextNode())) if (/^\s*(null|undefined|NaN|\[object \w+\])\s*$/.test(n.data)) out.push(n.parentElement.className + ':' + n.data); return out; });
+  check('no stray words on the screen', !stray.length, stray.slice(0, 5).join());
+  // Switch to Papers -> shows paper fields, tapping AI and computing shows paper topics
+  await a.locator('#kinds .chip', { hasText: 'Papers' }).click();
+  const pFields = await a.locator('#shelves .chip').allInnerTexts();
+  check('Papers tab shows paper fields', pFields.includes('AI and computing') && pFields.includes('Finance'), pFields.join());
+  await a.locator('#shelves .chip', { hasText: 'AI and computing' }).click();
+  await a.waitForSelector('#topics .chip');
+  check('Paper field shows paper topics', (await a.locator('#topics .chip').allInnerTexts()).includes('Language models'));
+  // Screenshot at 393px with kind tabs + shelf chips + topic chips visible
+  await a.locator('#kinds .chip', { hasText: 'Books' }).click();
+  await a.locator('#shelves .chip', { hasText: 'Finance' }).click();
+  await a.waitForSelector('#topics .chip');
+  await shot(a, 'shelves-393');
+
+  // Also screenshot at 1005x600
+  await a.setViewportSize({ width: 1005, height: 600 });
+  await a.waitForTimeout(150);
+  const over1005 = await a.evaluate(() => document.querySelector('#lib').scrollWidth > document.querySelector('#lib').clientWidth + 1);
+  check('no overflow at 1005x600', !over1005);
+  await shot(a, 'shelves-1005');
+  await a.setViewportSize({ width: 393, height: 873 });
+
+  // 4. Book sheet: all shelves in suggestions, Topic & Kind fields, hand-placed book NEVER moved by sortOld
+  await a.evaluate(() => __ns.bookSheet('bk4'));
+  await a.waitForFunction(() => document.querySelectorAll('#shelfs option').length >= 25);
+  const optCount = await a.evaluate(() => document.querySelectorAll('#shelfs option').length);
+  check('book sheet shelf suggestions include all shelves', optCount >= 25, String(optCount));
+  await a.fill('[aria-label="Shelf"]', 'Custom Hand Shelf');
+  await a.fill('[aria-label="Topic"]', 'Custom Hand Topic');
+  await a.keyboard.press('Escape');
+  await a.waitForTimeout(100);
+  const handMeta = await a.evaluate(() => { const x = __ns.S.books.get('bk4'); return { shelf: x.shelf, topic: x.topic, shelfBy: x.shelfBy }; });
+  check('hand edit records shelfBy=me and topic', handMeta.shelf === 'Custom Hand Shelf' && handMeta.topic === 'Custom Hand Topic' && handMeta.shelfBy === 'me', JSON.stringify(handMeta));
+  // Reset auto=0 and run sortOld -> must NEVER move hand-placed book or overwrite existing shelf on old auto=1 book
+  await a.evaluate(async () => {
+    const S = __ns.S, bk = S.books.get('bk4'); bk.auto = 0; await S.save0('books', 'bk4', bk, true);
+    const oldBk = S.books.get('bk1'); oldBk.auto = 1; oldBk.shelf = 'Legacy Shelf'; oldBk.topic = undefined; delete oldBk.shelfBy; await S.save0('books', 'bk1', oldBk, true);
+    await S.putFile('bk4', new Blob(['Balance sheet EBITDA valuation options trading'], { type: 'text/plain' }));
+    await S.putFile('bk1', new Blob(['Balance sheet EBITDA valuation options trading'], { type: 'text/plain' }));
+    await __ns.sortOld();
+  });
+  const afterSort = await a.evaluate(() => ({ h: __ns.S.books.get('bk4').shelf, old: __ns.S.books.get('bk1').shelf }));
+  check('hand-placed book and old book shelf never moved by sortOld', afterSort.h === 'Custom Hand Shelf' && afterSort.old === 'Legacy Shelf', JSON.stringify(afterSort));
+
+  // things already in the library before kinds existed: a paper and a bill find their place, their old shelf name stays
+  await a.evaluate(async () => {
+    const S = __ns.S, now = Date.now(), put = async (id, title, text) => { await S.save0('books', id, { title, pages: 12, size: 1e4, added: now, pct: 0, pos: { p: 1, o: 0 }, auto: 1, metaAt: now, shelf: 'Finance', drive: { off: 'text' } }, true); await S.putFile(id, new Blob([text], { type: 'text/plain' })); };
+    await put('oldp', '2306.01234v2', 'arXiv:2306.01234v2 [cs.CL] 5 Jun 2023\n\nEfficient Routing for Sparse Transformers. J. Doe et al.\n\nAbstract\n\nWe present a method for routing tokens in language models [1, 2].\n\n1 Introduction\n\nReferences\n\n[1] A. Roe. Proceedings of NeurIPS, 2020.');
+    await put('oldb', 'inv_8891', 'TAX INVOICE GSTIN 29ABCDE1234F1Z5 Invoice No 8891\n\nQty Rate Amount CGST 9% SGST 9% Total Payable');
+    await __ns.sortOld();
+  });
+  const oldKinds = await a.evaluate(() => ['oldp', 'oldb'].map((i) => { const x = __ns.S.books.get(i); return [x.kind, x.shelf, x.field].join(':'); }).join(' '));
+  check('a paper and a bill from before find their kind', /^paper:Finance:AI/.test(oldKinds) && /document:Finance/.test(oldKinds), oldKinds);
+
+  // 5. Sync of topic, kind, field, shelfBy to Device B
+  await sync(a); await sync(b);
+  const synced = await b.evaluate(() => ({
+    bk4: { shelf: __ns.S.books.get('bk4')?.shelf, topic: __ns.S.books.get('bk4')?.topic, shelfBy: __ns.S.books.get('bk4')?.shelfBy },
+    p1: { kind: __ns.S.books.get('p1')?.kind, shelf: __ns.S.books.get('p1')?.shelf, field: __ns.S.books.get('p1')?.field, topic: __ns.S.books.get('p1')?.topic }
+  }));
+  check('topic, kind, field, shelfBy sync to second device', synced.bk4.topic === 'Custom Hand Topic' && synced.bk4.shelfBy === 'me' && synced.p1.kind === 'paper' && synced.p1.field === 'AI and computing' && synced.p1.topic === 'Language models', JSON.stringify(synced));
+
+  // 6. Online Open Library fallback: dropped connection is NOT a miss; then succeeds when back online
+  await a.evaluate(async () => {
+    const S = __ns.S, now = Date.now();
+    const b1 = S.books.get('bk1'); b1.topic = 'Investing'; await S.save0('books', 'bk1', b1, true);
+    await S.save0('books', 'ol1', { title: 'Chip War - Chris Miller', kind: 'book', pages: 400, size: 1e5, added: now, pct: 0, pos: { p: 1, o: 0 }, auto: 2, metaAt: now, drive: { uri: 'drive:ol1', title: 'Chip War.pdf', place: 'Google Drive', sha: 's-ol1', saved: now } }, true);
+  });
+  // No PAGES entry -> server returns 404 X-Err: web (dropped connection)
+  await a.evaluate(() => __ns.sortOnline({ gapMs: 0, max: 1 }));
+  const notMissed = await a.evaluate(async () => { const { isMissed } = await import('./sorter.js'); return !isMissed('ol1') && !__ns.S.books.get('ol1').shelf; });
+  check('dropped connection is NOT recorded as a miss', notMissed);
+  // Now provide Open Library response -> succeeds and maps to fixed shelf/topic (no raw XSS stored)
+  PAGES.set('re:^https://openlibrary\\.org/search\\.json\\?.*Chip', {
+    type: 'application/json',
+    body: Buffer.from(JSON.stringify({ docs: [{ title: 'Chip War', author_name: ['Chris Miller'], subject: ['Semiconductors', 'Microprocessors', '<script>xss</script>'] }] }))
+  });
+  await a.evaluate(() => __ns.sortOnline({ gapMs: 0, max: 1 }));
+  const olGot = await a.evaluate(() => ({ shelf: __ns.S.books.get('ol1')?.shelf, topic: __ns.S.books.get('ol1')?.topic }));
+  check('Open Library subjects fill shelf/topic when connection returns', olGot.shelf === 'Technology' && olGot.topic === 'Hardware and chips', JSON.stringify(olGot));
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });

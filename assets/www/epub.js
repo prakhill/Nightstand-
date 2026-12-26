@@ -115,6 +115,7 @@ export async function openEpub(blob) {
   const where = (href, base) => { const k = keyOf(href, base); return k ? (b.at.get(k) || b.at.get(k.split('#')[0] + '#')) : null; };
   b.noteFor = (href, base) => { const k = keyOf(href, base); return k ? b.byId.get(k) || null : null; };
   b.title = tags(d, 'title')[0]?.textContent.trim(); b.author = tags(d, 'creator')[0]?.textContent.trim();
+  b.subjects = tags(d, 'subject').map((x) => x.textContent.trim()).filter(Boolean);
   b.isbn = tags(d, 'identifier').map((x) => x.textContent.trim()).find((x) => /(?:isbn|97[89]|^\d{9}[\dxX]$)/i.test(x)) || '';
   const add = (t, dd, href, base) => { const p = href && where(href, base); if (p && p <= b.N && t.trim()) b.toc.push({ t: t.replace(/\s+/g, ' ').trim(), d: dd, p }); };
   const nav = [...items.values()].find((i) => /\bnav\b/.test(i.props)), ncx = [...items.values()].find((i) => /ncx/.test(i.type));

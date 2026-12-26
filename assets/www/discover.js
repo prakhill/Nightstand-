@@ -1,6 +1,8 @@
 // Discover: search books & research papers, synced Read later wish list, on-device "For you" recommendations, and book ratings.
 // Loaded only when the user opens Discover or checks a book's rating. All network calls go through /_web (https only, no cookies).
 
+import { isBook, kindOf } from './kinds.js';
+
 const OL = 'https://openlibrary.org', GB = 'https://www.googleapis.com/books/v1/volumes';
 const ARXIV = 'https://export.arxiv.org/api/query', OA = 'https://api.openalex.org/works';
 const DAY_MS = 864e5;
@@ -251,11 +253,10 @@ export function buildProfile(booksMap, readLog) {
     const fin = !!(b.done || Object.values(readLog || {}).some((dev) => dev?.[id]?.d));
     const age = b.opened ? (now - b.opened) / DAY_MS : 999;
     const w = 1 + Math.log1p(m) * 1.5 + (fin ? 2.5 : 0) + (age < 14 ? 2 : age < 60 ? 1 : 0);
-    if (b.shelf) {
-      if (b.shelf === 'Research papers') paperWeight += w;
-      else shelves.set(b.shelf, (shelves.get(b.shelf) || 0) + w);
-    }
-    if (!b.web) {
+    const k = kindOf(b);
+    if (k === 'paper') paperWeight += w;
+    else if (k === 'book' && b.shelf) shelves.set(b.shelf, (shelves.get(b.shelf) || 0) + w);
+    if (isBook(b)) {
       const sp = splitTitleAuthor(b.title);
       if (sp.author) authors.set(sp.author, { w: (authors.get(sp.author)?.w || 0) + w, title: sp.title });
       topBooks.push({ id, title: sp.title, author: sp.author, shelf: b.shelf || '', w });
@@ -340,7 +341,7 @@ export async function refreshForYou(ctx, force = false) {
 
 /* ---------- Own-book rating lookup (rate-limited <= 3/min, books only, respects lookup switch) ---------- */
 export async function lookupRating(id, book, ctx) {
-  if (!book || book.web || book.shelf === 'Research papers') return null;
+  if (!isBook(book)) return null;
   const cur = ctx.Cloud.ratings()[id];
   if (cur && Date.now() - (cur.at || 0) < 30 * DAY_MS) return cur.none ? null : cur;
   if (!ctx.lookupOn() || navigator.onLine === false) return null;
