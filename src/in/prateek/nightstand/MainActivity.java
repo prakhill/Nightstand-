@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
       return v.onApplyWindowInsets(in);
     });
     WebSettings s = web.getSettings();
-    s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100);
+    s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setGeolocationEnabled(false); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100);
     web.addJavascriptInterface(new Bridge(), "Native");
     web.setWebChromeClient(new WebChromeClient());
     web.setWebViewClient(new WebViewClient() {
@@ -196,7 +196,7 @@ public class MainActivity extends Activity {
     /** Overwrites a document. Refuses if it changed since the app read it; keeps the old bytes and puts them back if the write fails. */
     @JavascriptInterface public void write(String cb, String key, String uri, String known) {
       io.execute(() -> {
-        File f = parts.remove(key); Uri u = Uri.parse(uri);
+        File f = parts.remove(key); Uri u = Uri.parse(uri); if (f == null || !"content".equals(u.getScheme())) { if (f != null) f.delete(); reply(cb, err("read")); return; }
         synchronized (FILE) { try {
           byte[] head = new byte[2]; try (InputStream in = new FileInputStream(f)) { in.read(head); } if (f.length() < 100 || !((head[0] == '%' && head[1] == 'P') || (head[0] == 'P' && head[1] == 'K'))) throw new IOException("bad output");
           File dir = new File(getFilesDir(), "previous"); dir.mkdirs(); File bak = new File(dir, hex(MessageDigest.getInstance("SHA-256").digest(uri.getBytes("UTF-8"))).substring(0, 24) + ".pdf"), tmp = new File(dir, "now.tmp");

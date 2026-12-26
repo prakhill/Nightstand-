@@ -1,5 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' data: blob: https://www.googleapis.com; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self' data: blob:; manifest-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <title>Nightstand</title>
 <link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-192.png"><link rel="apple-touch-icon" href="icon-180.png"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Nightstand">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,interactive-widget=resizes-content">
@@ -70,6 +72,7 @@ mark{color:inherit;background:var(--h);border-radius:2px;padding:.08em 0;-webkit
 #stage{position:relative;margin:auto;flex:none}#stage canvas{display:block;width:100%;height:100%;mix-blend-mode:multiply}[data-paper=night] #stage canvas,[data-paper=black] #stage canvas{filter:invert(.9) hue-rotate(180deg);mix-blend-mode:screen}
 #stage svg{position:absolute;inset:0;width:100%;height:100%}#stage svg .pick{fill:var(--acc);opacity:.32}#stage svg.draw{touch-action:none;cursor:crosshair}
 #foot{display:flex;justify-content:space-between;gap:12px;padding:4px var(--m,22px) 12px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;flex:none;min-height:36px}
+#pin{text-decoration:underline;text-underline-offset:3px;margin:-12px 0;padding:12px 10px}#goback{position:absolute;left:50%;transform:translateX(-50%);bottom:10px;z-index:2;background:var(--card);border-radius:20px;min-height:40px;padding:0 16px;box-shadow:0 2px 10px #0003;font-size:14px}#orig.lock{overflow-x:hidden;touch-action:pan-y}
 #ribbon{position:absolute;right:16px;top:0;width:18px;height:30px;background:var(--acc);clip-path:polygon(0 0,100% 0,100% 100%,50% 78%,0 100%);z-index:1}
 .chrome{position:absolute;left:0;right:0;background:var(--card);z-index:5;transition:transform .18s,visibility .18s;box-shadow:0 0 12px #0002}
 #top{top:0;display:flex;align-items:center;padding:4px 6px}#top b{flex:1;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -87,8 +90,8 @@ mark{color:inherit;background:var(--h);border-radius:2px;padding:.08em 0;-webkit
   <div id="view"><div id="ribbon" hidden></div>
     <div id="book"><div id="flow" lang="en" tabindex="-1"></div><div id="end"></div></div>
     <div id="orig" hidden><div id="stage"><canvas></canvas><svg xmlns="http://www.w3.org/2000/svg"></svg></div></div>
-    <div id="wait" hidden role="status"></div></div>
-  <div id="foot"><span id="fl"></span><span id="fr"></span></div>
+    <div id="wait" hidden role="status"></div><button id="goback" hidden></button></div>
+  <div id="foot"><span id="fl"></span><button id="pin" hidden></button><span id="fr"></span></div>
   <div id="sel" hidden></div><div id="def" role="region" aria-label="Dictionary" hidden></div><div id="pens" hidden></div>
   <div id="top" class="chrome"></div>
   <div id="bot" class="chrome"><div class="row" style="justify-content:space-between"><span id="bl"></span><span class="row"><span id="br" class="dim"></span><span id="listen" class="row" style="gap:4px"></span></span></div><input type="range" id="scrub" min="1" aria-label="Go to page"><div class="seg" id="mode"><button data-m="book">Book view</button><button data-m="page">Original page</button></div></div>

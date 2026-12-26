@@ -85,6 +85,7 @@ export async function write(uri, blob, known) {
   return send('PATCH', `${UP}/${idOf(uri)}`, null, blob, blob.type || 'application/pdf');
 }
 export const create = (name, blob, parent, extra = {}, own) => send('POST', UP, { name, ...(parent ? { parents: [parent] } : {}), ...extra }, blob, blob.type || 'application/pdf', own);
+export async function copied(tag) { const r = await find(`appProperties has { key='nsCopy' and value='${esc(tag)}' } and trashed = false`); return r.files[0] ? meta(r.files[0]) : null; }
 // the app's own folder in Drive, for copies it makes
 export async function home() {
   const r = await find(`name = 'Nightstand' and mimeType = '${FOLDER}' and 'root' in parents and trashed = false`, null, 'createdTime'); if (r.files[0]) return r.files[0].id;

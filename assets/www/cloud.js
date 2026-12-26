@@ -26,7 +26,7 @@ async function merge(r, reading) {
   let news = 0; const gone = (k, at) => Math.max(S.gone.get(k) || 0, r.gone?.[k] || 0) >= at;
   for (const [k, at] of Object.entries(r.gone || {})) {
     if ((S.gone.get(k) || 0) >= at) continue; const [c, id] = [k.slice(0, k.indexOf('/')), k.slice(k.indexOf('/') + 1)]; if (c !== 'books' && c !== 'marks') continue; const l = S[c].get(id);
-    if (l && (c === 'books' ? stamp(l) : l.updated || 0) > at) continue; if (c === 'books' && l && (id === reading || (!l.drive?.off && (l.chg || 0) > (l.drive?.saved || 0)))) { l.metaAt = Math.max(Date.now(), at + 1); await S.save0('books', id, l, true); news++; continue; } // open, or holding notes that are not in the file yet: it stays, on every device
+    if (l && (c === 'books' ? stamp(l) : l.updated || 0) > at) continue; if (c === 'books' && l && (id === reading || (!l.drive?.off && (l.chg || 0) > (l.drive?.saved || 0)) || (l.drive?.off && S.marksOf(id).some((m) => (m.updated || 0) > at)))) { l.metaAt = Math.max(Date.now(), at + 1); await S.save0('books', id, l, true); news++; continue; } // open, or holding notes that are not in the file yet: it stays, on every device
     if (c === 'books' && l) { for (const m of S.marksOf(id)) await S.purge('marks', m.id); await S.forget(id); } await S.remove0(c, id, at); news++;
   }
   for (const [id, b] of Object.entries(r.books || {})) {

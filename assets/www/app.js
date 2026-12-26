@@ -5,9 +5,10 @@ import { annotated, rects, strip } from './annotate.js';
 import { lookup, clean } from './dict.js';
 import { kind, openEpub, openText, notesIn, withNotes } from './epub.js';
 import * as Cloud from './cloud.js';
+import { term, scale } from './finance.js';
 const $ = (s) => document.querySelector(s), root = document.documentElement;
 const h = (tag, a = {}, ...kids) => { const e = document.createElement(tag); for (const k in a) k === 'class' ? e.className = a[k] : k.startsWith('on') ? e[k] = a[k] : k in e && k !== 'style' ? e[k] = a[k] : e.setAttribute(k, a[k]); e.append(...kids.filter((x) => x != null)); return e; };
-const I = { back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4' };
+const I = { back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4' };
 const icon = (n) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); p.setAttribute('d', I[n]); s.append(p); return s; };
 const ib = (n, label, f, cls = '') => h('button', { class: 'ic ' + cls, 'aria-label': label, title: label, onclick: f }, icon(n));
 let tt; const toast = (m) => { $('#toast').textContent = m; $('#toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('#toast').hidden = true, 3200); };
@@ -107,7 +108,7 @@ function library() {
   const shown = list.filter(([, b]) => (!LV.shelf || b.shelf === LV.shelf) && (!q || `${b.title} ${b.shelf || ''}`.toLowerCase().includes(q))).sort(by);
   $('#grid').replaceChildren(...shown.map(([id, b]) => {
     const cv = h('div', { class: 'cv' }); cover(id, cv);
-    const note = saving.has(id) ? 'Saving…' : b.missing ? 'Not in Drive any more' : unsaved(b) && !b.drive.off ? 'Waiting to save' : b.opened || b.pct ? pctOf(b) + '%' : 'New';
+    const note = saving.has(id) ? 'Saving…' : b.missing ? 'Not in Drive any more' : !b.drive?.sha ? 'Not downloaded yet' : unsaved(b) && !b.drive.off ? 'Waiting to save' : b.opened || b.pct ? pctOf(b) + '%' : 'New';
     return h('div', { class: 'bk' }, h('button', { class: 'open', onclick: () => openBook(id) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
   })); if (list.length && !shown.length) $('#grid').append(h('p', { class: 'dim', style: 'grid-column:1/-1' }, 'No book matches.'));
   const news = feed.filter((f) => !S.books.has(idFor(f.uri))); $('#feed').hidden = !news.length;
@@ -151,10 +152,11 @@ function setupSheet() { // only until a key is built in
   const i = h('input', { placeholder: '…apps.googleusercontent.com', 'aria-label': 'Google client ID', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, value: File.cloud.client() });
   sheet('One-time Google setup', h('p', {}, 'Google only lets an app into your Drive after you register it once, for free. The steps are in the project\'s README on GitHub. They end with a client ID. Paste it here.'), i, h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: () => { const v = i.value.trim(); if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(v)) return toast('A client ID ends with .apps.googleusercontent.com'); File.cloud.setClient(v); connectSheet(); } }, 'Save'));
 }
+const phoneText = () => phoneSync() === 'yes' ? 'Books from this phone: synced' : 'Books from this phone: not synced';
 function driveSheet() {
   const p = h('p', { class: 'dim' }, 'Connected'), left = [...S.books.values()].filter((b) => unsaved(b) && !b.drive.off).length; File.cloud.who().then((w) => { if (w) p.textContent = 'Connected as ' + w; }).catch(() => {});
   const out = h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { if (!out.dataset.sure) { out.dataset.sure = 1; out.classList.add('bad'); out.textContent = left ? `${left} waiting to save. Tap again to disconnect anyway` : 'Tap again to disconnect this device'; return; } File.cloud.disconnect(); Cloud.forget(); feed = []; closeSheet(); library(); } }, 'Disconnect');
-  sheet('Google Drive', p, h('p', {}, Cloud.state.err ? File.why({ code: Cloud.state.err }) : Cloud.state.at ? `Library synced ${ago(Cloud.state.at)}.` : 'Not synced yet.', left ? ` ${left} ${left === 1 ? 'book has' : 'books have'} notes waiting to go into the file.` : ''), h('button', { class: 'btn', style: 'width:100%', onclick: () => { closeSheet(); toast('Syncing…'); syncNow(true); } }, 'Sync now'), h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => browseSheet() }, 'Browse my Drive'), out);
+  sheet('Google Drive', p, h('p', {}, Cloud.state.err ? File.why({ code: Cloud.state.err }) : Cloud.state.at ? `Library synced ${ago(Cloud.state.at)}.` : 'Not synced yet.', left ? ` ${left} ${left === 1 ? 'book has' : 'books have'} notes waiting to go into the file.` : ''), h('button', { class: 'btn', style: 'width:100%', onclick: () => { closeSheet(); toast('Syncing…'); syncNow(true); } }, 'Sync now'), h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => browseSheet() }, 'Browse my Drive'), File.web ? null : h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: (e) => { const on = phoneSync() !== 'yes'; phoneSync(on ? 'yes' : 'no'); e.target.textContent = phoneText(); if (on) pushPhone(); } }, phoneText()), out);
 }
 /* any file in Drive: folders, shared files, newest files, or a search over everything */
 const VIEWS = [['my', 'My Drive'], ['shared', 'Shared with me'], ['recent', 'Recent']];
@@ -190,10 +192,11 @@ async function syncNow(all) { clearTimeout(sT2); if (!File.cloud.connected() || 
 async function look(now) { // changed and new files in Drive, at most every ten minutes
   if (!File.cloud.connected() || (!now && Date.now() - looked < 6e5)) return; looked = Date.now();
   for (const [id, b] of [...S.books].filter(([, x]) => File.isDrive(x.drive?.uri)).sort((x, y) => (y[1].opened || 0) - (x[1].opened || 0)).slice(0, 15)) {
-    if (R.id === id || saving.has(id) || !await S.getFile(id)) continue;
-    try { await refresh(id, b.drive.uri, true); if (b.missing) { delete b.missing; await S.save0('books', id, b, true); } } catch (e) { if (e?.code === 'gone' && !b.missing) { b.missing = true; await S.save0('books', id, b, true); } else if (e?.code === 'auth' || e?.code === 'offline') return; }
+    if (R.id === id || saving.has(id)) continue; const have = !!await S.getFile(id); if (!have && (b.size || 0) > 6e7) continue; // very big ones only when opened
+    try { await refresh(id, b.drive.uri, have); // no file yet: fetched now, so it opens without internet later
+      if (b.missing) { delete b.missing; await S.save0('books', id, b, true); } } catch (e) { if (e?.code === 'gone' && !b.missing) { b.missing = true; await S.save0('books', id, b, true); } else if (e?.code === 'auth' || e?.code === 'offline') return; }
   }
-  const l = []; for (const f of folders()) if (File.isDrive(f.uri)) try { l.push(...await File.list(f.uri)); } catch { /* next time */ } const seen = new Set(); feed = l.filter((f) => f.kind !== 'make' && !seen.has(f.uri) && seen.add(f.uri)).sort((x, y) => y.mod - x.mod); if (!R.id) library();
+  if (!R.id) library(); const l = []; for (const f of folders()) if (File.isDrive(f.uri)) try { l.push(...await File.list(f.uri)); } catch { /* next time */ } const seen = new Set(); feed = l.filter((f) => f.kind !== 'make' && !seen.has(f.uri) && seen.add(f.uri)).sort((x, y) => y.mod - x.mod); if (!R.id) library();
 }
 // brings a file in (or refreshes it): cleans out marks saved inside it and merges them with the ones held here
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), mem = (k, v) => { try { localStorage.setItem(k, v); } catch { /* fine */ } };
@@ -214,7 +217,7 @@ async function refresh(id, uri, quick) {
 async function slides(pdf) { if (pdf.epub) return false; const v = (await pdf.getPage(Math.min(2, pdf.numPages))).getViewport({ scale: 1 }); return v.width > v.height * 1.05; }
 async function openFile(f, quiet) {
   if (f.kind === 'make') return makeSheet(f);
-  const id = idFor(f.uri); if (R.id) closeBook(); if (S.books.has(id)) { const b = S.books.get(id), m = await File.info(f.uri).catch(() => ({})); if (m.write && b.drive.off === 'readonly') { delete b.drive.off; if (S.marksOf(id).length) b.chg = Date.now(); await S.save0('books', id, b, true); } return quiet ? null : openBook(id); }
+  const id = idFor(f.uri); if (R.id) closeBook(); const mv = moved()[id]; if (!S.books.has(id) && S.books.has(mv)) return quiet ? null : openBook(mv); if (S.books.has(id)) { const b = S.books.get(id), m = await File.info(f.uri).catch(() => ({})); if (m.write && b.drive.off === 'readonly') { delete b.drive.off; if (S.marksOf(id).length) b.chg = Date.now(); await S.save0('books', id, b, true); } return quiet ? null : openBook(id); }
   toast('Opening ' + f.name);
   try {
     const m = await File.info(f.uri), r = await refresh(id, f.uri), twin = r.sha && [...S.books].find(([k, o]) => k !== id && o.drive?.sha === r.sha);
@@ -222,7 +225,7 @@ async function openFile(f, quiet) {
     const pdf = await openPdf(r.blob); await makeCover(id, pdf).catch(() => {}); const was = await Cloud.recall(id, r.sha).catch(() => null), old = was?.book || {};
     await S.save0('books', id, { title: old.title || pdf.title || f.name.replace(/\.(pdf|epub|txt|md)$/i, ''), pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, shelf: old.shelf, metaAt: old.metaAt, opened: old.opened, mode: await slides(pdf) ? 'page' : 'book', drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: 'readonly' }) } });
     let back = 0; for (const [k, x] of was?.marks || []) { const o = S.marks.get(k); if (!o || (o.updated || 0) < (x.updated || 0)) { await S.save0('marks', k, x, true); back++; } } if (back) { const b = S.books.get(id); b.chg = Date.now() + 1; await S.save0('books', id, b, true); }
-    pdf.destroy(); if (twin) await adopt(twin[0], id); if (!quiet) openBook(id);
+    pdf.destroy(); if (twin) await adopt(twin[0], id); if (!quiet) { await openBook(id); if (onPhone(S.books.get(id) || {}) && !phoneSync() && File.cloud.connected() && R.id === id) askPhone(); }
   } catch (e) { console.error(e); if (!S.books.has(id)) { S.forget(id); for (const x of S.marksOf(id)) S.purge('marks', x.id); } sheet('Could not open this file', h('p', {}, e?.name === 'InvalidPDFException' ? 'This file is not a readable PDF.' : File.why(e)), h('button', { class: 'btn', onclick: () => fileSheet() }, 'Choose another')); }
 }
 // Word, Docs, slides and sheets: Drive turns them into a PDF first
@@ -231,16 +234,23 @@ async function makeSheet(f) {
   const go = h('button', { class: 'btn', style: 'width:100%', onclick: async () => { go.disabled = true; go.textContent = 'Google is making the PDF…'; try { const n = await File.cloud.make(f); closeSheet(); openFile(n); } catch (e) { sheet('Could not make the PDF', h('p', {}, File.why(e))); } } }, m ? 'Make a new PDF' : 'Make a PDF and open it');
   sheet(f.name, h('p', {}, m ? 'This document has changed since its PDF was made. A new PDF starts without the notes in the earlier one.' : 'This kind of file cannot hold highlights. Google Drive will make a PDF of it, kept in a folder called Nightstand in your Drive. The original is not touched.'), go, m ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { closeSheet(); openFile(m); } }, 'Open the earlier PDF') : null);
 }
+// books imported from the phone: with the owner's yes, they move into Drive whenever there is internet, notes and all
+const phoneSync = (v) => { if (v !== undefined) mem('ns-phone', v); try { return localStorage.getItem('ns-phone') || ''; } catch { return ''; } }, onPhone = (b) => !File.isDrive(b.drive?.uri) && b.drive?.place === 'this phone';
+async function pushPhone() { if (phoneSync() !== 'yes' || !File.cloud.connected() || navigator.onLine === false) return; for (const [id, b] of [...S.books]) if (onPhone(b) && R.id !== id && !saving.has(id)) await copyToDrive(id, true); }
+function askPhone() { sheet('Sync books from this phone too?', h('p', {}, 'This book is on this phone only. Nightstand can put a copy in the Nightstand folder in your Drive, so the book and your notes reach your other devices. The file on the phone stays where it is, and new notes go into the Drive copy.'), h('button', { class: 'btn', style: 'width:100%', onclick: () => { phoneSync('yes'); closeSheet(); toast('It goes to Drive when you close the book and have internet'); } }, 'Yes, for every book from this phone'), h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { phoneSync('no'); closeSheet(); } }, 'No, keep them on this phone')); }
 // a book that cannot be changed where it is gets a copy that can
-async function copyToDrive(id) {
-  const b = S.books.get(id); if (R.id) closeBook(); toast('Copying to your Drive…');
-  try { const f = await S.file(id), k = await kind(f), ext = k === 'epub' ? '.epub' : '.pdf', n = await File.cloud.create((b.drive.title || b.title).replace(/\.(pdf|epub)$/i, '') + ext, new Blob([f], { type: k === 'epub' ? 'application/epub+zip' : 'application/pdf' }), await File.cloud.home()), to = idFor(n.uri);
-    await S.putFile(to, f); const c = await S.getFile('cover:' + id); if (c) await S.putFile('cover:' + to, c); await S.save0('books', to, { title: b.title, pages: b.pages, size: b.size, added: Date.now(), drive: { uri: n.uri, title: n.name, place: 'Google Drive', sha: n.sha, mod: n.mod, saved: Date.now(), ...(b.drive.off === 'readonly' ? {} : { off: b.drive.off }) } }); await adopt(id, to); library(); toast('Saved in the Nightstand folder in your Drive'); openBook(to);
-  } catch (e) { sheet('Could not copy it', h('p', {}, File.why(e))); }
+const moving = new Set(), swap = new Set(), moved = () => { try { return JSON.parse(localStorage.getItem('ns-moved')) || {}; } catch { return {}; } };
+async function copyToDrive(id, quiet) {
+  const b = S.books.get(id); if (!b || moving.has(id)) return; if (!quiet) { if (R.id) closeBook(); toast('Copying to your Drive…'); for (let i = 0; saving.has(id) && i < 300; i++) await sleep(100); } moving.add(id);
+  try { const f = await S.file(id), k = await kind(f), ext = k === 'epub' ? '.epub' : k === 'text' ? '.txt' : '.pdf', tag = `${Cloud.device}-${id}-${(b.drive.sha || '').slice(0, 24)}`, n = await File.cloud.copied(tag) || await File.cloud.create((b.drive.title || b.title).replace(/\.(pdf|epub|txt)$/i, '') + ext, new Blob([f], { type: k === 'epub' ? 'application/epub+zip' : k === 'text' ? 'text/plain' : 'application/pdf' }), await File.cloud.home(), { appProperties: { nsCopy: tag } }), to = idFor(n.uri); // the tag finds a copy made just before the app was closed
+    if (!S.books.has(id) || (quiet && (R.id === id || saving.has(id)))) return; // opened or removed meanwhile: later, with the same copy
+    swap.add(id);
+    await S.putFile(to, f); const c = await S.getFile('cover:' + id); if (c) await S.putFile('cover:' + to, c); if (!S.books.has(to)) await S.save0('books', to, { title: b.title, pages: b.pages, size: b.size, added: Date.now(), drive: { uri: n.uri, title: n.name, place: 'Google Drive', sha: n.sha, mod: n.mod, saved: Date.now(), ...(b.drive.off === 'readonly' || !b.drive.off ? {} : { off: b.drive.off }) } }); mem('ns-moved', JSON.stringify({ ...moved(), [id]: to })); await adopt(id, to); swap.delete(id); if (!R.id) library(); if (quiet) { if (unsaved(S.books.get(to))) await saveDrive(to); return; } toast('Saved in the Nightstand folder in your Drive'); openBook(to);
+  } catch (e) { if (!quiet) sheet('Could not copy it', h('p', {}, File.why(e))); } finally { moving.delete(id); swap.delete(id); }
 }
 // the same PDF picked again with permission to edit: move its marks over from the read-only copy
 async function adopt(from, to) {
-  const o = S.books.get(from), n = S.books.get(to); for (const { id: k, ...m } of S.marksOf(from)) await S.save0('marks', k.includes(from) ? k.replace(from, to) : S.id(), { ...m, book: to });
+  const o = S.books.get(from), n = S.books.get(to); for (const { id: k, ...m } of S.marksOf(from)) await S.save0('marks', k.includes(from) ? k.replace(from, to) : `${k}~${to.slice(-5)}`, { ...m, book: to });
   Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, done: o.done, posAt: Date.now(), shelf: o.shelf, metaAt: Date.now(), opened: o.opened, mode: o.mode }); if (S.marksOf(to).length) n.chg = Date.now() + 1; await S.save0('books', to, n);
   for (const k of ['ocr:', 'baks:']) { const v = await S.getFile(k + from); if (v && !await S.getFile(k + to)) await S.putFile(k + to, k === 'baks:' ? v.map((x) => ({ ...x, list: x.list.map((m) => ({ ...m, id: m.id.replace(from, to) })) })) : v); } await S.removeBook(from);
 }
@@ -279,12 +289,13 @@ const R = { id: null };
 const key = (p, o) => p * 1e6 + o, book = $('#book'), flow = $('#flow');
 const wait = (m) => { $('#wait').hidden = !m; if (m) $('#wait').replaceChildren(m); };
 async function openBook(id, at) {
-  if (R.id) return; const b = S.books.get(id); if (!b) return;
-  Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], tool: null, toc: [], z: 1 });
+  if (R.id) return; if (swap.has(id)) { for (let i = 0; swap.has(id) && i < 300; i++) await sleep(50); return openBook(S.books.has(id) ? id : moved()[id], at); } // on its way into Drive this very moment
+  const b = S.books.get(id); if (!b) return;
+  Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1 });
   $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean'); wait(saving.has(id) ? 'Finishing the last save…' : 'Opening…'); flow.replaceChildren(); $('#fl').textContent = $('#fr').textContent = '';
   try { localStorage.setItem('ns-last', id); } catch { /* fine */ }
   if (location.hash !== '#reading') location.hash = 'reading';
-  chrome();
+  chrome(); showBack(); pinned();
   try {
     for (let i = 0; saving.has(id) && i < 300; i++) await sleep(100); if (R.id !== id) return;
     if (File.cloud.connected() && navigator.onLine !== false && Date.now() - Cloud.state.at > 6e4) { await Promise.race([Cloud.sync(() => null), sleep(2500)]); if (R.id !== id) return; } // the place reached on another device
@@ -302,7 +313,7 @@ function closeBook() {
   if (!R.id) return; stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; wait(''); flow.replaceChildren(); library();
   if (location.hash === '#reading') history.back();
-  if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon();
+  if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon(); if (phoneSync() === 'yes') setTimeout(pushAll, 1500);
 }
 addEventListener('hashchange', () => { if (location.hash !== '#reading' && R.id) closeBook(); });
 async function outline(id) {
@@ -376,6 +387,7 @@ function turnTo(n, smooth) {
 }
 let sT; book.addEventListener('scroll', () => { if (Date.now() < snapping || drag) return; clearTimeout(sT); sT = setTimeout(() => { if (!drag && R.id && R.W) book.scrollLeft = R.page * R.W; }, 120); });
 async function turn(d) {
+  if (R.hist?.length && ++later.n > 4) { R.hist = []; showBack(); }
   if (!R.x || !$('#wait').hidden) return; $('#rd').classList.add('clean');
   if (R.mode === 'page') { const p = R.pos.p + d; if (p >= 1 && p <= R.N) { R.pos = { p, o: 0 }; await showPage(); } return; }
   const n = R.page + d; if (n >= 0 && n < R.pages) return turnTo(n, true);
@@ -402,20 +414,28 @@ function status() {
   if (!R.x) return; const f = frac(), c = chapter(); let l = `Page ${R.pos.p} of ${R.N}`;
   if (R.mode === 'book' && c && R.sec?.chars > 200) { const m = Math.max(1, Math.round((c.end - 1 - f * R.N) * R.sec.chars / 5.7 / 230)); if (m < 400) l = `${m} min left in chapter`; }
   $('#fl').textContent = l; $('#fr').textContent = Math.round(f * 100) + '%';
-  $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon();
+  $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon(); pinned();
 }
 $('#scrub').oninput = (e) => { $('#bl').textContent = `Page ${e.target.value} of ${R.N}`; }; $('#scrub').onchange = (e) => jump(+e.target.value);
-const jump = (p, o = 0) => go(p, o).catch(() => { wait(''); toast('That page could not be opened'); });
+const later = { n: 0 }; // the way back after a jump, gone again after a few page turns
+function showBack() { const b = $('#goback'), l = R.hist?.at(-1); b.hidden = !l || !$('#sel').hidden || !$('#pens').hidden; if (l) b.textContent = `← Back to page ${l.p}`; }
+$('#goback').onclick = () => { const l = R.hist.pop(); later.n = 0; go(l.p, l.o).then(showBack).catch(() => {}); };
+const jump = (p, o = 0) => { if (Math.abs(p - R.pos.p) > 2) { (R.hist ||= []).push({ ...R.pos }); if (R.hist.length > 10) R.hist.shift(); later.n = 0; } showBack(); return go(p, o).catch(() => { wait(''); toast('That page could not be opened'); }); };
 let pT; function savePos(now) {
   clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x) return; const n = frac(); const done = n >= 1 || (!!b.done && n > .9); if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; b.pos = { ...R.pos }; b.pct = n; b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
   now ? f() : pT = setTimeout(f, 2500);
 }
 addEventListener('visibilitychange', () => { if (document.hidden && R.id) { savePos(true); const b = S.books.get(R.id); if (b && unsaved(b) && !b.drive.off) saveDrive(R.id); } if (document.hidden) syncNow(); }); 
 
+/* one pinned page per book, a tap away and a tap back */
+const box = (k, v) => { let m = {}; try { m = JSON.parse(localStorage.getItem(k)) || {}; } catch { /* empty */ } if (v === undefined) return m[R.id]; v === null ? delete m[R.id] : m[R.id] = v; mem(k, JSON.stringify(m)); };
+function pinned() { const p = R.id && box('ns-pins'), b = $('#pin'); b.hidden = !p; if (p) b.textContent = R.from && R.pos.p === p ? `← page ${R.from.p}` : `Pinned: page ${p}`; }
+$('#pin').onclick = async () => { const p = Math.min(R.N, box('ns-pins')), back = R.from && R.pos.p === p ? R.from : null; R.from = back ? null : { ...R.pos }; await go(back ? back.p : p, back ? back.o : 0).catch(() => {}); pinned(); };
+
 /* top bar */
 function chrome() {
-  $('#listen').replaceChildren(ib(R.speak ? 'stop' : 'play', R.speak ? 'Stop listening' : 'Listen', listen, R.speak ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'));
-  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
+  $('#listen').replaceChildren(ib(R.speak ? 'stop' : 'play', R.speak ? 'Stop listening' : 'Listen', listen, R.speak ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'), R.speak ? h('button', { class: 'chip', 'aria-label': 'Sleep timer', onclick: napNext }, nap === 'ch' ? 'Stops at chapter end' : nap ? `Stops in ${nap} min` : 'Sleep timer') : null); [...$('#listen').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
+  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
   [...$('#top').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
 }
 const here = () => S.marksOf(R.id, 'bm').filter((m) => { if (R.mode === 'page') return m.p === R.pos.p; const i = R.spans?.length ? key(R.pos.p, R.pos.o) : 0, k = key(m.p, m.o || 0); return k >= i && k < nextKey(); });
@@ -468,7 +488,7 @@ let selT; document.addEventListener('selectionchange', () => { clearTimeout(selT
 const POS = { n: 'noun', v: 'verb', a: 'adjective', r: 'adverb' }; let dRunW = 0, dKey = '';
 function hideDef() { $('#def').hidden = true; dKey = ''; dRunW++; }
 function defineSel(r) {
-  const w = r.q, sel = getSelection(); if (w.split(/\s+/).length > 4 || w.length > 60 || !/\p{L}/u.test(w)) return hideDef();
+  const w = r.q, sel = getSelection(); if (w.split(/\s+/).length > 4 || w.length > 60 || !/[\p{L}\d]/u.test(w)) return hideDef();
   const s = R.spans.find((x) => x._t && x._pos[0] === r.p && x._pos[1] <= r.o && x._pos[1] + x._t.length > r.o), e = s?.closest('p,div,h1,h2,h3'); if (!e) return;
   const pre = document.createRange(); pre.selectNodeContents(e); const g = sel.getRangeAt(0); try { pre.setEnd(g.startContainer, g.startOffset); } catch { return; } const all = e.textContent, i = pre.toString().length;
   define(w, all, i, g.getBoundingClientRect());
@@ -476,9 +496,11 @@ function defineSel(r) {
 // a small popup beside the word, filled from the dictionary files that ship with the app
 async function define(word, text, i, at) {
   const k = word + i + text.length; if (k === dKey) return; hideDef(); dKey = k; const run = ++dRunW, box = $('#def'), w = clean(word); if (!w) return;
+  const amt = scale(text, i, word.length), fin = term(word.trim()); if (!amt && !fin && !/\p{L}/u.test(word)) return;
   let res = null; try { res = await lookup(word, text.slice(0, i).match(/([\p{L}-]+)\s+$/u)?.[1], text.slice(i + word.length).match(/^\s+([\p{L}-]+)/u)?.[1]); } catch { /* files missing */ } if (run !== dRunW) return;
-  const say = !res ? 'The dictionary could not load.' : !res.length ? 'No meaning found for this word.' : null;
-  box.replaceChildren(...(say ? [h('b', {}, w), h('p', {}, say)] : res.slice(0, 2).flatMap(([head, parts]) => [h('b', {}, head), ...parts.slice(0, 2).map(([p, ...ss]) => h('div', {}, h('i', { class: 'dim' }, POS[p]), h('ol', {}, ...ss.slice(0, 2).map(([d]) => h('li', {}, d)))))])));
+  const top = [amt && [h('b', {}, amt.said), h('p', {}, '= ' + amt.is)], fin && [h('b', {}, word.trim()), h('p', {}, fin)]].filter(Boolean).flat(); if (top.length) res = fin || !/\p{L}/u.test(word) || amt ? [] : res;
+  const say = top.length ? null : !res ? 'The dictionary could not load.' : !res.length ? 'No meaning found for this word.' : null;
+  box.replaceChildren(...top, ...(say ? [h('b', {}, w), h('p', {}, say)] : res.slice(0, 2).flatMap(([head, parts]) => [h('b', {}, head), ...parts.slice(0, 2).map(([p, ...ss]) => h('div', {}, h('i', { class: 'dim' }, POS[p]), h('ol', {}, ...ss.slice(0, 2).map(([d]) => h('li', {}, d)))))])));
   box.hidden = false; box.scrollTop = 0; const v = $('#rd').getBoundingClientRect(), ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), up = at.top - v.top - 14, down = v.bottom - at.bottom - 100, above = !(ios && down > 150) && (up > 190 || up > down); // Safari puts its own Copy bar above the word
   box.style.maxHeight = Math.min(260, Math.max(90, above ? up : down)) + 'px'; const bw = box.offsetWidth, bh = box.offsetHeight;
   box.style.left = Math.max(8, Math.min(v.width - bw - 8, (at.left + at.right) / 2 - v.left - bw / 2)) + 'px'; box.style.top = (above ? at.top - v.top - bh - 8 : at.bottom - v.top + (ios ? 26 : 8)) + 'px';
@@ -547,25 +569,38 @@ function sentences() { // of the pages laid out now
   for (const s of R.spans) { if (!s._t) continue; if (s.parentNode !== el) { flush(); el = s.parentNode; } at.push([t.length, s._pos[0], s._pos[1], s._t.length]); t += s._t; } flush(); return out;
 }
 async function listen() {
-  if (R.speak) return stopListen(); if (R.mode !== 'book') await setMode('book'); if (!R.id) return; $('#rd').classList.add('clean'); const me = R.speak = { n: 0 }; Native.awake(true); chrome();
+  if (R.speak) return stopListen(); if (R.mode !== 'book') await setMode('book'); if (!R.id) return; $('#rd').classList.add('clean'); const me = R.speak = { n: 0 }; setNap(); Native.awake(true); chrome();
   let l = sentences(), i = l.findIndex((s) => key(s.p2, s.o2) > key(R.pos.p, R.pos.o) + 1); if (i < 0) i = l.length;
   while (R.speak === me) {
     if (i >= l.length) { if (R.k + 1 >= R.x.count) break; try { await loadSec(R.k + 1, 'start'); } catch { break; } if (R.speak !== me) return; l = sentences(); i = 0; continue; }
-    const s = l[i]; R.find = { id: 'find', c: 'b', p: s.p, o: s.o, p2: s.p2, o2: s.o2 }; const a = key(s.p, s.o); if (a >= nextKey() || a < key(R.pos.p, R.pos.o) - 400) { R.pos = { p: s.p, o: s.o }; place(); savePos(); } paintMarks();
+    const s = l[i]; if ((me.until && Date.now() > me.until) || (me.end && s.p >= me.end)) { savePos(true); nap = 0; stopListen(); return; }
+    R.find = { id: 'find', c: 'b', p: s.p, o: s.o, p2: s.p2, o2: s.o2 }; const a = key(s.p, s.o); if (a >= nextKey() || a < key(R.pos.p, R.pos.o) - 400) { R.pos = { p: s.p, o: s.o }; place(); savePos(); } paintMarks();
     const id = 's' + ++me.n + Date.now(), ok = await new Promise((done) => { me.done = done; window.__spoke = (x, good) => { if (x === id) done(good); }; Native.speak(id, s.t, rate); });
     if (R.speak !== me) return; if (ok === null) continue; if (!ok) { stopListen(); return toast('No reading voice is ready on this device. Check Text-to-speech in its settings.'); } i++;
   }
   if (R.speak === me) stopListen();
 }
 function stopListen() { const s = R.speak; if (!s) return; R.speak = null; R.find = null; Native.hush(); if (!scanning) Native.awake(false); s.done?.(true); if (R.id && R.x) { paintMarks(); chrome(); } }
+let nap = 0; // stop reading aloud after some minutes, or at the end of the chapter
+function napNext() { nap = { 0: 15, 15: 30, 30: chapter() ? 'ch' : 0, ch: 0 }[nap] ?? 0; setNap(); chrome(); }
+function setNap() { if (R.speak) { R.speak.until = nap > 0 ? Date.now() + nap * 6e4 : 0; R.speak.end = nap === 'ch' ? chapter()?.end || 0 : 0; } }
 function voiceSpeed() { rate = { 1: 1.25, 1.25: 1.5, 1.5: 2, 2: .8, .8: 1 }[rate] || 1; mem('ns-rate', rate); R.speak?.done?.(null); chrome(); }
 
 /* notes from every book */
-function notesSheet(q = '') {
-  const all = [...S.marks].filter(([, m]) => (m.t === 'hl' || m.t === 'note') && S.books.has(m.book) && (m.q || m.n)), out = h('div'), box = h('input', { type: 'search', placeholder: 'Search every note and highlight', value: q, 'aria-label': 'Search every note and highlight', style: 'margin-top:12px', oninput: () => draw() });
+function notesSheet(q = '', tint = '') {
+  const all = [...S.marks].filter(([, m]) => (m.t === 'hl' || m.t === 'note') && S.books.has(m.book) && (m.q || m.n) && (!tint || m.c === tint)), out = h('div'), box = h('input', { type: 'search', placeholder: 'Search every note and highlight', value: q, 'aria-label': 'Search every note and highlight', style: 'margin-top:12px', oninput: () => draw() });
   const item = ([, m]) => h('button', { class: 'it ' + (m.c || ''), onclick: () => { closeSheet(); openBook(m.book, m); } }, m.q ? h('q', {}, m.q.length > 240 ? m.q.slice(0, 240) + '…' : m.q) : null, m.n ? h('em', {}, m.n) : null, h('small', {}, `${S.books.get(m.book).title}, page ${m.p}`));
   const draw = () => { const t = box.value.trim().toLowerCase(), l = all.filter(([, m]) => `${m.q || ''} ${m.n || ''} ${S.books.get(m.book).title}`.toLowerCase().includes(t)).sort((x, y) => (y[1].at || 0) - (x[1].at || 0)); out.replaceChildren(...(!t && all.length > 2 ? [h('div', { class: 'lab' }, 'One to remember today'), item(all.slice().sort((x, y) => (x[0] < y[0] ? -1 : 1))[[...day()].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7) % all.length]), h('div', { class: 'lab' }, 'Newest first')] : []), ...l.slice(0, 300).map(item)); if (!l.length) out.append(h('p', { class: 'dim' }, all.length ? 'Nothing found.' : 'Your highlights and notes from every book will be listed here.')); };
-  sheet('Notes', all.length ? box : null, out, all.length ? h('button', { class: 'chip', style: 'margin-top:14px', onclick: () => Native.share('Nightstand notes', [...new Set(all.map(([, m]) => m.book))].map(notesText).join('\n\n')) }, 'Export all notes') : null); draw();
+  sheet('Notes', all.length ? box : null, all.length || tint ? h('div', { class: 'row' }, dots(tint, (c) => notesSheet(box.value, c)), h('span', { class: 'grow' }), h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => reviewSheet(all.map(([id, m]) => ({ id, ...m }))) }, 'Review')) : null, out, all.length ? h('button', { class: 'chip', style: 'margin-top:14px', onclick: () => Native.share('Nightstand notes', [...new Set(all.map(([, m]) => m.book))].map(notesText).join('\n\n')) }, 'Export all notes') : null); draw();
+}
+
+/* colours as a filter, and one highlight at a time for revision (nothing is stored) */
+let tab2 = '';
+const dots = (on, f) => h('div', { class: 'row', style: 'gap:4px;margin-top:12px' }, ...Object.entries(COL).map(([c, l]) => h('button', { class: `dot ${c}${on === c ? ' on' : ''}`, 'aria-label': `Only ${l.toLowerCase()}`, 'aria-pressed': String(on === c), onclick: () => f(on === c ? '' : c) })), on ? h('span', { class: 'dim' }, `Only ${COL[on].toLowerCase()}`) : null);
+function reviewSheet(list, i = 0) {
+  const l = i ? list : list.filter((m) => m.q || m.n).map((m) => [Math.random(), m]).sort((a, b) => a[0] - b[0]).map((x) => x[1]), m = l[i]; if (!m) return sheet('Review', h('p', {}, l.length ? `That was all ${l.length}.` : 'Nothing to review yet.'), h('button', { class: 'btn', style: 'width:100%', onclick: closeSheet }, 'Done'));
+  const b = S.books.get(m.book), note = h('p', { style: 'white-space:pre-wrap', hidden: !!m.q }, m.n || ''), see = m.q && m.n ? h('button', { class: 'btn q', style: 'width:100%', onclick: () => { note.hidden = false; see.hidden = true; } }, 'Show my note') : null;
+  sheet(`Review, ${i + 1} of ${l.length}`, m.q ? h('div', { class: 'it ' + (m.c || ''), style: 'border:0' }, h('q', {}, m.q)) : null, note, see, h('p', { class: 'dim' }, `${b?.title || ''}, page ${m.p}`), h('div', { class: 'row' }, h('button', { class: 'btn q grow', onclick: () => { closeSheet(); if (R.id === m.book) { $('#rd').classList.add('clean'); jump(m.p, m.o); } else openBook(m.book, m); } }, 'Open page'), h('button', { class: 'btn grow', onclick: () => reviewSheet(l, i + 1) }, 'Next')));
 }
 
 /* contents, notes, search */
@@ -577,8 +612,8 @@ function listSheet(tab) {
   else if (tab === 'bm') { const l = S.marksOf(R.id, 'bm'); body = l.length ? l.map((m) => h('button', { class: 'it', onclick: at(m.p, m.o) }, h('span', {}, m.q || 'Page ' + m.p), h('br'), h('small', {}, 'Page ' + m.p))) : none('Tap the bookmark icon to save a page here.'); }
   else {
     const l = S.marksOf(R.id).filter((m) => m.t === 'hl' || m.t === 'note' || (m.t === 'ink' && m.s?.length));
-    extra = h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => { const id = S.id(); S.marks.set(id, { t: 'note', book: R.id, p: R.pos.p, o: R.pos.o, n: '', at: Date.now() }); noteSheet(id, true); } }, `Add note to page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => exportNotes() }, 'Export notes') : null);
-    body = l.length ? l.map((m) => h('div', { class: 'it ' + (m.c || '') }, h('button', { style: 'width:100%;text-align:left', onclick: m.t === 'ink' ? async () => { closeSheet(); R.pos = { p: m.p, o: 0 }; await setMode('page'); } : at(m.p, m.o) }, m.q ? h('q', {}, m.q.length > 260 ? m.q.slice(0, 260) + '…' : m.q) : null, m.n ? h('em', {}, m.n) : null, m.t === 'ink' ? 'Drawing' : null, h('small', {}, ' Page ' + m.p)), m.t !== 'ink' ? h('button', { class: 'dim', style: 'min-height:40px;text-decoration:underline', onclick: () => noteSheet(m.id, true) }, 'Edit') : null)) : none('Press and hold a word in Book view, then pick a colour or tap Note.');
+    const pin = box('ns-pins') === R.pos.p, tint = tab2; extra = h('div', {}, l.some((m) => m.c) ? dots(tint, (c) => { tab2 = c; listSheet('notes'); }) : null, h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => { box('ns-pins', pin ? null : R.pos.p); R.from = null; pinned(); closeSheet(); } }, pin ? 'Unpin this page' : `Pin page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => reviewSheet(l.filter((m) => !tab2 || m.c === tab2)) }, 'Review') : null, h('button', { class: 'chip', onclick: () => { const id = S.id(); S.marks.set(id, { t: 'note', book: R.id, p: R.pos.p, o: R.pos.o, n: '', at: Date.now() }); noteSheet(id, true); } }, `Add note to page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => exportNotes() }, 'Export notes') : null));
+    body = l.length ? l.filter((m) => !tab2 || m.c === tab2).map((m) => h('div', { class: 'it ' + (m.c || '') }, h('button', { style: 'width:100%;text-align:left', onclick: m.t === 'ink' ? async () => { closeSheet(); R.pos = { p: m.p, o: 0 }; await setMode('page'); } : at(m.p, m.o) }, m.q ? h('q', {}, m.q.length > 260 ? m.q.slice(0, 260) + '…' : m.q) : null, m.n ? h('em', {}, m.n) : null, m.t === 'ink' ? 'Drawing' : null, h('small', {}, ' Page ' + m.p)), m.t !== 'ink' ? h('button', { class: 'dim', style: 'min-height:40px;text-decoration:underline', onclick: () => noteSheet(m.id, true) }, 'Edit') : null)) : none('Press and hold a word in Book view, then pick a colour or tap Note.');
   }
   sheet('In this book', seg, extra, ...body);
 }
@@ -610,13 +645,17 @@ const orig = $('#orig'), stage = $('#stage'), cv = stage.querySelector('canvas')
 async function showPage() {
   const run = ++pgRun, n = R.pos.p; if (R.shown !== n) clearSel(); hideDef(); const fresh = R.shown !== n; if (fresh) { R.z = 1; orig.scrollTo(0, 0); } R.shown = n; status(); savePos();
   try {
-    const pg = await R.pdf.getPage(n); if (run !== pgRun) return; const v1 = pg.getViewport({ scale: 1 }); R.pw = v1.width; R.ph = v1.height; size(); if (fresh) orig.scrollTop = 0;
+    const pg = await R.pdf.getPage(n); if (run !== pgRun) return; const v1 = pg.getViewport({ scale: 1 }); R.pw = v1.width; R.ph = v1.height; const lk = await locked(n); if (run !== pgRun) return; if (lk && fresh) R.z = lk.z; size(); if (fresh) { orig.scrollTop = 0; orig.scrollLeft = lk ? lk.x * stage.clientWidth : 0; }
     const w = stage.clientWidth, sc = Math.min(w * Math.min(3, devicePixelRatio || 1), 4000) / v1.width, v = pg.getViewport({ scale: sc }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
     rTask?.cancel(); rTask = pg.render({ canvasContext: c.getContext('2d'), viewport: v }); await rTask.promise; if (run !== pgRun) return;
     cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); svg.setAttribute('viewBox', `0 0 ${R.pw} ${R.ph}`); wait(''); drawInk();
   } catch (e) { if (e?.name !== 'RenderingCancelledException') { wait(''); toast('This page could not be drawn'); } }
 }
 function size() { const fit = Math.min(orig.clientWidth, orig.clientWidth > 700 && orig.clientHeight > 560 ? orig.clientHeight * R.pw / R.ph : 1e9), w = Math.floor(fit * R.z); stage.style.width = w + 'px'; stage.style.height = Math.floor(w * R.ph / R.pw) + 'px'; }
+// zoom that stays from page to page: what you pinched to, or the text without its white margins
+function keepZoom() { if (box('ns-zoom')) { box('ns-zoom', null); R.z = 1; } else { const r = stage.getBoundingClientRect(), o = orig.getBoundingClientRect(); box('ns-zoom', R.z > 1.05 ? { z: R.z, x: (o.left - r.left) / r.width } : { text: 1 }); } R.shown = 0; chrome(); showPage(); }
+async function locked(n) { const l = box('ns-zoom'); orig.classList.toggle('lock', !!l); if (!l) return null; if (!l.text) return l; const raw = await R.x.raw(n).catch(() => null), rs = raw?.rows.filter((r) => r.t.length > 3) || []; if (!rs.length) return { z: 1, x: 0 }; const x0 = Math.max(0, Math.min(...rs.map((r) => r.x0)) - 8), x1 = Math.min(raw.W, Math.max(...rs.map((r) => r.x1)) + 8); return { z: Math.max(1, Math.min(3, raw.W / (x1 - x0))), x: x0 / raw.W }; }
+const flat = () => R.z < 1.05 || orig.classList.contains('lock');
 const ns = 'http://www.w3.org/2000/svg', INK = { ink: 'var(--ink)', red: '#d1382c', blue: '#2f78c4', yellow: '#f0c419', green: '#58a83c' };
 const inkId = () => `ink-${R.id}-${R.pos.p}`;
 function pathEl(s) { const p = document.createElementNS(ns, 'path'); let d = ''; for (let i = 0; i < s.d.length; i += 2) d += (i ? 'L' : 'M') + s.d[i] / 10 + ' ' + s.d[i + 1] / 10; if (s.d.length === 2) d += 'l.1 0'; p.setAttribute('d', d); p.setAttribute('fill', 'none'); p.setAttribute('stroke', INK[s.c] || INK.ink); p.setAttribute('stroke-width', s.w); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round'); if (s.t === 'mk') p.setAttribute('opacity', .38); return p; }
@@ -641,7 +680,7 @@ svg.addEventListener('pointerup', endS); svg.addEventListener('pointercancel', e
 /* pinch, swipe and tap on the original page */
 let pinch = null, tp = null, lastTap = 0, tapT;
 const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-orig.addEventListener('touchstart', (e) => { if (e.touches.length === 2) { if (R.stroke) { R.stroke = null; R.sEl?.remove(); } const r = stage.getBoundingClientRect(), mx = (e.touches[0].clientX + e.touches[1].clientX) / 2, my = (e.touches[0].clientY + e.touches[1].clientY) / 2; pinch = { d: dist(e.touches), z: R.z, fx: (mx - r.left) / r.width, fy: (my - r.top) / r.height }; tp = null; } }, { passive: true });
+orig.addEventListener('touchstart', (e) => { if (e.touches.length === 2) { if (R.stroke) { R.stroke = null; R.sEl?.remove(); } const r = stage.getBoundingClientRect(), mx = (box('ns-zoom') && (box('ns-zoom', null), orig.classList.remove('lock'), chrome()), (e.touches[0].clientX + e.touches[1].clientX) / 2), my = (e.touches[0].clientY + e.touches[1].clientY) / 2; pinch = { d: dist(e.touches), z: R.z, fx: (mx - r.left) / r.width, fy: (my - r.top) / r.height }; tp = null; } }, { passive: true });
 orig.addEventListener('touchmove', (e) => { if (hold) return e.preventDefault(); if (!pinch || e.touches.length !== 2) return; e.preventDefault(); zoomTo(pinch.z * dist(e.touches) / pinch.d, pinch.fx, pinch.fy, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
 orig.addEventListener('touchend', (e) => { if (pinch && !e.touches.length) { setTimeout(() => pinch = null, 50); showPage(); } });
 function zoomTo(z, fx, fy, cx, cy) { R.z = Math.max(1, Math.min(5, z)); size(); const r = stage.getBoundingClientRect(); orig.scrollLeft += r.left + fx * r.width - cx; orig.scrollTop += r.top + fy * r.height - cy; }
@@ -651,12 +690,12 @@ let hold = false; for (const t of ['pointerup', 'pointercancel']) orig.addEventL
 orig.addEventListener('pointermove', (e) => { if (hold && pick) stretch(e.clientX, e.clientY); });
 orig.addEventListener('pointermove', (e) => { if (tp && Math.hypot(e.clientX - tp.x, e.clientY - tp.y) > 10) tp.moved = true; }); orig.addEventListener('scroll', () => { if (tp) tp.moved = true; }); orig.addEventListener('contextmenu', (e) => e.preventDefault());
 const swipe = (e) => { if (!tp || R.tool || pinch) return; const dx = e.clientX - tp.x, dy = e.clientY - tp.y, t = Date.now() - tp.t; tp = null;
-  if (R.z < 1.05 && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) return turn(dx < 0 ? 1 : -1);
+  if (flat() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) return turn(dx < 0 ? 1 : -1);
   if (e.type !== 'pointerup' || t > 400 || Math.hypot(dx, dy) > 12) return; if (!$('#def').hidden || pick) return clearSel(); if (e.target.dataset?.id) return noteSheet(e.target.dataset.id); const x = e.clientX / innerWidth, now = Date.now();
   if (now - lastTap < 300) { clearTimeout(tapT); lastTap = 0; const r = stage.getBoundingClientRect(); zoomTo(R.z > 1.05 ? 1 : 2.2, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, e.clientX, e.clientY); return showPage(); }
-  if (R.z < 1.05 && x < .2) return turn(-1); if (R.z < 1.05 && x > .8) return turn(1);
+  if (flat() && x < .2) return turn(-1); if (flat() && x > .8) return turn(1);
   lastTap = now; tapT = setTimeout(() => $('#rd').classList.toggle('clean'), 300); };
-orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (tp && t && e.touches.length === 0) { const dx = t.clientX - tp.x, dy = t.clientY - tp.y; if (R.z < 1.05 && !R.tool && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) { tp = null; turn(dx < 0 ? 1 : -1); } } });
+orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (tp && t && e.touches.length === 0) { const dx = t.clientX - tp.x, dy = t.clientY - tp.y; if (flat() && !R.tool && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) { tp = null; turn(dx < 0 ? 1 : -1); } } });
 
 /* start */
 $('#libAa').append(icon('aa')); $('#libAa').onclick = aaSheet; display();
@@ -666,11 +705,11 @@ S.boot().then(() => { if (File.web && File.cloud.renew()) return; let was = ''; 
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { if (R.id && !document.hidden && (R.speak || Date.now() - touched < 18e4)) Cloud.addMinute(day()); }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 18e4);
-window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences };
+window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook };
 window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushing = false;
 addEventListener('offline', () => { if (!R.id) library(); }); addEventListener('online', () => { if (!R.id) library(); });
-async function pushAll() { if (pushing || navigator.onLine === false) return; pushing = true; try { for (const [id, b] of [...S.books]) if (unsaved(b) && !b.drive.off && R.id !== id && (File.cloud.connected() || !File.isDrive(b.drive.uri))) await saveDrive(id); } finally { pushing = false; } }
-setTimeout(pushAll, 4000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => unsaved(b) && !b.drive.off)) pushAll(); }, 120000);
+async function pushAll() { if (pushing || navigator.onLine === false) return; pushing = true; try { for (const [id, b] of [...S.books]) if (unsaved(b) && !b.drive.off && R.id !== id && (File.cloud.connected() || !File.isDrive(b.drive.uri))) await saveDrive(id); await pushPhone(); } finally { pushing = false; } }
+setTimeout(pushAll, 4000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync() === 'yes'))) pushAll(); }, 120000);
 addEventListener('online', () => setTimeout(pushAll, 1500)); addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } }); window.__online = () => { setTimeout(pushAll, 1500); syncSoon(); };
