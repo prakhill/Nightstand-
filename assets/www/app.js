@@ -1035,7 +1035,7 @@ async function openBook(id, at, silentSnap, fromEl) {
   if (fromEl) morphBook(fromEl, true);
   if (!bookSnapShown && !at && (b.mode || 'book') === 'book' && !saving.has(id)) paintBookSnap(id, b.pos);
   const keepSnap = (silentSnap || bookSnapShown === id) && bookSnapShown === id && !at && (b.mode || 'book') === 'book';
-  Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, nextCv: null, readySec: new Map() });
+  Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, kept: [], on: null, readySec: new Map() });
   $('#rd').hidden = false; $('#lib').hidden = true; tint(); $('#rd').classList.add('clean');
   getTurn().catch(() => {});
   if (!keepSnap) { wait(saving.has(id) ? 'Finishing the last save…' : 'Opening…'); flow.replaceChildren(); $('#fl').textContent = $('#fr').textContent = ''; }
@@ -1058,7 +1058,7 @@ async function openBook(id, at, silentSnap, fromEl) {
 }
 function closeBook() {
   if (!R.id) return; stopMorph(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
-  if (R.nextCv?.c) R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; R.readySec?.clear(); cv.width = cv.height = 0;
+  dropKept(); R.on = null; R.readySec?.clear(); cv.width = cv.height = 0;
   hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
   const backCv = document.querySelector(`#grid [data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
   if (backCv) morphBook(backCv, false);
@@ -1641,9 +1641,11 @@ function findSheet() {
 const GB = +Cloud.deviceInfo().ram || 6, SMALL = GB < 4.6, PIXELS = SMALL ? 8e6 : 12e6; let turned = 0;
 const sharp = (w, dpr, v) => Math.min(w * dpr / v.width, Math.sqrt(PIXELS / (v.width * v.height)));
 function lean(all) { // lets go of what can be made again: fonts and pictures of pages gone by, the page made ready ahead
-  if (!R.pdf || R.x?.epub || (!all && Date.now() < turningUntil)) return; R.x.trim(R.pos.p, all ? 1 : SMALL ? 5 : 10); if (all) { R.readySec?.clear(); if (R.nextCv) { R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; } } if (!scanning) Promise.resolve().then(() => R.pdf?.cleanup()).catch(() => { /* a page is being drawn: next time */ });
+  if (!R.pdf || R.x?.epub || (!all && Date.now() < turningUntil)) return; R.x.trim(R.pos.p, all ? 1 : SMALL ? 5 : 10); if (all) { R.readySec?.clear(); dropKept(); } if (!scanning) Promise.resolve().then(() => R.pdf?.cleanup()).catch(() => { /* a page is being drawn: next time */ });
 }
 window.__trim = () => { lean(true); _disc?.then((D) => D.trimCovers()).catch(() => {}); };
+// The pages beside the one on screen, already drawn: turning on or back then needs no drawing
+const dropKept = (but = () => false) => { R.kept = (R.kept || []).filter((k) => but(k) || (k.c.width = k.c.height = 0)); };
 const orig = $('#orig'), stage = $('#stage'), cv = stage.querySelector('canvas'), svg = stage.querySelector('svg'); let rTask = null, pgRun = 0, preT = 0;
 async function showPage() {
   clearTimeout(preT);
@@ -1651,28 +1653,30 @@ async function showPage() {
   try {
     const pg = await R.pdf.getPage(n); if (run !== pgRun) return; const v1 = pg.getViewport({ scale: 1 }); R.pw = v1.width; R.ph = v1.height; const lk = await locked(n); if (run !== pgRun) return; if (lk && fresh) R.z = lk.z; size(); if (fresh) { orig.scrollTop = 0; orig.scrollLeft = lk ? lk.x * stage.clientWidth : 0; }
     const w = stage.clientWidth, dpr = Math.min(2.75, devicePixelRatio || 1);
-    if (R.nextCv && R.nextCv.p === n && R.nextCv.w === w && R.nextCv.dpr === dpr) {
-      const c = R.nextCv.c; R.nextCv = null;
-      cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); c.width = c.height = 0;
-    } else {
-      const sc = sharp(w, dpr, v1), v = pg.getViewport({ scale: sc }), c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
+    const have = R.kept.find((k) => k.p === n && k.w === w && k.dpr === dpr); let c = have?.c;
+    if (have) R.kept = R.kept.filter((k) => k !== have);
+    else {
+      const sc = sharp(w, dpr, v1), v = pg.getViewport({ scale: sc }); c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
       rTask?.cancel(); rTask = pg.render({ canvasContext: c.getContext('2d'), viewport: v }); await rTask.promise; if (run !== pgRun) { c.width = c.height = 0; return; }
-      cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); c.width = c.height = 0; // free offscreen bitmap
     }
+    if (R.on && Math.abs(R.on.p - n) === 1 && R.on.w === w && R.on.dpr === dpr && R.z <= 1.5 && cv.width) { const o = document.createElement('canvas'); o.width = cv.width; o.height = cv.height; o.getContext('2d').drawImage(cv, 0, 0); dropKept((k) => k.p !== R.on.p); R.kept.push({ ...R.on, c: o }); }
+    dropKept((k) => Math.abs(k.p - n) === 1 && k.w === w && k.dpr === dpr);
+    cv.width = c.width; cv.height = c.height; cv.getContext('2d').drawImage(c, 0, 0); c.width = c.height = 0; R.on = { p: n, w, dpr }; // free offscreen bitmap
     svg.setAttribute('viewBox', `0 0 ${R.pw} ${R.ph}`); wait(''); drawInk();
     // prepare the next page ahead so turning feels instant
-    if (n + 1 <= R.N && R.z <= 1.5) preT = setTimeout(async () => {
+    const ahead = async () => {
       if (run !== pgRun || R.mode !== 'page' || !R.pdf) return;
+      if (Tmod?.isTurning() || tp || activeMorph) { preT = setTimeout(ahead, 80); return; } // every frame belongs to the page that is moving
       try {
         const np = await R.pdf.getPage(n + 1); if (run !== pgRun) return;
         const nv1 = np.getViewport({ scale: 1 }), sc = sharp(w, dpr, nv1), nv = np.getViewport({ scale: sc }), nc = document.createElement('canvas');
         nc.width = nv.width; nc.height = nv.height;
         await np.render({ canvasContext: nc.getContext('2d'), viewport: nv }).promise;
         if (run !== pgRun) { nc.width = nc.height = 0; return; }
-        if (R.nextCv?.c) R.nextCv.c.width = R.nextCv.c.height = 0;
-        R.nextCv = { p: n + 1, w, dpr, c: nc };
+        dropKept((k) => k.p !== n + 1); R.kept.push({ p: n + 1, w, dpr, c: nc });
       } catch { /* fine */ }
-    }, 120);
+    };
+    if (n + 1 <= R.N && R.z <= 1.5 && !R.kept.some((k) => k.p === n + 1)) preT = setTimeout(ahead, 120);
   } catch (e) { if (e?.name !== 'RenderingCancelledException') { wait(''); toast('This page could not be drawn'); } }
 }
 function size() { const fit = Math.min(orig.clientWidth, orig.clientWidth > 700 && orig.clientHeight > 560 ? orig.clientHeight * R.pw / R.ph : 1e9), w = Math.floor(fit * R.z); stage.style.width = w + 'px'; stage.style.height = Math.floor(w * R.ph / R.pw) + 'px'; }

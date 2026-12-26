@@ -18,6 +18,7 @@ export async function article(link) {
   const d = new DOMParser().parseFromString(words(r), 'text/html');
   for (const i of d.querySelectorAll('img')) { const src = i.getAttribute('src') || '', real = best(i.getAttribute('data-srcset') || i.getAttribute('srcset') || i.closest('picture')?.querySelector('source')?.getAttribute('srcset')) || i.getAttribute('data-src') || i.getAttribute('data-original') || i.getAttribute('data-lazy-src') || src, u = abs(real, r.url); for (const a of ['srcset', 'data-srcset', 'data-src', 'data-original', 'data-lazy-src']) i.removeAttribute(a); u ? i.setAttribute('src', u) : i.remove(); }
   for (const a of d.querySelectorAll('a[href]')) { const u = abs(a.getAttribute('href'), r.url); u ? a.setAttribute('href', u) : a.removeAttribute('href'); }
+  d.querySelectorAll('.mw-editsection').forEach((x) => x.remove()); // Wikipedia's "edit" beside every heading
   const heads = [...d.querySelectorAll('h1')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).filter((x) => x.length > 3);
   let a = null; try { a = new Readability(d, { charThreshold: 250 }).parse(); } catch (e) { console.warn(e); } if (!a || (a.textContent || '').trim().length < 200) throw { code: 'article' };
   const c = new DOMParser().parseFromString(a.content, 'text/html'); c.querySelectorAll('script,style,iframe,object,embed,form,button,input,svg,video,audio,noscript,link,meta').forEach((x) => x.remove());

@@ -466,6 +466,10 @@ async discover() { // Discover: search, papers, synced Read later, For you, rati
   check('For you shows recommendations with reason and excludes owned book', /Because you read/.test(fyText) && !fyTitles.includes('Security Analysis') && fyTitles.includes('Margin of Safety'), JSON.stringify(fyTitles));
   const grahamCount = await a.locator('#sheet .d-card', { hasText: 'Benjamin Graham' }).count();
   check('For you limits to at most 2 per author', grahamCount <= 2, `graham=${grahamCount}`);
+  // Recommendations that arrive late never wipe what is being typed on another tab
+  await a.locator('#sheet button', { hasText: 'Refresh' }).click(); await a.locator('#sheet .seg button', { hasText: 'Books' }).click(); await a.locator('#sheet input[type=search]').fill('Intelligent Inv');
+  await a.waitForTimeout(1500); const typed = await a.locator('#sheet input[type=search]').inputValue(); check('typing in Discover survives late recommendations', typed === 'Intelligent Inv', typed);
+  await a.locator('#sheet .seg button', { hasText: 'For you' }).click(); await a.waitForSelector('#sheet .d-card'); await a.waitForTimeout(300);
   // Dismiss ("Not for me") removes item and syncs to B
   await a.locator('#sheet .d-card', { hasText: 'Margin of Safety' }).locator('button', { hasText: 'Not for me' }).click();
   await a.waitForTimeout(150);
@@ -709,6 +713,7 @@ look: async () => {
     return { txt, quotes };
   });
   await shot(a, 'look-understand-phone');
+  check('word meanings are plain sentences', !/,,|,\s*$/m.test((await a.locator('#sheet .it small').allInnerTexts()).join('\n')));
   check('understand sheet has Key sentences, exact quotes, finance/hard words, and sends nothing without tap',
     undInfo.txt.includes('Key sentences') && undInfo.quotes.length >= 2 && undInfo.txt.includes('EBITDA') && undInfo.txt.includes('Ask Gemini') && webLog.length === webBeforeUnd,
     `quotes=${undInfo.quotes.length} webDelta=${webLog.length - webBeforeUnd}`);
@@ -751,6 +756,10 @@ look: async () => {
     const artSkip = !C.isBookForCover({ title: 'Blog Post', web: 'https://example.com' });
     return { okAgree, badAgree, billSkip, artSkip };
   });
+  const strict = await a.evaluate(async () => { const { agrees: g } = await window.__ns.getCov(); return [
+    !g('Three', '', 'The Three-Body Problem', 'Cixin Liu'), !g('Three', '', 'Three', 'Someone'), !g('Reading the Statements', '', "The Business Owner's Guide to Reading and Understanding Financial Statements", 'Lita Epstein'),
+    g('Dune', '', 'Dune', 'Frank Herbert'), !g('Dune', '', 'Dune Messiah', 'Frank Herbert'), g('Sapiens', '', 'Sapiens: A Brief History of Humankind', 'Yuval Noah Harari'), g('Atomic Habits', '', 'Atomic Habits (Enhanced Edition)', 'James Clear'), g('Thinking, Fast and Slow', 'Daniel Kahneman', 'Thinking, Fast and Slow', 'Daniel Kahneman')]; });
+  check('a cover is only taken for the same title', strict.every(Boolean), JSON.stringify(strict));
   check('real covers agreement & books-only filter', covRes.okAgree && !covRes.badAgree && covRes.billSkip && covRes.artSkip, JSON.stringify(covRes));
 
   PAGES.set('re:itunes\\.apple\\.com', { body: JSON.stringify({ results: [{ trackId: 1, trackName: 'The Intelligent Investor', artistName: 'Benjamin Graham', artworkUrl100: 'https://is1.mzstatic.com/x/100x100bb.jpg' }] }) });

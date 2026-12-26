@@ -401,7 +401,7 @@ const fmtRating = (r, n, src) => r ? `★ ${Number(r).toFixed(1)}${n ? ` (${Numb
 
 export function openDiscover(ctx, startTab = 'foryou') {
   const { h, sheet, closeSheet, toast, Cloud } = ctx;
-  let tab = startTab, query = '', results = [], status = '', runN = 0, detail = null, forYou = null;
+  let tab = startTab, query = '', results = [], status = '', runN = 0, youN = 0, detail = null, forYou = null;
 
   const isSaved = (id) => !!Cloud.wish()[id];
   const toggleWish = async (item) => {
@@ -466,15 +466,15 @@ export function openDiscover(ctx, startTab = 'foryou') {
   }
 
   async function loadForYou(force = false) {
-    const run = ++runN;
+    const run = ++youN; // its own count: a search and the recommendations never cancel each other
     if (force) { status = 'Refreshing recommendations…'; render(); }
     const got = await refreshForYou(ctx, force).catch(() => ({ at: 0, items: [] }));
-    if (run !== runN) return;
+    if (run !== youN) return;
     // Always filter out anything currently owned, in Read later, or dismissed (even from cache)
     const owned = new Set([...ctx.S.books.values()].map((b) => normTitle(splitTitleAuthor(b.title).title)));
     const wIds = new Set(Object.keys(Cloud.wish())), dKeys = new Set(Object.keys(Cloud.dismissed()));
     got.items = (got.items || []).filter((x) => !owned.has(normTitle(x.title)) && !wIds.has(x.id) && !dKeys.has(x.id));
-    forYou = got; status = ''; render();
+    forYou = got; if (tab === 'foryou' && !detail) { status = ''; render(); } // on another tab nothing moves while you type
   }
 
   function render() {
@@ -510,7 +510,7 @@ export function openDiscover(ctx, startTab = 'foryou') {
 
     const seg = h('div', { class: 'seg', style: 'margin-top:14px' },
       ...[['foryou', 'For you'], ['books', 'Books'], ['papers', 'Papers']].map(([k, l]) =>
-        h('button', { class: tab === k ? 'on' : '', onclick: () => { if (tab === k) return; tab = k; results = []; status = ''; render(); if (tab === 'foryou' && !forYou) loadForYou(false); } }, l)));
+        h('button', { class: tab === k ? 'on' : '', onclick: () => { if (tab === k) return; tab = k; runN++; results = []; status = ''; render(); if (tab === 'foryou' && !forYou) loadForYou(false); } }, l)));
 
     let body = [];
     if (tab === 'foryou') {
@@ -525,6 +525,7 @@ export function openDiscover(ctx, startTab = 'foryou') {
         placeholder: tab === 'papers' ? 'Search research papers (arXiv, OpenAlex)' : 'Title, author or subject',
         'aria-label': tab === 'papers' ? 'Search research papers' : 'Search books online',
         style: 'margin-top:14px',
+        oninput: () => { query = inp.value; },
         onkeydown: (e) => { if (e.key === 'Enter') runSearch(inp.value); },
       });
       const goBtn = h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => runSearch(inp.value) }, 'Search');

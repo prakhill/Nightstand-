@@ -14,6 +14,7 @@ const norm = (s) => String(s || '').toLowerCase().replace(/[\u2019\u2018']/g, ''
 const toks = (s) => norm(s).split(' ').filter((w) => w.length > 2 && !/^(the|and|for|with|from|edition|vol|volume|pdf|epub|book)$/.test(w));
 
 const ABOUT = /\b(summary|study guide|workbook|analysis|companion|cliffs?notes|sparknotes)\b/i; // books about the book
+const VAGUE = /^(one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|notes?|chapter|document|untitled|file|scan|copy|draft|final|report|test|part|unit|module|lecture|page|paper|download|new|\d+)$/;
 export function agrees(bookTitle, bookAuthor, candTitle, candAuthor) {
   if (ABOUT.test(candTitle || '') && !ABOUT.test(bookTitle || '')) return false;
   const bt = toks(bookTitle), ct = toks(candTitle);
@@ -23,11 +24,12 @@ export function agrees(bookTitle, bookAuthor, candTitle, candAuthor) {
   for (const w of bt) if (cSet.has(w)) hit++;
   const ratio = hit / Math.min(bt.length, ct.length);
   if (ratio < 0.6 || hit < Math.min(2, bt.length)) return false;
-  if (bookAuthor && candAuthor) {
-    const ba = toks(bookAuthor), ca = new Set(toks(candAuthor));
-    if (ba.length && !ba.some((w) => ca.has(w))) return false;
-  }
-  return true;
+  const ba = toks(bookAuthor), ca = new Set(toks(candAuthor));
+  if (ba.length && ca.size) return ba.some((w) => ca.has(w));
+  // no author to go by: only the same title will do, with or without its subtitle, and never a file that is just called "Three" or "Notes"
+  if (bt.length === 1 && VAGUE.test(bt[0])) return false;
+  const core = (s) => String(s).split(/[:(\u2013\u2014]| - /)[0], same = (a, b) => { const x = new Set(toks(a)), y = new Set(toks(b)), n = [...x].filter((w) => y.has(w)).length; return n > 0 && n / (x.size + y.size - n) >= 0.75; };
+  return [bookTitle, core(bookTitle)].some((a) => [candTitle, core(candTitle)].some((b) => same(a, b)));
 }
 
 // Check if a rendered PDF page 1 canvas looks like a real cover (mostly image/colour, little running text).

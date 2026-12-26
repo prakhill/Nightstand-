@@ -9,7 +9,7 @@ function splitSentences(text) {
     .trim()
     .split(/(?<=[.!?])\s+(?=[A-Z0-9"“‘(])/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 24 && s.length <= 420);
+    .filter((s) => s.length >= 24 && s.length <= 420 && !/[•▪◦‣]/.test(s)) // a run-together list is no sentence;
 }
 
 function rankSentences(sents, count = 3) {
@@ -69,7 +69,7 @@ async function hardWords(text, dict, fin) {
     const res = await dict.lookup(w).catch(() => []);
     if (res?.length) {
       const [head, entries] = res[0];
-      const first = Array.isArray(entries) && entries[0] ? (Array.isArray(entries[0]) ? entries[0][1] : entries[0]) : '';
+      const sense = entries?.[0]?.[1], first = Array.isArray(sense) ? sense[0] : sense || ''; // [kind of word, [meaning, example, similar words], …]
       if (first && !seen.has(head)) {
         seen.add(head);
         out.push({ word: head, def: String(first).slice(0, 140) });
