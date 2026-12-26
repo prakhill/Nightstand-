@@ -42,7 +42,7 @@ sh('am start -n ' + A); time.sleep(3); sh(f'input tap {x} {y}'); time.sleep(2); 
 sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); shot('landscape'); sh('settings put system user_rotation 0'); time.sleep(3); shot('back-to-portrait')
 sh('input keyevent 4'); time.sleep(3); tap('Display settings'); tap('Night', exact=True); time.sleep(1); shot('night'); sh('input keyevent 4'); time.sleep(1)
 sh('cmd connectivity airplane-mode enable'); time.sleep(2); tap('Continue reading'); time.sleep(4); shot('no-internet'); check('opens with no internet', 'could not' not in texts().lower()); sh('cmd connectivity airplane-mode disable')
-log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|nightstand', l))[-60000:])
+log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
 # shared from another app (read-only), then the reader is asked to keep a copy
 sh('input keyevent 4'); time.sleep(2); tap('Open', exact=True); tap('Connect Google Drive'); check('Drive button leads somewhere', 'Google' in texts()); shot('drive'); sh('input keyevent 4')

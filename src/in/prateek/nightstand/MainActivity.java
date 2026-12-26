@@ -98,14 +98,15 @@ public class MainActivity extends Activity {
       if (p.equals("/_file")) {
         Uri f = Uri.parse(u.getQueryParameter("u")); if (!"content".equals(f.getScheme())) throw new IOException("not a document");
         // copied to a file first, so a big PDF never sits in the app's memory
-        final File t = File.createTempFile("r", ".tmp", getCacheDir()); Map<String, String> h = new HashMap<>();
+        final File t = File.createTempFile("read", ".tmp", getCacheDir()); Map<String, String> h = new HashMap<>();
         try { synchronized (FILE) { h.put("X-Sha", copy(open(f), new FileOutputStream(t))); } } catch (Exception e) { t.delete(); throw e; }
-        h.put("Cache-Control", "no-store"); h.put("Content-Length", String.valueOf(t.length()));
+        h.put("Cache-Control", "no-store");
         return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new FileInputStream(t) { @Override public void close() throws IOException { super.close(); t.delete(); } });
       }
       String t = p.endsWith(".html") ? "text/html" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".json") ? "application/json" : p.endsWith(".woff2") ? "font/woff2" : p.endsWith(".wasm") ? "application/wasm" : p.endsWith("traineddata") ? "application/octet-stream" : "text/plain";
       return new WebResourceResponse(t, t.startsWith("text/") || t.endsWith("json") ? "utf-8" : null, getAssets().open("www" + p));
     } catch (Exception | OutOfMemoryError e) {
+      android.util.Log.w("Nightstand", "could not serve a file: " + e.getClass().getName()); // the kind of error only, never the file's name
       Map<String, String> h = new HashMap<>(); h.put("X-Err", e instanceof SecurityException ? "permission" : "read");
       return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
     }
@@ -190,7 +191,7 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void list(String cb, String tree) { io.execute(() -> { try { Uri t = Uri.parse(tree); JSONArray a = new JSONArray(); walk(t, DocumentsContract.getTreeDocumentId(t), 0, a); reply(cb, a); } catch (Exception e) { reply(cb, err("This folder can no longer be read. Add it again.")); } }); }
     @JavascriptInterface public void info(String cb, String uri) { io.execute(() -> reply(cb, meta(Uri.parse(uri)))); }
     @JavascriptInterface public void part(String key, String b64) throws IOException {
-      File f = parts.get(key); if (f == null) parts.put(key, f = File.createTempFile("w", ".tmp", getCacheDir()));
+      File f = parts.get(key); if (f == null) parts.put(key, f = File.createTempFile("write", ".tmp", getCacheDir()));
       try (FileOutputStream o = new FileOutputStream(f, true)) { o.write(Base64.decode(b64, Base64.NO_WRAP)); }
     }
     /** Overwrites a document. Refuses if it changed since the app read it; keeps the old bytes and puts them back if the write fails. */
