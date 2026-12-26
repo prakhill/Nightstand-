@@ -105,7 +105,7 @@ check('SyncService stopped after turning switch off', 'running=true' not in d_of
 if tap('Discover', 4):
     time.sleep(2); shot('discover')
     if tap('Books', 4, exact=True):
-        sh('uiautomator dump /sdcard/u.xml'); m = re.search(r'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml'))
+        sh('uiautomator dump /sdcard/u.xml'); m = (list(re.finditer(r'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', sh('cat /sdcard/u.xml'))) or [None])[-1]  # the last one: the library's own box lies behind the sheet
         check('Discover has a search box', bool(m))
         if m:
             b = list(map(int, m.groups())); sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); time.sleep(1)
