@@ -194,6 +194,23 @@ export class Extractor {
     return out;
   }
   async ink(p, x0, y0, x1, y1, full) {
+    if (full && !p.thumb) {
+      // Cheap exact blank check: skip rendering if operator list has no paint/image ops; else render at 0.12x (~17x fewer pixels)
+      const page = await this.pdf.getPage(p.n);
+      const ops = await page.getOperatorList().catch(() => null);
+      if (ops && this.lib?.OPS) {
+        const O = this.lib.OPS, paint = new Set(Object.keys(O).filter((k) => /paint|fill|stroke|show/i.test(k)).map((k) => O[k])); // everything that can leave a mark, whatever its name
+        if (!ops.fnArray.some((op) => paint.has(op))) return null;
+      }
+      const s0 = .12, v = page.getViewport({ scale: s0 }), c = document.createElement('canvas');
+      c.width = Math.max(1, Math.ceil(v.width)); c.height = Math.max(1, Math.ceil(v.height));
+      const x = c.getContext('2d', { willReadFrequently: true });
+      await page.render({ canvasContext: x, viewport: v }).promise;
+      const { data, width, height } = x.getImageData(0, 0, c.width, c.height); c.width = c.height = 0;
+      let n = 0;
+      for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - data[0]) + Math.abs(data[i + 1] - data[1]) + Math.abs(data[i + 2] - data[2]) > 50 && ++n > 4) return { fig: true, p: p.n, o: 0, x0: 0, y0: 0, x1: p.W, y1: p.H };
+      // nothing seen this small: look again at full care below, a faint line must not be taken for a blank page
+    }
     const s = .5;
     if (!p.thumb) {
       const page = await this.pdf.getPage(p.n), v = page.getViewport({ scale: s }), c = document.createElement('canvas');

@@ -126,7 +126,7 @@ function reading() { // minutes today and days in a row, over all devices
 }
 const LV = { sort: 'opened', shelf: '', q: '' }; try { Object.assign(LV, JSON.parse(localStorage.getItem('ns-view') || '{}'), { q: '' }); } catch { /* defaults */ }
 const setLV = (k, v) => { LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, shelf: LV.shelf })); library(true); };
-let feed = [], libSig = '', pendingOpen = null, snapLibT = 0, gridMore = null; // new files in your Drive folders, not opened yet
+let feed = [], libSig = '', bookRev = 0, pendingOpen = null, snapLibT = 0, gridMore = null; // new files in your Drive folders, not opened yet
 const PAGE_TILES = 48;
 const gridObs = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((es) => {
   if (es.some((e) => e.isIntersecting) && gridMore) gridMore();
@@ -187,11 +187,11 @@ function syncBar() {
 }
 function library(force) {
   syncBar();
-  const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
   const qList = queue(), t = reading();
-  const sig = [LV.sort, LV.shelf, LV.q, t.today, t.row, qList.join(','), feed.length, list.length, ...list.map(([id, b]) => `${id}:${b.title}:${b.shelf || ''}:${pctOf(b)}:${b.pos?.p || 1}:${saving.has(id) ? 1 : 0}:${b.missing ? 1 : 0}:${b.drive?.sha ? 1 : 0}:${unsaved(b) ? 1 : 0}`)].join('|');
+  const sig = `${LV.sort}|${LV.shelf}|${LV.q}|${t.today}|${t.row}|${qList.join(',')}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
   if (!force && sig === libSig) return;
   libSig = sig;
+  const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
   const first = list.find(([, b]) => b.opened); $('#now').hidden = !first;
   if (first) {
     const [id, b] = first, cv = h('div', { class: 'cv' }), bar = h('i'); bar.style.width = pctOf(b) + '%';
@@ -655,10 +655,13 @@ async function saveDrive(id, loud, again) {
   pdf?.destroy(); saving.delete(id); if (!R.id) library(true); const z = S.books.get(id);
   if (z && z.drive.saved === at && unsaved(z) && R.id !== id) return saveDrive(id); // marked again while it was saving
 }
-{ // any change to a highlight, note or drawing marks the book as needing a Drive save
-  const touch = (m) => { const b = m && S.books.get(m.book); if (b?.drive) { if (b.drive.off === 'readonly' && !b.drive.told && m.t !== 'bm' && !(onPhone(b) && phoneSync() && File.cloud.connected())) { b.drive.told = 1; setTimeout(() => { if (R.id === m.book && $('#sheet').hidden) readOnlySheet(m.book); }, 700); } b.chg = Date.now(); sv('books', m.book, b, true); } }, sv = S.save0, rm = S.remove0;
-  S.save = (c, id, d, keep) => { const r = sv(c, id, d, keep); if (c === 'marks') touch(d); return r; };
-  S.remove = (c, id) => { const m = c === 'marks' && S.marks.get(id), r = rm(c, id); touch(m); return r; };
+{ // any change to a highlight, note or drawing marks the book as needing a Drive save; bookRev tracks any book change in O(1)
+  const touch = (m) => { const b = m && S.books.get(m.book); if (b?.drive) { if (b.drive.off === 'readonly' && !b.drive.told && m.t !== 'bm' && !(onPhone(b) && phoneSync() && File.cloud.connected())) { b.drive.told = 1; setTimeout(() => { if (R.id === m.book && $('#sheet').hidden) readOnlySheet(m.book); }, 700); } b.chg = Date.now(); sv('books', m.book, b, true); bookRev++; } }, sv = S.save0, rm = S.remove0, pg = S.purge.bind(S);
+  S.save0 = (c, id, d, keep) => { if (c === 'books') bookRev++; return sv(c, id, d, keep); };
+  S.remove0 = (c, id, at) => { if (c === 'books') bookRev++; return rm(c, id, at); };
+  S.purge = (c, id) => { if (c === 'books') bookRev++; return pg(c, id); };
+  S.save = (c, id, d, keep) => { const r = S.save0(c, id, d, keep); if (c === 'marks') touch(d); return r; };
+  S.remove = (c, id) => { const m = c === 'marks' && S.marks.get(id), r = S.remove0(c, id); touch(m); return r; };
 }
 S.onchange = (c) => { if (!R.id) library(true); else if (c === 'marks') { paintMarks(); ribbon(); if (R.mode === 'page') drawInk(); } };
 
@@ -677,17 +680,23 @@ function saveBookSnap(now) {
       for (const b of R.sec.blocks) {
         if (b.fig || b.src || !b.runs) continue;
         const t = b.runs.map((r) => r.t).join('');
-        chars += t.length; if (chars > 42000) break;
+        chars += t.length; if (chars > 28000) break;
         blocks.push([b.type, b.runs.map((r) => [r.p, r.o, r.t])]);
       }
-      localStorage.setItem('ns-snap-book', JSON.stringify({ v: 1, id: R.id, title: S.books.get(R.id)?.title || '', pos: R.pos, page: R.page, N: R.N, k: R.k, a: R.sec.a, b: R.sec.b, fl: $('#fl').textContent, fr: $('#fr').textContent, blocks }));
+      const data = JSON.stringify({ v: 1, id: R.id, title: S.books.get(R.id)?.title || '', pos: R.pos, page: R.page, N: R.N, k: R.k, a: R.sec.a, b: R.sec.b, fl: $('#fl').textContent, fr: $('#fr').textContent, blocks });
+      localStorage.setItem('ns-bsnap:' + R.id, data);
+      let idx = []; try { idx = JSON.parse(localStorage.getItem('ns-bsnap-idx') || '[]'); } catch {}
+      idx = [R.id, ...idx.filter((x) => x !== R.id)];
+      while (idx.length > 5) { const old = idx.pop(); try { localStorage.removeItem('ns-bsnap:' + old); } catch {} }
+      localStorage.setItem('ns-bsnap-idx', JSON.stringify(idx));
     } catch { /* ignore */ }
   };
   now ? write() : snapBookT = setTimeout(write, 200);
 }
-function paintBookSnap(id) {
-  let d; try { d = JSON.parse(localStorage.getItem('ns-snap-book') || 'null'); } catch { return false; }
+function paintBookSnap(id, wantPos) {
+  let d; try { d = JSON.parse(localStorage.getItem('ns-bsnap:' + id) || 'null'); } catch { return false; }
   if (!d || d.v !== 1 || d.id !== id || !d.blocks?.length) return false;
+  if (wantPos && (wantPos.p !== d.pos?.p || Math.abs((wantPos.o || 0) - (d.pos?.o || 0)) > 50)) return false;
   $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean'); wait('');
   book.hidden = false; $('#orig').hidden = true;
   let first = true;
@@ -705,8 +714,9 @@ function paintBookSnap(id) {
 async function openBook(id, at, silentSnap) {
   if (R.id) return; if (swap.has(id)) { for (let i = 0; swap.has(id) && i < 300; i++) await sleep(50); return openBook(S.books.has(id) ? id : moved()[id], at); } // on its way into Drive this very moment
   const b = S.books.get(id); if (!b) { if (bookSnapShown === id) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; } return; }
-  const keepSnap = silentSnap && bookSnapShown === id && !at && (b.mode || 'book') === 'book';
-  Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, nextCv: null });
+  if (!bookSnapShown && !at && (b.mode || 'book') === 'book' && !saving.has(id)) paintBookSnap(id, b.pos);
+  const keepSnap = (silentSnap || bookSnapShown === id) && bookSnapShown === id && !at && (b.mode || 'book') === 'book';
+  Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, nextCv: null, readySec: new Map() });
   $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean');
   if (!keepSnap) { wait(saving.has(id) ? 'Finishing the last save…' : 'Opening…'); flow.replaceChildren(); $('#fl').textContent = $('#fr').textContent = ''; }
   bookSnapShown = null;
@@ -728,7 +738,7 @@ async function openBook(id, at, silentSnap) {
 }
 function closeBook() {
   if (!R.id) return; stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
-  if (R.nextCv?.c) R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; cv.width = cv.height = 0;
+  if (R.nextCv?.c) R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; R.readySec?.clear(); cv.width = cv.height = 0;
   hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; wait(''); flow.replaceChildren(); library(true);
   if (location.hash === '#reading') history.back();
   if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon(); if (phoneSync()) setTimeout(pushAll, 1500);
@@ -768,34 +778,62 @@ function buildFnMap(blocks) {
   }
   return m;
 }
-async function loadSec(k, at) {
-  const run = ++secRun, id = R.id, slow = setTimeout(() => wait('Laying out pages…'), 120);
-  let s; try { s = await R.x.section(k); } finally { clearTimeout(slow); }
-  if (run !== secRun || R.id !== id) return;
-  urls.splice(0).forEach((u) => URL.revokeObjectURL(u)); R.k = k; R.sec = s; R.spans = []; R.figs = []; R.fnMap = buildFnMap(s.blocks);
+function buildSecDom(s) {
+  const frag = document.createDocumentFragment(), spans = [], figs = [], fnMap = buildFnMap(s.blocks);
   let first = true;
-  flow.replaceChildren(...s.blocks.map((b) => {
-    if (b.src) { const f = h('figure', {}, h('img', { alt: b.alt || '', src: b.src, onload: () => { clearTimeout(rT); rT = setTimeout(relayout, 120); } })); f._pos = [b.p, b.o, 0]; f._b = b; R.spans.push(f); return f; }
+  for (const b of s.blocks) {
+    if (b.src) { const f = h('figure', {}, h('img', { alt: b.alt || '', src: b.src, onload: () => { clearTimeout(rT); rT = setTimeout(relayout, 120); } })); f._pos = [b.p, b.o, 0]; f._b = b; spans.push(f); frag.append(f); continue; }
     if (b.fig) {
       const w = b.x1 - b.x0, ht = b.y1 - b.y0, im = h('img', { alt: 'Figure from page ' + b.p, width: Math.round(w * 2), height: Math.round(ht * 2) }); im.style.aspectRatio = `${w}/${ht}`; im.style.height = 'auto'; im.style.width = `min(100%, calc((var(--ph) - 60px) * ${w / ht}))`;
-      const f = h('figure', {}, im); f._pos = [b.p, b.o, 0]; f._b = b; R.spans.push(f); R.figs.push(f); return f;
+      const f = h('figure', {}, im); f._pos = [b.p, b.o, 0]; f._b = b; spans.push(f); figs.push(f); frag.append(f); continue;
     }
     const tag = b.type === 'li' ? 'div' : b.type === 'sm' ? 'p' : b.type, e = h(tag, { class: b.type === 'li' ? 'li' : b.type === 'sm' ? 'sm' : first ? 'first' : '' }); first = false;
     for (const r of b.runs) {
       const sp = h('span', {}, r.t); sp._t = r.t; sp._pos = [r.p, r.o, r.t.length];
       if (r.links?.length) sp._links = r.links;
-      R.spans.push(sp); e.append(sp);
+      spans.push(sp); e.append(sp);
     }
-    return e;
-  }));
-  if (!s.blocks.length) flow.append(h('p', { class: 'first dim' }, 'These pages are blank.'));
+    frag.append(e);
+  }
+  if (!s.blocks.length) frag.append(h('p', { class: 'first dim' }, 'These pages are blank.'));
+  return { sec: s, frag, spans, figs, fnMap };
+}
+function prepSec(k, run, id) {
+  if (!R.x || k < 0 || k >= R.x.count || R.readySec?.has(k)) return;
+  const goPrep = async () => {
+    if (run !== secRun || R.id !== id || !R.x || R.readySec?.has(k)) return;
+    try {
+      const s = await R.x.section(k);
+      if (run !== secRun || R.id !== id || !R.readySec) return;
+      R.readySec.set(k, buildSecDom(s));
+      for (const j of R.readySec.keys()) if (Math.abs(j - R.k) > 1) R.readySec.delete(j);
+    } catch { /* next time */ }
+  };
+  typeof requestIdleCallback === 'function' ? requestIdleCallback(goPrep, { timeout: 300 }) : setTimeout(goPrep, 20);
+}
+async function loadSec(k, at) {
+  const run = ++secRun, id = R.id, opening = R.k < 0;
+  let built = R.readySec?.get(k);
+  if (built) R.readySec.delete(k);
+  else {
+    const slow = setTimeout(() => wait('Laying out pages…'), 120);
+    let s; try { s = await R.x.section(k); } finally { clearTimeout(slow); }
+    if (run !== secRun || R.id !== id) return;
+    built = buildSecDom(s);
+  }
+  urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  R.k = k; R.sec = built.sec; R.spans = built.spans; R.figs = built.figs; R.fnMap = built.fnMap;
+  flow.replaceChildren(built.frag);
   paintMarks();
   const fSpec = `${P.size}px ${FONTS[P.font]}`;
   if (!loadedFonts.has(fSpec)) { await document.fonts.load(fSpec).catch(() => {}); loadedFonts.add(fSpec); }
   measure(); wait('');
   if (at === 'end') turnTo(R.pages - 1, false); else if (at === 'start') turnTo(0, false);
   saveBookSnap(true);
-  figures(run); setTimeout(() => { if (run === secRun && R.x && k + 1 < R.x.count && Date.now() >= turningUntil) R.x.section(k + 1).catch(() => {}); }, 180);
+  figures(run);
+  // Prepare next section (and previous on >4 GB devices) off-screen in idle slices so section-edge turns only swap
+  // a moment later, so it never competes with the page being opened
+  setTimeout(() => { prepSec(k + 1, run, id); if (!SMALL && k > 0) prepSec(k - 1, run, id); }, opening ? 350 : 0);
 }
 function measure() {
   const W = book.clientWidth, H = book.clientHeight; if (!W) return; const two = W > 900 && W > H, m = P.m + (two ? 24 : Math.max(0, (W - 720) / 2));
@@ -1034,7 +1072,7 @@ async function scanPages(from, to) {
   Native.awake(true); try {
     for (let p = from; p <= to; p++) {
       if (scanning !== job || R.id !== id) break; if (all[p] || (await x.raw(p)).rows.length) continue; toast(to > from ? `Reading page ${p} of ${to}…` : 'Reading this page…');
-      const rows = await O.scan(await pdf.getPage(p)); if (R.id !== id) break; tried++; if (rows.length) { all[p] = rows; x.setScan(p, rows); n++; } if (n % 5 === 4) await S.putFile('ocr:' + id, all);
+      const rows = await O.scan(await pdf.getPage(p)); if (R.id !== id) break; tried++; if (rows.length) { all[p] = rows; x.setScan(p, rows); R.readySec?.clear(); n++; } if (n % 5 === 4) await S.putFile('ocr:' + id, all);
     }
   } catch (e) { console.warn(e); if (R.id === id) toast('The words on this page could not be read'); tried = -1; }
   await S.putFile('ocr:' + id, all); if (scanning === job) { scanning = null; O.stop(); if (!R.speak && !importing) Native.awake(false); }
@@ -1147,7 +1185,7 @@ function findSheet() {
 const GB = +Cloud.deviceInfo().ram || 6, SMALL = GB < 4.6, PIXELS = SMALL ? 8e6 : 12e6; let turned = 0;
 const sharp = (w, dpr, v) => Math.min(w * dpr / v.width, Math.sqrt(PIXELS / (v.width * v.height)));
 function lean(all) { // lets go of what can be made again: fonts and pictures of pages gone by, the page made ready ahead
-  if (!R.pdf || R.x?.epub || (!all && Date.now() < turningUntil)) return; R.x.trim(R.pos.p, all ? 1 : SMALL ? 5 : 10); if (all && R.nextCv) { R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; } if (!scanning) Promise.resolve().then(() => R.pdf?.cleanup()).catch(() => { /* a page is being drawn: next time */ });
+  if (!R.pdf || R.x?.epub || (!all && Date.now() < turningUntil)) return; R.x.trim(R.pos.p, all ? 1 : SMALL ? 5 : 10); if (all) { R.readySec?.clear(); if (R.nextCv) { R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; } } if (!scanning) Promise.resolve().then(() => R.pdf?.cleanup()).catch(() => { /* a page is being drawn: next time */ });
 }
 window.__trim = () => lean(true);
 const orig = $('#orig'), stage = $('#stage'), cv = stage.querySelector('canvas'), svg = stage.querySelector('svg'); let rTask = null, pgRun = 0, preT = 0;

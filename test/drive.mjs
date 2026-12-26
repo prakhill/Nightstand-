@@ -391,6 +391,8 @@ async speed() { // generous limits to catch big regressions without flaking on a
   await a.waitForFunction(() => !document.querySelector('#rd').hidden && document.querySelector('#wait').hidden && document.querySelector('#flow').textContent.includes('Working capital'));
   const reopenMs = performance.now() - t0;
   check('relaunch straight back into last open book is fast', reopenMs < 3000, `reopen=${Math.round(reopenMs)}ms`);
+  // tapping and turning while the saved page is shown and the book still loads must do no harm
+  await a.waitForFunction(() => __ns.R.sec); await a.waitForTimeout(900); const hasty = await a.evaluate(async () => { const id = __ns.R.id, was = { ...__ns.R.pos }; __back(); while (__ns.R.id) __back(); await new Promise((r) => setTimeout(r, 300)); const p = __ns.openBook(id); let bad = ''; for (let i = 0; i < 3; i++) { try { await __ns.turn(1); } catch (e) { bad = String(e); } await new Promise((r) => setTimeout(r, 15)); } await p; await new Promise((r) => setTimeout(r, 600)); return { bad, id: __ns.R.id === id, sec: !!__ns.R.sec, p: __ns.R.pos.p, was: was.p, text: document.querySelector('#flow').textContent.length > 100 }; }); check('turning before the book is ready does no harm', !hasty.bad && hasty.id && hasty.sec && hasty.text && hasty.p >= hasty.was && hasty.p <= hasty.was + 2, JSON.stringify(hasty));
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });
