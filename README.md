@@ -1,8 +1,32 @@
 # Nightstand
-A Kindle-style PDF reader for Android. Reads PDFs from any app in Android's file picker (Google Drive, OneDrive, phone storage) and saves highlights, underlines, notes and drawings into the same PDF.
+A Kindle-style reader for Android. It opens PDF, EPUB and text files, and Word, Google Docs, slides and sheets as PDFs. Files come from Google Drive or the phone. Highlights, underlines, notes and drawings are saved inside the same PDF or EPUB.
 
-- `assets/www`: the reader. `src`: the Android shell with file access.
-- Every push to `main` builds an APK and puts it under **Releases**.
-- The signing key is kept in the repository's Actions secrets, never in the code.
-- Dictionary: WordNet 3.0, Princeton University (`assets/www/dict/license.txt`). PDF engine: PDF.js (Apache-2.0). PDF writer: pdf-lib (MIT). Fonts: SIL Open Font License.
-- Before each save, the previous version of the PDF is kept in the app's private storage.
+Your place, bookmarks, notes, shelves and reading days are the same on every device. They travel in one private file in your own Google Drive. There is no server.
+
+## One-time Google setup (about 10 minutes, free)
+Google only lets an app into your Drive after you register it. Do this in the Google account that owns the Drive.
+
+1. Open [console.cloud.google.com](https://console.cloud.google.com) and create a project called `Nightstand`.
+2. Open **APIs & Services > Library**, find **Google Drive API** and press **Enable**.
+3. Open **Google Auth Platform** and press **Get started**. App name `Nightstand`, your own email, audience **External**.
+4. Under **Audience**, press **Publish app**. If you leave it in "Testing", Google ends your sign-in every 7 days.
+5. Under **Clients**, press **Create client** and choose **Android**:
+   - Package name: `in.prateek.nightstand`
+   - SHA-1: `0F:BA:94:3E:18:17:68:38:7C:37:4E:47:7D:8C:06:56:B3:5E:72:02`
+6. Wait a few minutes. In the app press **Connect Drive**. Google says it has not verified the app, because it is your own: choose **Advanced**, then continue, and tick every box.
+
+For the website, also create a client of type **Web application**. Use the site's address without the path under *JavaScript origins* and the full address, ending in `/`, under *Redirect URIs*. Put its client ID in `assets/www/config.js`, or paste it on the site.
+
+## How it is built
+- `assets/www`: the reader. `src`: the Android shell (files, Google sign-in, reading aloud).
+- `cloud.js`: how devices are kept in step. For each thing the newest change wins, and a deletion counts as a change.
+- Every push to `main` runs `test/drive.mjs` (Chrome with a pretend Google Drive) and `test/phone.py` (a virtual phone). Only if both pass, a new APK appears under **Releases**.
+- The app is always signed with the same key, kept in the repository's Actions secrets `SIGNING_KEY` and `SIGNING_PASSWORD`. Without that key, updates cannot be installed over the app.
+
+## Limits
+- Reading scans works for English print.
+- EPUB books with copy protection do not open.
+- Google can turn a document into a PDF only up to 10 MB.
+- Notes on text, read-only, signed and password-protected files stay in the library file, not in the document.
+
+Dictionary: WordNet 3.0, Princeton University (`assets/www/dict/license.txt`). PDF engine: PDF.js (Apache-2.0). PDF writer: pdf-lib (MIT). Scans: Tesseract.js (Apache-2.0). Fonts: SIL Open Font License.

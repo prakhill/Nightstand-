@@ -1,2 +1,6 @@
 out/
 *.jks
+build/
+.gradle/
+local.properties
+node_modules/

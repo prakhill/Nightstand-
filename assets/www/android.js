@@ -2,13 +2,14 @@
 let n = 0; const wait = new Map();
 window.__cb = (id, v) => { const p = wait.get(id); if (!p) return; wait.delete(id); v && v.err ? p[1]({ code: v.err }) : p[0](v); };
 const ask = (f) => new Promise((ok, no) => { const id = 'c' + ++n; wait.set(id, [ok, no]); f(id); });
+export const ask2 = ask;
 const pick = (folder) => ask((c) => Native.pick(c, folder));
 const list = (tree) => ask((c) => Native.list(c, tree));
 const info = (uri) => ask((c) => Native.info(c, uri));
 async function read(uri) {
   const r = await fetch('/_file?u=' + encodeURIComponent(uri)).catch(() => null);
   if (!r?.ok) throw { code: r?.headers.get('X-Err') || 'read' };
-  return { blob: new Blob([await r.arrayBuffer()], { type: 'application/pdf' }), sha: r.headers.get('X-Sha') };
+  return { blob: new Blob([await r.arrayBuffer()], { type: r.headers.get('Content-Type') || '' }), sha: r.headers.get('X-Sha') };
 }
 async function write(uri, blob, known) {
   const key = 'w' + Date.now() + Math.random(), STEP = 393216, a = new Uint8Array(await blob.arrayBuffer());

@@ -6,16 +6,19 @@ const ends = (t) => /[.!?:;…]["”’')\]]*$/.test(t);
 const bullet = (t) => /^([•●▪■◦‣⁃∙○*–—-]\s|\(?(\d{1,2}|[a-zA-Z]|[ivx]{1,4})[.)]\s)/.test(t);
 
 export class Extractor {
-  constructor(pdf, lib) { this.pdf = pdf; this.lib = lib; this.rawC = new Map(); this.secC = new Map(); this.N = pdf.numPages; }
+  constructor(pdf, lib) { this.pdf = pdf; this.lib = lib; this.rawC = new Map(); this.secC = new Map(); this.scans = new Map(); this.N = pdf.numPages; }
   secOf(p) { return Math.floor((p - 1) / SEC); }
   get count() { return Math.ceil(this.N / SEC); }
 
+  // words found on a scanned page
+  setScan(n, rows) { this.scans.set(n, rows); this.rawC.delete(n); this.secC.delete(this.secOf(n)); }
   raw(n) {
     if (!this.rawC.has(n)) this.rawC.set(n, this._raw(n).catch((e) => { this.rawC.delete(n); throw e; }));
     return this.rawC.get(n);
   }
   async _raw(n) {
     const page = await this.pdf.getPage(n), vp = page.getViewport({ scale: 1 });
+    const sc = this.scans.get(n); if (sc) { let o = 0; for (const r of sc) { r.o = o; o += r.t.length + 1; } const b = sc.filter((r) => r.t.length > 12), l = b.length ? [pct(b.map((r) => r.x0), .1), pct(b.map((r) => r.x1), .85)] : [vp.width * .1, vp.width * .9]; return { n, W: vp.width, H: vp.height, rows: sc, text: sc.map((r) => r.t).join(' '), two: false, lim: { L: l, R: l, F: l }, scan: true }; }
     const tc = await page.getTextContent();
     const W = vp.width, H = vp.height, segs = [];
     let s = null, pend = false;
@@ -94,7 +97,7 @@ export class Extractor {
       const font = modeOf(keep.map((r) => [r.font, r.t.length]));
       const gaps = []; for (let i = 1; i < keep.length; i++) { const d = keep[i].y - keep[i - 1].y; if (keep[i].g === keep[i - 1].g && d > 2 && Math.abs(keep[i].size - body) < 1) gaps.push(d); }
       const lead = Math.min(pct(gaps, .4) || body * 1.3, body * 2.4);
-      const seq = await this.figures(p, keep);
+      const seq = p.scan ? keep : await this.figures(p, keep);
       for (let i = 0; i < seq.length; i++) {
         const r = seq[i];
         if (r.fig) { flush(); blocks.push(r); prev = null; continue; }
@@ -123,7 +126,7 @@ export class Extractor {
         prev = { ...r, page: p.n };
       }
     }
-    flush();
+    flush(); for (const p of pages) p.thumb = null; // the small pictures of the pages are no longer needed
     return { k, a, b, blocks, chars: all.reduce((s, r) => s + r.t.length, 0) / pages.length };
   }
 

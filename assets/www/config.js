@@ -1,2 +1,3 @@
-// Google OAuth client ID of the website (public by design; it only works from this site's address).
-export const CLIENT_ID = '';
+// The website's Google client ID: public by design, it only works from the site's address. The Android app needs none.
+// A key typed on the website is used when this is empty.
+export const WEB_ID = '';

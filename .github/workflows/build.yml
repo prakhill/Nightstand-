@@ -1,35 +1,38 @@
 name: Build APK
-on: { push: { branches: [main] }, workflow_dispatch: {} }
+on: { push: { branches: [main] }, pull_request: {}, workflow_dispatch: {} }
 permissions: { contents: write }
+concurrency: { group: 'build-${{ github.ref }}', cancel-in-progress: false }
 jobs:
+  drive: # the reader in Chrome against a pretend Google Drive
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: mkdir /tmp/n && cd /tmp/n && npm init -y >/dev/null && npm i --silent --ignore-scripts playwright-core@1
+      - run: NODE_MODULES_AT=/tmp/n node test/drive.mjs
   apk:
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
         with: { distribution: temurin, java-version: '17' }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.11.1' }
       - name: Build
         env: { SIGNING_KEY: '${{ secrets.SIGNING_KEY }}', SIGNING_PASSWORD: '${{ secrets.SIGNING_PASSWORD }}' }
         run: |
-          export SIGNING_FILE="$RUNNER_TEMP/key.jks"
-          if [ -n "$SIGNING_KEY" ]; then echo "$SIGNING_KEY" | base64 -d > "$SIGNING_FILE"
-          else # no permanent key yet: a throwaway one, so updates need an uninstall first
-            export SIGNING_PASSWORD=$(openssl rand -hex 20)
-            keytool -genkeypair -keystore "$SIGNING_FILE" -storepass "$SIGNING_PASSWORD" -alias app -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=Nightstand test"
-          fi
-          ./build.sh ${{ github.run_number }}
-      - run: gh release create "v1.${{ github.run_number }}" out/Nightstand.apk --title "Nightstand 1.${{ github.run_number }}" --notes "Download Nightstand.apk on your phone and open it to install."
-        env: { GH_TOKEN: '${{ github.token }}' }
+          # always the same key: with another one, phones refuse the update and Google refuses the sign-in
+          [ -n "$SIGNING_KEY" ] && [ -n "$SIGNING_PASSWORD" ] || { echo "::error::Add the secrets SIGNING_KEY and SIGNING_PASSWORD"; exit 1; }
+          export SIGNING_FILE="$RUNNER_TEMP/key.p12"; echo "$SIGNING_KEY" | base64 -d > "$SIGNING_FILE"
+          gradle --no-daemon -q assembleRelease -Prun=${{ github.run_number }}; rm "$SIGNING_FILE"
+          mkdir -p out && cp build/outputs/apk/release/*-release.apk out/Nightstand.apk
+          "$(ls -d $ANDROID_HOME/build-tools/*[0-9] | sort -V | tail -1)/apksigner" verify --print-certs out/Nightstand.apk | tee /tmp/cert.txt
+          grep -q 0fba943e181768387c374e477d8c0656b35e7202 /tmp/cert.txt || { echo "::error::Signed with the wrong key"; exit 1; }
       - uses: actions/upload-artifact@v4
         with: { name: apk, path: out/Nightstand.apk }
-  site:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: |
-          cd assets/www && sed -i "s/nightstand-VERSION/nightstand-${{ github.run_number }}/" sw.js && touch .nojekyll
-          git init -q -b gh-pages && git add -A && git -c user.name=ci -c user.email=ci@localhost commit -qm "Website ${{ github.run_number }}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" gh-pages
   phone:
     needs: apk
     runs-on: ubuntu-latest
@@ -56,3 +59,21 @@ jobs:
         run: |
           mkdir -p shots && cd shots && git init -q -b test-results && git add -A && git -c user.name=ci -c user.email=ci@localhost commit -qm "Run ${{ github.run_number }}" --allow-empty
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" test-results
+  release: # only what passed both tests reaches your phone
+    needs: [drive, phone]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: out }
+      - run: gh release create "v1.${{ github.run_number }}" out/Nightstand.apk --title "Nightstand 1.${{ github.run_number }}" --notes "Download Nightstand.apk on your phone and open it to install."
+        env: { GH_TOKEN: '${{ github.token }}' }
+  site:
+    needs: [drive, phone]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          cd assets/www && sed -i "s/nightstand-VERSION/nightstand-${{ github.run_number }}/" sw.js && touch .nojekyll
+          git init -q -b gh-pages && git add -A && git -c user.name=ci -c user.email=ci@localhost commit -qm "Website ${{ github.run_number }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" gh-pages

@@ -9,17 +9,18 @@ export function rects(raw, m) {
   return out;
 }
 const mine = 'NightstandMarks';
-const latin = async (b) => new TextDecoder('latin1').decode(await b.arrayBuffer());
+// looks through the bytes a few MB at a time, so a big PDF is never turned into one huge string
+const has = async (b, re) => { const STEP = 4 << 20; for (let i = 0; i < b.size; i += STEP) if (re.test(new TextDecoder('latin1').decode(await b.slice(i, i + STEP + 64).arrayBuffer()))) return true; return false; };
 // takes this app's marks out of a PDF: returns the clean file plus the marks saved inside it
 export async function strip(blob) {
-  if (!(await latin(blob)).includes(mine)) return { blob, marks: null };
+  if (!await has(blob, /NightstandMarks/)) return { blob, marks: null };
   const { PDFDocument, PDFName, PDFArray, PDFDict } = await load(), doc = await PDFDocument.load(await blob.arrayBuffer(), { updateMetadata: false }), k = PDFName.of(mine), v = doc.catalog.lookup(k);
   let marks = null; try { marks = JSON.parse(v.decodeText()); } catch { marks = null; } doc.catalog.delete(k);
   for (const p of doc.getPages()) { const a = p.node.lookupMaybe(PDFName.of('Annots'), PDFArray); if (!a) continue; for (let i = a.size() - 1; i >= 0; i--) { const d = a.lookup(i); if (d instanceof PDFDict && String(d.lookup(PDFName.of('NM'))?.decodeText?.() || '').startsWith('ns-')) { const ap = d.lookup(PDFName.of('AP')), f = ap?.get?.(PDFName.of('N')), ref = a.get(i); if (f?.tag) doc.context.delete(f); if (ref?.tag) doc.context.delete(ref); a.remove(i); } } }
   return { blob: new Blob([await doc.save({ useObjectStreams: false })], { type: 'application/pdf' }), marks };
 }
 export async function annotated(blob, pdf, x, marks, keep) {
-  if (/\/ByteRange\s*\[/.test(await latin(blob))) throw { code: 'signed' };
+  if (await has(blob, /\/ByteRange\s*\[/)) throw { code: 'signed' };
   const { PDFDocument, PDFName, PDFHexString } = await load(), doc = await PDFDocument.load(await blob.arrayBuffer(), { updateMetadata: false }).catch(() => { throw { code: 'locked' }; }), c = doc.context, f = (v) => +v.toFixed(2); let num = 0; doc.catalog.set(PDFName.of(mine), PDFHexString.fromText(JSON.stringify(keep)));
   const add = async (n, dict, ops, box, gs) => {
     const ap = c.register(c.stream(ops, { Type: 'XObject', Subtype: 'Form', BBox: box, Resources: { ExtGState: { G: gs } } }));

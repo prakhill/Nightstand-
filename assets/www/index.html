@@ -32,18 +32,23 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 .cv img{width:100%;height:100%;object-fit:cover}.cv span{padding:12px;font:650 15px/1.25 Literata,serif;align-self:center;text-align:center;overflow:hidden;overflow-wrap:anywhere}
 #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:22px 16px;margin-top:22px}
 .bk{position:relative}.bk .open{display:block;width:100%;text-align:left}.bk b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-weight:400;font-size:14px;line-height:1.3;margin-top:8px;overflow-wrap:anywhere}.bk .ft{display:flex;align-items:center;font-size:13px;color:var(--dim)}.bk .ft span{flex:1;line-height:1.25}.bk .ic{margin-right:-12px}
+#sync{min-height:28px;text-align:left;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:4px}
+#tools{display:flex;gap:10px;margin-top:20px}#tools input,#tools select{min-height:44px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:0 12px;font:inherit;font-size:16px}#tools input{flex:1}#tools select{flex:none}#shelves{margin-top:12px}#shelves .chip:not(.on){background:var(--card)}#feed{margin-top:34px}#feed h2{font:650 20px/1.2 Literata,serif;margin:0 0 4px}
 #empty{text-align:center;padding-top:7vh}#empty svg{width:min(62vw,250px);height:auto}#empty h2{font:650 26px/1.2 Literata,serif;margin:22px 0 6px}#empty p{margin:0 auto 22px;max-width:32ch;color:var(--dim)}
 #add{position:fixed;right:18px;bottom:22px;box-shadow:0 4px 14px #0005;z-index:2}
 </style>
 <main id="lib">
-  <div class="row"><svg viewBox="18 18 72 72" width="40" height="40" style="border-radius:11px;flex:none" aria-hidden="true"><path d="M0 0h108v108H0z" fill="#14202e"/><path d="M54,74C47,67.500 38,65 29,66.500V50C38,48.500 47,51 54,57.500C61,51 70,48.500 79,50V66.500C70,65 61,67.500 54,74z" fill="#f3ead8"/><path d="M54,33.500a5.500,5.500 0 1,0 0.010,0z" fill="#f0b95a"/></svg><h1 class="grow">Library</h1><span id="sync" class="dim" role="status"></span><button class="ic" id="libAa" aria-label="Display settings"></button></div>
+  <div class="row"><svg viewBox="18 18 72 72" width="40" height="40" style="border-radius:11px;flex:none" aria-hidden="true"><path d="M0 0h108v108H0z" fill="#14202e"/><path d="M54,74C47,67.500 38,65 29,66.500V50C38,48.500 47,51 54,57.500C61,51 70,48.500 79,50V66.500C70,65 61,67.500 54,74z" fill="#f3ead8"/><path d="M54,33.500a5.500,5.500 0 1,0 0.010,0z" fill="#f0b95a"/></svg><div class="grow"><h1>Library</h1><button id="sync" class="dim"></button></div><button class="ic" id="libNotes" aria-label="Notes from every book"></button><button class="ic" id="libAa" aria-label="Display settings"></button></div>
   <button id="now" hidden></button>
+  <div id="tools" hidden><input type="search" id="find" placeholder="Search your library" aria-label="Search your library"><select id="sort" aria-label="Sort by"><option value="opened">Last read</option><option value="title">Title</option><option value="added">Newest</option><option value="left">Progress</option></select></div>
+  <div id="shelves" class="wrap" hidden></div>
   <div id="grid"></div>
+  <div id="feed" hidden></div>
   <div id="empty" hidden>
     <svg viewBox="0 0 250 170" aria-hidden="true"><path d="M20 150h210" stroke="var(--ink)" stroke-width="3" stroke-linecap="round"/><path d="M125 48C100 32 66 30 38 38v92c28-8 62-6 87 10 25-16 59-18 87-10V38c-28-8-62-6-87 10z" fill="var(--card)" stroke="var(--ink)" stroke-width="3" stroke-linejoin="round"/><path d="M125 48v92" stroke="var(--ink)" stroke-width="3"/><g stroke="var(--dim)" stroke-width="2.5" stroke-linecap="round"><path d="M54 58c18-3 36-1 54 5M54 74c18-3 36-1 54 5M54 106c14-2 28-1 40 3M142 63c18-6 36-8 54-5M142 95c18-6 36-8 54-5M142 111c12-4 24-6 34-6"/></g><path d="M54 90c18-3 36-1 54 5M142 79c18-6 36-8 54-5" stroke="#e8b93c" stroke-width="9" stroke-linecap="round" opacity=".75"/><path d="M182 32v34l8-7 8 8V33z" fill="var(--acc)"/></svg>
-    <h2>Open your first PDF</h2><p>From Google Drive, OneDrive or this phone. Your highlights and notes are saved inside the same PDF.</p>
+    <h2>Open your first book</h2><p>PDF, EPUB, Word, Google Docs and more, from Google Drive or this phone. Your highlights and notes are saved inside the same file.</p>
   </div>
-  <button class="btn" id="add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Open PDF</button>
+  <button class="btn" id="add"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Open</button>
 </main>
 
 <style>
@@ -86,7 +91,7 @@ mark{color:inherit;background:var(--h);border-radius:2px;padding:.08em 0;-webkit
   <div id="foot"><span id="fl"></span><span id="fr"></span></div>
   <div id="sel" hidden></div><div id="def" role="region" aria-label="Dictionary" hidden></div><div id="pens" hidden></div>
   <div id="top" class="chrome"></div>
-  <div id="bot" class="chrome"><div class="row" style="justify-content:space-between"><span id="bl"></span><span id="br" class="dim"></span></div><input type="range" id="scrub" min="1" aria-label="Go to page"><div class="seg" id="mode"><button data-m="book">Book view</button><button data-m="page">Original page</button></div></div>
+  <div id="bot" class="chrome"><div class="row" style="justify-content:space-between"><span id="bl"></span><span class="row"><span id="br" class="dim"></span><span id="listen" class="row" style="gap:4px"></span></span></div><input type="range" id="scrub" min="1" aria-label="Go to page"><div class="seg" id="mode"><button data-m="book">Book view</button><button data-m="page">Original page</button></div></div>
 </section>
 
 <style>
