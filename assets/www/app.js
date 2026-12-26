@@ -28,16 +28,21 @@ let tt; const toast = (m) => { $('#toast').textContent = m; $('#toast').hidden =
 const FONTS = { Literata: 'Literata,serif', Merriweather: 'Merriweather,serif', Lora: 'Lora,serif', Atkinson: '"Atkinson Hyperlegible",sans-serif', System: 'system-ui,sans-serif' };
 const PAPERS = { paper: ['Paper', '#eceae4', '#1d1c1a'], white: ['White', '#fff', '#141414'], sepia: ['Sepia', '#f1e4c8', '#46351f'], night: ['Night', '#1b1c1e', '#c9c6bf'], black: ['Black', '#000', '#b3b0a9'], kindle: ['Kindle', '#dddcd6', '#1c1c1c'], ink: ['E-ink', '#fff', '#000'] };
 // no movement at all: asked for in Android, or an ink screen, where every step of an animation leaves a smear
-const stillScreen = () => P.paper === 'ink' || matchMedia('(prefers-reduced-motion:reduce)').matches;
+const stillScreen = () => root.dataset.paper === 'ink' || matchMedia('(prefers-reduced-motion:reduce)').matches;
 const smallScreen = Math.min(innerWidth, innerHeight) < 500;
 let P = { paper: matchMedia('(prefers-color-scheme:dark)').matches ? 'night' : 'paper', font: 'Literata', size: smallScreen ? 18 : 19, lh: 1.6, m: smallScreen ? 20 : 26, just: true, dim: 0, warm: 0, turn: 'paper', haptic: true };
 const hapticTick = () => { if (P.haptic && !stillScreen()) try { navigator.vibrate?.(8); } catch { /* fine */ } };
 try { P = { ...P, ...JSON.parse(localStorage.getItem('ns-display') || '{}') }; } catch { /* defaults */ }
+// The page colours belong to the page: in a book the chosen one, in the library the normal look (dark stays dark, so nothing glares at night)
+let tinted = '';
+function tint() {
+  const dark = P.paper === 'night' || P.paper === 'black', now = (!$('#rd').hidden && !$('#lib').classList.contains('stay')) || dark ? P.paper : 'paper'; if (now === tinted) return; tinted = root.dataset.paper = now;
+  const c = PAPERS[now][1]; Native.bars(c.length === 4 ? '#' + [...c.slice(1)].map((x) => x + x).join('') : c, dark);
+}
 function display(save) {
-  root.dataset.paper = P.paper; const s = root.style;
+  tint(); const s = root.style;
   s.setProperty('--fs', P.size + 'px'); s.setProperty('--lh', P.lh); s.setProperty('--ff', FONTS[P.font]); s.setProperty('--m', P.m + 'px');
   $('#flow').classList.toggle('just', P.just); $('#dark').style.opacity = P.dim * .7; $('#warm').style.opacity = P.warm * .55;
-  Native.bars(PAPERS[P.paper][1].length === 4 ? '#' + [...PAPERS[P.paper][1].slice(1)].map((c) => c + c).join('') : PAPERS[P.paper][1], P.paper === 'night' || P.paper === 'black');
   if (save) try { localStorage.setItem('ns-display', JSON.stringify(P)); } catch { /* not kept */ }
 }
 window.__insets = (t, r, b, l) => {
@@ -85,7 +90,7 @@ function aaSheet() {
   const lab = (t) => h('div', { class: 'lab' }, t), size = h('b', { style: 'min-width:3em;text-align:center' }, P.size + '');
   const step = (d) => { P.size = Math.max(13, Math.min(38, P.size + d)); size.textContent = P.size; upd('size', P.size, true); };
   const range = (k, l) => h('input', { type: 'range', min: 0, max: 1, step: .02, value: P[k], 'aria-label': l, oninput: (e) => upd(k, +e.target.value) });
-  sheet('Display', lab('Page colour'),
+  sheet('Display', lab('Page colour while reading'),
     h('div', { class: 'sw' }, ...Object.entries(PAPERS).map(([k, [l, b, c]]) => h('button', { class: P.paper === k ? 'on' : '', style: `background:${b};color:${c}`, onclick: (e) => { [...e.target.parentNode.children].forEach((x) => x.classList.toggle('on', x === e.target)); upd('paper', k); } }, l))),
     h('p', { class: 'dim', style: 'margin:8px 0 0;font-size:13px' }, 'Kindle looks like an e-reader on any screen. E-ink is for real ink screens: black on white, nothing moves.'),
     lab('Dim the screen'), range('dim', 'Dim'), lab('Warm light'), range('warm', 'Warmth'),
@@ -215,7 +220,7 @@ const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 function reading() { // minutes today and days in a row, over all devices
   const sum = {}; for (const m of Object.values(Cloud.days())) for (const [k, n] of Object.entries(m)) sum[k] = (sum[k] || 0) + n; const d = new Date(); let row = 0; if (!sum[day(d)]) d.setDate(d.getDate() - 1); while (sum[day(d)]) { row++; d.setDate(d.getDate() - 1); } return { today: sum[day()] || 0, row };
 }
-const LV = { sort: 'opened', kind: '', shelf: '', topic: '', q: '', view: 'covers' }; try { Object.assign(LV, JSON.parse(localStorage.getItem('ns-view') || '{}'), { q: '' }); } catch { /* defaults */ }
+const LV = { sort: 'opened', kind: '', shelf: '', topic: '', q: '', view: 'shelf' }; try { Object.assign(LV, JSON.parse(localStorage.getItem('ns-view') || '{}'), { q: '' }); } catch { /* defaults */ }
 const setLV = (k, v) => { if (k === 'kind' && LV.kind !== v) { LV.shelf = ''; LV.topic = ''; } if (k === 'shelf' && LV.shelf !== v) LV.topic = ''; LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, kind: LV.kind, shelf: LV.shelf, topic: LV.topic, view: LV.view })); library(true); };
 let feed = [], libSig = '', bookRev = 0, pendingOpen = null, snapLibT = 0, gridMore = null; // new files in your Drive folders, not opened yet
 const PAGE_TILES = 48;
@@ -972,7 +977,7 @@ function paintBookSnap(id, wantPos) {
   let d; try { d = JSON.parse(localStorage.getItem('ns-bsnap:' + id) || 'null'); } catch { return false; }
   if (!d || d.v !== 1 || d.id !== id || !d.blocks?.length) return false;
   if (wantPos && (wantPos.p !== d.pos?.p || Math.abs((wantPos.o || 0) - (d.pos?.o || 0)) > 50)) return false;
-  $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean');
+  $('#rd').hidden = false; $('#lib').hidden = true; tint(); $('#rd').classList.add('clean');
   getTurn().catch(() => {}); wait('');
   book.hidden = false; $('#orig').hidden = true;
   let first = true;
@@ -989,43 +994,36 @@ function paintBookSnap(id, wantPos) {
 
 let activeMorph = null;
 function stopMorph() { if (activeMorph) { const m = activeMorph; activeMorph = null; m(); } }
-function morphBook(fromEl, opening) {
+function morphBook(fromEl, opening) { // the cover swings open on its spine while the book grows to fill the screen; closing is the same, backwards
   stopMorph();
   if (!fromEl || stillScreen()) return;
-  const r = fromEl.getBoundingClientRect();
-  if (!r.width || !r.height) return;
-  const W = innerWidth || 1, H = innerHeight || 1;
-  const clone = document.createElement('div');
-  clone.className = 'book-morph';
-  clone.style.cssText = `left:0;top:0;width:${W}px;height:${H}px;`;
-  const inner = fromEl.cloneNode(true);
-  inner.style.cssText = 'width:100%;height:100%;border:0;box-shadow:none;';
-  clone.appendChild(inner);
-  document.body.appendChild(clone);
-  const sx = r.width / W, sy = r.height / H;
-  const smallT = `translate3d(${r.left}px,${r.top}px,0) scale(${sx},${sy})`;
-  const fullT = 'translate3d(0,0,0) scale(1,1)';
-  const frames = opening
-    ? [{ transform: smallT, opacity: 1 }, { transform: fullT, opacity: 0 }]
-    : [{ transform: fullT, opacity: 0.85 }, { transform: smallT, opacity: 0 }];
-  const dur = opening ? 320 : 260;
-  let anim = null;
-  const done = () => { if (activeMorph === done) activeMorph = null; try { anim?.cancel(); } catch {} clone.remove(); };
-  activeMorph = done;
-  if (typeof clone.animate === 'function') {
-    anim = clone.animate(frames, { duration: dur, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' });
-    anim.onfinish = done; anim.oncancel = done;
-  } else setTimeout(done, dur);
+  const r = fromEl.getBoundingClientRect(), W = innerWidth || 1, H = innerHeight || 1;
+  if (!r.width || !r.height || r.bottom < 0 || r.top > H) return;
+  const cover = h('div', { class: 'bm-cover' }, fromEl.cloneNode(true), h('i')), page = h('div', { class: 'bm-page', style: `background:${PAPERS[P.paper][1]}` }), wrap = h('div', { class: 'book-morph', 'aria-hidden': 'true' }, page, cover);
+  cover.firstChild.style.cssText = 'width:100%;height:100%;aspect-ratio:auto;margin:0;border:0;box-shadow:none'; cover.firstChild.querySelectorAll('img').forEach((x) => { x.style.animation = 'none'; }); cover.lastChild.style.background = PAPERS[P.paper][1];
+  wrap.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
+  document.body.append(wrap);
+  const big = `translate3d(${-r.left}px,${-r.top}px,0) scale(${W / r.width},${H / r.height})`, o = { duration: opening ? 560 : 440, direction: opening ? 'normal' : 'reverse', fill: 'both' };
+  const all = [
+    wrap.animate([{ transform: 'none', easing: 'cubic-bezier(.3,0,.2,1)' }, { transform: big, offset: .82 }, { transform: big }], o),
+    cover.animate([{ transform: 'rotateY(0)', easing: 'cubic-bezier(.35,0,.25,1)' }, { transform: 'rotateY(-155deg)', offset: .85 }, { transform: 'rotateY(-165deg)' }], o),
+    page.animate(opening ? [{ opacity: 1 }, { opacity: 1, offset: .82 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 1 }], o),
+  ];
+  // the shelf stays behind the book until its page covers the screen
+  const lib = $('#lib'), rd = $('#rd'), show = () => { if (lib.classList.contains('stay')) { lib.classList.remove('stay'); rd.classList.remove('wait'); tint(); } };
+  let showT = 0; if (opening) { lib.classList.add('stay'); rd.classList.add('wait'); showT = setTimeout(show, 455); }
+  const done = () => { if (activeMorph === done) activeMorph = null; clearTimeout(showT); show(); for (const a of all) { a.onfinish = null; a.cancel(); } wrap.remove(); };
+  activeMorph = done; all[0].onfinish = done;
 }
 
 async function openBook(id, at, silentSnap, fromEl) {
   if (R.id) return; if (swap.has(id)) { for (let i = 0; swap.has(id) && i < 300; i++) await sleep(50); return openBook(S.books.has(id) ? id : moved()[id], at); } // on its way into Drive this very moment
-  const b = S.books.get(id); if (!b) { if (bookSnapShown === id) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; } return; }
+  const b = S.books.get(id); if (!b) { if (bookSnapShown === id) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); } return; }
   if (fromEl) morphBook(fromEl, true);
   if (!bookSnapShown && !at && (b.mode || 'book') === 'book' && !saving.has(id)) paintBookSnap(id, b.pos);
   const keepSnap = (silentSnap || bookSnapShown === id) && bookSnapShown === id && !at && (b.mode || 'book') === 'book';
   Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, nextCv: null, readySec: new Map() });
-  $('#rd').hidden = false; $('#lib').hidden = true; $('#rd').classList.add('clean');
+  $('#rd').hidden = false; $('#lib').hidden = true; tint(); $('#rd').classList.add('clean');
   getTurn().catch(() => {});
   if (!keepSnap) { wait(saving.has(id) ? 'Finishing the last save…' : 'Opening…'); flow.replaceChildren(); $('#fl').textContent = $('#fr').textContent = ''; }
   bookSnapShown = null;
@@ -1048,7 +1046,7 @@ async function openBook(id, at, silentSnap, fromEl) {
 function closeBook() {
   if (!R.id) return; Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   if (R.nextCv?.c) R.nextCv.c.width = R.nextCv.c.height = 0; R.nextCv = null; R.readySec?.clear(); cv.width = cv.height = 0;
-  hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; wait(''); flow.replaceChildren(); library(true);
+  hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
   const backCv = document.querySelector(`#grid [data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
   if (backCv) morphBook(backCv, false);
   if (location.hash === '#reading') history.back();
@@ -1763,7 +1761,7 @@ S.boot().then(() => {
   if (location.hash) history.replaceState(null, '', location.pathname); Native.ready(); syncNow();
   if (pendingOpen && S.books.has(pendingOpen) && !R.id) { const id = pendingOpen; pendingOpen = null; openBook(id); }
   else if (bootWas && bootLast && S.books.has(bootLast) && !R.id) openBook(bootLast, null, true);
-  else if (bookSnapShown) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; library(true); }
+  else if (bookSnapShown) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); library(true); }
   // Warm PDF.js module & worker when idle so tapping a PDF is instant
   const warm = () => { if (!lib && !document.hidden && Date.now() >= turningUntil) engine().catch(() => {}); };
   typeof requestIdleCallback === 'function' ? requestIdleCallback(warm, { timeout: 1500 }) : setTimeout(warm, 700);

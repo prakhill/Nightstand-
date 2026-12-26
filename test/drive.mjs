@@ -716,7 +716,7 @@ look: async () => {
 
   // Close book and verify no morph layer left behind
   await a.evaluate(() => __back());
-  await a.waitForTimeout(350);
+  await a.waitForTimeout(650);
   check('close book leaves no morph layer behind', await a.evaluate(() => document.querySelectorAll('.book-morph').length === 0));
 
   // 2. Shelf view with 300 books + windowing + real covers checks
