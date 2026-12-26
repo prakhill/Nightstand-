@@ -9,13 +9,18 @@ export const stamp = (b) => Math.max(b.added || 0, b.posAt || 0, b.metaAt || 0);
 const PLACE = ['pos', 'pct', 'done', 'opened', 'posAt'], META = ['title', 'shelf', 'metaAt'], pickKeys = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 let known = null; const cache = async () => known ||= await S.getFile('library') || { books: {}, marks: {} };
 // what the file is: written once and then left alone, so devices do not keep correcting each other
-const fixed = (b, k) => k?.uri && k.pages ? pickKeys(k, ['uri', 'name', 'pages', 'size', 'added', 'mode']) : { uri: b.drive?.uri, name: b.drive?.title, pages: b.pages, size: b.size, added: b.added, mode: b.mode };
+const fixed = (b, k) => k?.uri && k.pages ? pickKeys(k, ['uri', 'name', 'pages', 'size', 'added', 'mode', 'web', 'site']) : { uri: b.drive?.uri, name: b.drive?.title, pages: b.pages, size: b.size, added: b.added, mode: b.mode, web: b.web, site: b.site };
 const pack = (b, k) => ({ ...fixed(b, k), added: Math.max(b.added || 0, k?.added || 0), ...(isDrive(b.drive?.uri) ? {} : { sha: b.drive?.sha }), ...pickKeys(b, PLACE), ...pickKeys(b, META) });
 export const days = () => ls('ns-days', {});
 export function addMinute(day) { const d = days(), m = d[device] ||= {}; m[day] = (m[day] || 0) + 1; put('ns-days', d); }
 
+// how long each book was read, per device, and when it was finished
+export const readLog = () => ls('ns-read', {});
+export function noteRead(id, f) { const l = readLog(), m = l[device] ||= {}; f(m[id] ||= { m: 0 }); put('ns-read', l); }
+export function moveRead(from, to) { const l = readLog(), m = l[device], x = m?.[from]; if (!x) return; const y = m[to] ||= { m: 0 }; m[to] = { ...x, ...y, m: x.m + y.m }; delete m[from]; put('ns-read', l); }
+
 function build() {
-  const o = { v: 1, books: {}, marks: {}, gone: Object.fromEntries(S.gone), days: days() }, dead = (k, at) => (S.gone.get(k) || 0) >= at;
+  const o = { v: 1, books: {}, marks: {}, gone: Object.fromEntries(S.gone), days: days(), read: readLog() }, dead = (k, at) => (S.gone.get(k) || 0) >= at;
   for (const [id, b] of Object.entries(known.books)) if (!S.books.has(id) && !dead('books/' + id, stamp(b))) o.books[id] = b; // seen on another device only
   for (const [id, m] of Object.entries(known.marks)) if (o.books[m.book] && !dead('marks/' + id, m.updated || 0)) o.marks[id] = m;
   for (const [id, b] of S.books) { const k = known.books[id], p = pack(b, k); if ((k?.posAt || 0) > (b.posAt || 0)) { for (const x of PLACE) delete p[x]; Object.assign(p, pickKeys(k, PLACE)); } o.books[id] = p; } // never send an older place than the one already shared
@@ -39,6 +44,7 @@ async function merge(r, reading) {
     const l = S.marks.get(id); if (!l || (l.updated || 0) < (m.updated || 0)) { await S.save0('marks', id, m, true); news++; }
   }
   if (r.days) { const d = days(); for (const [v, m] of Object.entries(r.days)) for (const [k, n] of Object.entries(m)) (d[v] ||= {})[k] = Math.max(d[v][k] || 0, n); put('ns-days', d); }
+  if (r.read) { const l = readLog(); for (const [v, m] of Object.entries(r.read)) if (v !== device || !l[v]) l[v] = m; put('ns-read', l); }
   const f = S.marks.get('cfg-folders'); if (r.folders && r.folders.at > (f?.updated || 0)) { await S.save0('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: [...(f?.folders || []).filter((x) => !isDrive(x.uri)), ...r.folders.list], updated: r.folders.at }, true); news++; }
   known.folders = r.folders || known.folders; return news;
 }

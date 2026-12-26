@@ -31,6 +31,24 @@ export async function withNotes(blob, keep) {
   parts.push(h.buffer, nm, body); dir.push(c.buffer, nm); at += 30 + nm.length + body.length; const size = dir.reduce((s, x) => s + x.byteLength, 0), e = new DataView(new ArrayBuffer(22)), n = [...z.files.keys()].filter((k) => k !== NOTE).length + 1;
   e.setUint32(0, EOCD, true); e.setUint16(8, n, true); e.setUint16(10, n, true); e.setUint32(12, size, true); e.setUint32(16, at, true); return new Blob([...parts, ...dir, e.buffer], { type: 'application/epub+zip' });
 }
+/** Makes a zip, nothing squeezed: [[name, text or bytes], ...] */
+export function zip(files) {
+  const parts = [], dir = []; let at = 0, size = 0; const E = new TextEncoder();
+  for (const [name, data] of files) {
+    const nm = E.encode(name), b = typeof data === 'string' ? E.encode(data) : data, sum = crc(b), h = new DataView(new ArrayBuffer(30)), c = new DataView(new ArrayBuffer(46));
+    h.setUint32(0, LOC, true); h.setUint16(4, 20, true); h.setUint16(6, 0x800, true); h.setUint16(12, 0x21, true); h.setUint32(14, sum, true); h.setUint32(18, b.length, true); h.setUint32(22, b.length, true); h.setUint16(26, nm.length, true);
+    c.setUint32(0, CEN, true); c.setUint16(4, 20, true); c.setUint16(6, 20, true); c.setUint16(8, 0x800, true); c.setUint16(14, 0x21, true); c.setUint32(16, sum, true); c.setUint32(20, b.length, true); c.setUint32(24, b.length, true); c.setUint16(28, nm.length, true); c.setUint32(42, at, true);
+    parts.push(h.buffer, nm, b); dir.push(c.buffer, nm); at += 30 + nm.length + b.length; size += 46 + nm.length;
+  }
+  const e = new DataView(new ArrayBuffer(22)); e.setUint32(0, EOCD, true); e.setUint16(8, files.length, true); e.setUint16(10, files.length, true); e.setUint32(12, size, true); e.setUint32(16, at, true); return new Blob([...parts, ...dir, e.buffer], { type: 'application/epub+zip' });
+}
+/** The books inside a zip, each unpacked only when its turn comes. Null when the zip is itself a book. */
+export async function booksIn(blob) {
+  const z = await unzip(blob); if (z.files.has('META-INF/container.xml')) return null; const MAX = 5e8;
+  return [...z.files.values()].filter((f) => !/(^|\/)(__MACOSX\/|\.)/.test(f.name) && /\.(pdf|epub|txt|md|zip)$/i.test(f.name)).slice(0, 2000).map((f) => ({ name: f.name.split('/').pop(), folder: f.name.split('/').at(-2) || '', size: f.size, load: async () => {
+    if (f.flag & 1) throw { code: 'zip' }; if (f.size > MAX) throw { code: 'big' }; const s = await z.start(f), b = blob.slice(s, s + f.packed); if (!f.how) return b; if (f.how !== 8) throw { code: 'notbook' };
+    const rd = b.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), out = []; let n = 0; for (;;) { const { done, value } = await rd.read(); if (done) break; if ((n += value.length) > MAX) { rd.cancel(); throw { code: 'big' }; } out.push(value); } return new Blob(out); } }));
+}
 export async function notesIn(blob) { try { const t = await (await unzip(blob)).text(NOTE); return t ? JSON.parse(t) : null; } catch { return null; } }
 
 /* ---- pages ---- */

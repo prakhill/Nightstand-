@@ -86,11 +86,13 @@ export async function write(uri, blob, known) {
 }
 export const create = (name, blob, parent, extra = {}, own) => send('POST', UP, { name, ...(parent ? { parents: [parent] } : {}), ...extra }, blob, blob.type || 'application/pdf', own);
 export async function copied(tag) { const r = await find(`appProperties has { key='nsCopy' and value='${esc(tag)}' } and trashed = false`); return r.files[0] ? meta(r.files[0]) : null; }
-// the app's own folder in Drive, for copies it makes
-export async function home() {
-  const r = await find(`name = 'Nightstand' and mimeType = '${FOLDER}' and 'root' in parents and trashed = false`, null, 'createdTime'); if (r.files[0]) return r.files[0].id;
-  return (await json(`${API}?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: 'Nightstand', mimeType: FOLDER }) })).id;
-}
+// the app's own folder in Drive, for copies it makes, with a folder in it for each shelf
+const folder = async (name, parent) => {
+  const r = await find(`name = '${esc(name)}' and mimeType = '${FOLDER}' and '${parent}' in parents and trashed = false`, null, 'createdTime'); if (r.files[0]) return r.files[0].id;
+  return (await json(`${API}?fields=id`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, mimeType: FOLDER, ...(parent === 'root' ? {} : { parents: [parent] }) }) })).id;
+};
+let making = Promise.resolve(); // one at a time, so two books never make the same folder twice
+export function home(shelf) { const p = making.then(async () => { const top = await folder('Nightstand', 'root'); return shelf ? folder(shelf, top) : top; }); making = p.catch(() => {}); return p; }
 // Docs, Word, slides, sheets: Drive makes a PDF, kept in the Nightstand folder so notes have somewhere to live. The original is never touched.
 export async function made(f) { const r = await find(`appProperties has { key='nsFrom' and value='${esc(f.id)}' } and trashed = false`); const m = r.files[0] && meta(r.files[0]); return m ? { ...m, old: m.mod < f.mod } : null; }
 export async function make(f) {

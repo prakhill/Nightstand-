@@ -26,7 +26,7 @@ def texts(want=None):
     return t
 A = 'in.prateek.nightstand/.MainActivity'
 print(adb('install', '-r', 'out/Nightstand.apk')); adb('push', 'test/one.pdf', '/sdcard/Download/one.pdf'); sh('am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/one.pdf')
-size = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]; x, y = size[0] // 2, size[1] // 2
+size = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]; x, y = size[0] * 3 // 10, size[1] // 2 # inside the left one of the two pages a tablet shows
 adb('logcat', '-c'); sh('am start -W -n ' + A); time.sleep(10); shot('library')
 tap('Open', exact=True); tap('This phone or another app'); time.sleep(3); shot('picker')
 check('pdf listed in Downloads', tap('one.pdf', 5, exact=True)); time.sleep(8); shot('book'); check('book text shown', 'Working capital' in texts())
@@ -38,10 +38,15 @@ d = pdf(); check('underline saved inside the PDF', b'NightstandMarks' in d and b
 tap('Continue reading'); time.sleep(5); sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(9); shot('after-kill'); check('returns to the book after being killed', 'Working capital' in texts('Working capital'))
 # home button straight after marking: saved without closing the book
 sh(f'input swipe {x} {y+260} {x} {y+260} 1000'); time.sleep(3); tap('Highlight Yellow'); sh('input keyevent 3'); time.sleep(8); d = pdf(); check('saved when leaving the app', d.count(b'/Highlight') >= 1 and b'/Underline' in d)
-sh('am start -n ' + A); time.sleep(3); sh(f'input tap {x} {y}'); time.sleep(2); shot('tap-mark'); check('tapping a mark opens it', tap('Done', 3, exact=True)); time.sleep(1); sh(f'input tap {x} {y+400}'); time.sleep(2); shot('menu'); check('menu opens', tap('Original page')); time.sleep(5); shot('original'); sh('input swipe 900 1200 200 1200 150'); time.sleep(4); shot('original-page-2'); tap('Page', 1)
+sh('am start -n ' + A); time.sleep(3); sh(f'input tap {x} {y}'); time.sleep(2); shot('tap-mark'); check('tapping a mark opens it', tap('Done', 3, exact=True)); time.sleep(1); sh(f'input tap {x} {y+400}'); time.sleep(2); shot('menu'); check('menu opens', tap('Original page')); time.sleep(5); shot('original'); sh(f'input stylus swipe {size[0]//2} {y} {size[0]//2+200} {y+60} 600'); time.sleep(2); shot('s-pen'); print('S Pen bar', 'Eraser' in texts()); tap('Stop drawing', 1); sh('input swipe 900 1000 200 1000 150'); time.sleep(4); shot('original-page-2'); tap('Page', 1)
 sh('settings put system accelerometer_rotation 0'); sh('settings put system user_rotation 1'); time.sleep(4); shot('landscape'); sh('settings put system user_rotation 0'); time.sleep(3); shot('back-to-portrait')
 sh('input keyevent 4'); time.sleep(3); tap('Display settings'); tap('Night', exact=True); time.sleep(1); shot('night'); sh('input keyevent 4'); time.sleep(1)
 sh('cmd connectivity airplane-mode enable'); time.sleep(2); tap('Continue reading'); time.sleep(4); shot('no-internet'); check('opens with no internet', 'could not' not in texts().lower()); sh('cmd connectivity airplane-mode disable')
+# an article shared from the browser, a whole folder with a folder and a zip in it, and the reading page
+time.sleep(4); sh(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Working capital https://en.wikipedia.org/wiki/Working_capital' -n {A}"); time.sleep(12); t = texts('current assets'); shot('article'); check('a shared article opens in the reader', 'current assets' in t); sh('input keyevent 4'); time.sleep(3)
+import zipfile; raw = open('test/one.pdf', 'rb').read(); os.makedirs('up/Books/Finance', exist_ok=True); open('up/Books/Finance/Two.pdf', 'wb').write(raw + b'\n%2\n'); z = zipfile.ZipFile('up/Books/More.zip', 'w', zipfile.ZIP_DEFLATED); z.writestr('Three.pdf', raw + b'\n%3\n'); z.writestr('in/Lamp.epub', open('test/book.epub', 'rb').read()); z.close(); adb('push', 'up/Books', '/sdcard/Download/')
+tap('Open', exact=True); tap('A whole folder'); time.sleep(3); shot('folder-picker'); tap('Books', exact=True); tap('Use this folder'); tap('Allow', exact=True); time.sleep(4); shot('folder-found'); tap('Import all'); t = texts('Import finished'); shot('imported'); check('a whole folder is imported, zip and all', '3 books added' in t); tap('Done', exact=True); shot('shelves')
+tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', re.search(r'\d+% read, \d+% left', t)); sh('input keyevent 4'); time.sleep(1)
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
 # shared from another app (read-only), then the reader is asked to keep a copy

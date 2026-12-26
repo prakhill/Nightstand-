@@ -5,7 +5,11 @@ Your place, bookmarks, notes, shelves and reading days are the same on every dev
 
 A book you open from the phone is copied into the `Nightstand` folder in your Drive at once (or when the internet is back). To switch this off, tap the sync line under *Library*.
 
-On an iPhone, open the website in Safari and choose *Share > Add to Home Screen*.
+New books go on a shelf by subject (Finance, Philosophy, Research papers…), worked out on the device from the title, the folder and the first pages. The copies in Drive sit in folders of the same names. Change a shelf in the book's menu.
+
+**Articles:** in the phone's browser, tap Share and choose Nightstand. **Many books at once:** *Open > A whole folder*, or open a zip. **What you read:** the bars icon under Library's title row.
+
+On an iPhone (no sharing of articles there), open the website in Safari and choose *Share > Add to Home Screen*.
 
 ## One-time Google setup (about 10 minutes, free)
 Google only lets an app into your Drive after you register it. Do this in the Google account that owns the Drive.
@@ -33,4 +37,4 @@ For the website, also create a client of type **Web application**. Use the site'
 - Google can turn a document into a PDF only up to 10 MB.
 - Notes on text, read-only, signed and password-protected files stay in the library file, not in the document.
 
-Dictionary: WordNet 3.0, Princeton University (`assets/www/dict/license.txt`). PDF engine: PDF.js (Apache-2.0). PDF writer: pdf-lib (MIT). Scans: Tesseract.js (Apache-2.0). Fonts: SIL Open Font License.
+Dictionary: WordNet 3.0, Princeton University (`assets/www/dict/license.txt`). PDF engine: PDF.js (Apache-2.0). PDF writer: pdf-lib (MIT). Scans: Tesseract.js (Apache-2.0). Articles: Readability by Mozilla (Apache-2.0). Fonts: SIL Open Font License.

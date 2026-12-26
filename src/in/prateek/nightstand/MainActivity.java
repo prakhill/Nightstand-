@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
   final ExecutorService io = Executors.newSingleThreadExecutor();
   final Map<String, File> parts = new ConcurrentHashMap<>();
   android.net.ConnectivityManager.NetworkCallback net;
-  String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String note, folder; boolean ready; Drive drive;
+  String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready; Drive drive;
   android.speech.tts.TextToSpeech tts; boolean ttsOk; String nextId, nextText; float nextRate;
 
   @Override protected void onCreate(Bundle b) {
@@ -43,7 +43,7 @@ public class MainActivity extends Activity {
       return v.onApplyWindowInsets(in);
     });
     WebSettings s = web.getSettings();
-    s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setGeolocationEnabled(false); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100);
+    s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setGeolocationEnabled(false); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100); ua = String.valueOf(s.getUserAgentString()).replace("; wv", "");
     web.addJavascriptInterface(new Bridge(), "Native");
     web.setWebChromeClient(new WebChromeClient());
     web.setWebViewClient(new WebViewClient() {
@@ -79,13 +79,17 @@ public class MainActivity extends Activity {
   @Override protected void onNewIntent(Intent i) {
     super.onNewIntent(i); if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return; Uri d = i.getData();
     Uri u = Intent.ACTION_SEND.equals(i.getAction()) ? (Uri) i.getParcelableExtra(Intent.EXTRA_STREAM) : Intent.ACTION_VIEW.equals(i.getAction()) ? d : null;
-    if (u != null && "content".equals(u.getScheme()) && !getPackageName().equals(u.getAuthority())) { viewed.add(u); keep(u, i.getFlags()); setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); }
+    List<Uri> l = new ArrayList<>(); if (u != null) l.add(u); if (Intent.ACTION_SEND_MULTIPLE.equals(i.getAction())) { ArrayList<Uri> m = i.getParcelableArrayListExtra(Intent.EXTRA_STREAM); if (m != null) l.addAll(m); }
+    boolean any = false; for (Uri x : l) if (x != null && "content".equals(x.getScheme()) && !getPackageName().equals(x.getAuthority())) { viewed.add(x); keep(x, i.getFlags()); any = true; }
+    CharSequence t = u == null && Intent.ACTION_SEND.equals(i.getAction()) ? i.getCharSequenceExtra(Intent.EXTRA_TEXT) : null; if (t != null) { link = t.length() > 20000 ? t.subSequence(0, 20000).toString() : t.toString(); any = true; } // an article shared from the browser
+    if (any) { setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); }
   }
   @Override protected void onDestroy() { if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); }
   void connected(String token, String e) { note = e == null ? "" : e; sendViewed(); }
   void sendViewed() {
     if (!ready) return; if (note != null) { js("window.__signedIn(" + JSONObject.quote(note) + ")"); note = null; }
-    while (!viewed.isEmpty()) { final Uri u = viewed.poll(); io.execute(() -> js("window.__view(" + meta(u) + ")")); }
+    if (link != null) { js("window.__link(" + JSONObject.quote(link) + ")"); link = null; }
+    final List<Uri> l = new ArrayList<>(viewed); viewed.clear(); if (l.size() == 1) io.execute(() -> js("window.__view(" + meta(l.get(0)) + ")")); else if (!l.isEmpty()) io.execute(() -> { JSONArray a = new JSONArray(); for (Uri u : l) a.put(meta(u)); js("window.__many(" + a + ")"); });
   }
   @Override public void onBackPressed() { web.evaluateJavascript("window.__back?window.__back():false", r -> { if (!"true".equals(r)) moveTaskToBack(true); }); }
   void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
@@ -103,13 +107,31 @@ public class MainActivity extends Activity {
         h.put("Cache-Control", "no-store");
         return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new FileInputStream(t) { @Override public void close() throws IOException { super.close(); t.delete(); } });
       }
+      if (p.equals("/_web")) return page(u.getQueryParameter("u"));
       String t = p.endsWith(".html") ? "text/html" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".json") ? "application/json" : p.endsWith(".woff2") ? "font/woff2" : p.endsWith(".wasm") ? "application/wasm" : p.endsWith("traineddata") ? "application/octet-stream" : "text/plain";
       return new WebResourceResponse(t, t.startsWith("text/") || t.endsWith("json") ? "utf-8" : null, getAssets().open("www" + p));
     } catch (Exception | OutOfMemoryError e) {
       android.util.Log.w("Nightstand", "could not serve a file: " + e.getClass().getName()); // the kind of error only, never the file's name
-      Map<String, String> h = new HashMap<>(); h.put("X-Err", e instanceof SecurityException ? "permission" : "read");
+      Map<String, String> h = new HashMap<>(); h.put("X-Err", p.equals("/_web") ? (e instanceof FileNotFoundException ? "site" : "web") : e instanceof SecurityException ? "permission" : "read");
       return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", h, new ByteArrayInputStream(new byte[0]));
     }
+  }
+  /** Fetches a web page or picture for an article. Only over https and only from the internet, never from this phone or the home network. Sent without cookies. */
+  WebResourceResponse page(String s) throws IOException {
+    java.net.URL u = new java.net.URL(s);
+    for (int hop = 0; hop < 8; hop++) {
+      if ("http".equals(u.getProtocol())) u = new java.net.URL("https", u.getHost(), u.getFile()); if (!"https".equals(u.getProtocol())) throw new IOException("not a web page");
+      for (java.net.InetAddress a : java.net.InetAddress.getAllByName(u.getHost())) if (a.isLoopbackAddress() || a.isAnyLocalAddress() || a.isLinkLocalAddress() || a.isSiteLocalAddress() || a.isMulticastAddress() || (a instanceof java.net.Inet6Address && (a.getAddress()[0] & 0xfe) == 0xfc)) throw new IOException("not on the internet");
+      java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
+      try {
+        c.setInstanceFollowRedirects(false); c.setConnectTimeout(12000); c.setReadTimeout(15000); c.setRequestProperty("User-Agent", ua); c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/pdf,image/webp,image/png,image/jpeg,*/*;q=0.5"); c.setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag() + ",en;q=0.7");
+        int code = c.getResponseCode(); String to = c.getHeaderField("Location"); if (code >= 300 && code < 400 && to != null) { u = new java.net.URL(u, to); continue; } if (code != 200) throw new FileNotFoundException("answer " + code);
+        ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[65536]; int n; try (InputStream in = c.getInputStream()) { while ((n = in.read(b)) > 0) { o.write(b, 0, n); if (o.size() > 40000000) throw new IOException("too big"); } }
+        Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "no-store"); h.put("X-Content-Type-Options", "nosniff"); h.put("X-Url", u.toExternalForm()); h.put("X-Type", String.valueOf(c.getContentType()));
+        return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new ByteArrayInputStream(o.toByteArray())); // never as a page: nothing in it can run
+      } finally { c.disconnect(); }
+    }
+    throw new IOException("too many redirects");
   }
   static byte[] all(InputStream in) throws IOException { try (InputStream s = in) { ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[65536]; int n; while ((n = s.read(b)) > 0) o.write(b, 0, n); return o.toByteArray(); } }
   InputStream open(Uri u) throws IOException { InputStream in = getContentResolver().openInputStream(u); if (in == null) throw new IOException("no data"); return in; }
@@ -145,16 +167,16 @@ public class MainActivity extends Activity {
     } catch (JSONException e) { /* cannot happen */ }
     return o;
   }
-  void walk(Uri tree, String id, int depth, JSONArray out) throws JSONException {
-    if (depth > 6 || out.length() >= 2000) return; List<String> dirs = new ArrayList<>();
+  void walk(Uri tree, String id, String dir, int depth, JSONArray out) throws JSONException {
+    if (depth > 6 || out.length() >= 2000) return; List<String[]> dirs = new ArrayList<>();
     try (Cursor c = getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), new String[] {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED}, null, null, null)) {
       while (c != null && c.moveToNext()) {
         String m = c.getString(2), name = c.getString(1);
-        if (Document.MIME_TYPE_DIR.equals(m)) dirs.add(c.getString(0));
-        else if ("application/pdf".equals(m) || (name != null && name.toLowerCase(Locale.ROOT).matches(".*\\.(pdf|epub|txt|md)"))) out.put(new JSONObject().put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)).toString()).put("name", name).put("size", c.getLong(3)).put("mod", c.getLong(4)));
+        if (Document.MIME_TYPE_DIR.equals(m)) dirs.add(new String[] {c.getString(0), name == null ? "" : name});
+        else if ("application/pdf".equals(m) || (name != null && name.toLowerCase(Locale.ROOT).matches(".*\\.(pdf|epub|txt|md|zip)"))) out.put(new JSONObject().put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)).toString()).put("name", name).put("folder", dir).put("size", c.getLong(3)).put("mod", c.getLong(4)));
       }
     }
-    for (String d : dirs) walk(tree, d, depth + 1, out);
+    for (String[] d : dirs) walk(tree, d[0], d[1], depth + 1, out);
   }
 
   @Override protected void onActivityResult(int req, int res, Intent d) {
@@ -180,7 +202,7 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void ready() { runOnUiThread(() -> { ready = true; sendViewed(); if (folder != null) { js(folder); folder = null; } }); }
     @JavascriptInterface public void pick(String cb, boolean folder) {
       runOnUiThread(() -> {
-        Intent i = folder ? new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/pdf", "application/epub+zip", "text/plain"}).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        Intent i = folder ? new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) : new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"application/pdf", "application/epub+zip", "text/plain", "text/markdown", "application/zip", "application/x-zip-compressed"}).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
         // start where the last PDF came from, else in Downloads: files under "Recent" are read-only
         String last = getPreferences(MODE_PRIVATE).getString("last", "content://com.android.externalstorage.documents/document/primary%3ADownload");
         i.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse(last));
@@ -188,7 +210,7 @@ public class MainActivity extends Activity {
         pickCb = cb; try { startActivityForResult(i, folder ? TREE : PICK); } catch (ActivityNotFoundException e) { pickCb = null; reply(cb, err("No file picker on this phone")); }
       });
     }
-    @JavascriptInterface public void list(String cb, String tree) { io.execute(() -> { try { Uri t = Uri.parse(tree); JSONArray a = new JSONArray(); walk(t, DocumentsContract.getTreeDocumentId(t), 0, a); reply(cb, a); } catch (Exception e) { reply(cb, err("This folder can no longer be read. Add it again.")); } }); }
+    @JavascriptInterface public void list(String cb, String tree) { io.execute(() -> { try { Uri t = Uri.parse(tree); JSONArray a = new JSONArray(); String top = DocumentsContract.getTreeDocumentId(t); walk(t, top, top.substring(Math.max(top.lastIndexOf('/'), top.lastIndexOf(':')) + 1), 0, a); reply(cb, a); } catch (Exception e) { reply(cb, err("This folder can no longer be read. Add it again.")); } }); }
     @JavascriptInterface public void info(String cb, String uri) { io.execute(() -> reply(cb, meta(Uri.parse(uri)))); }
     @JavascriptInterface public void part(String key, String b64) throws IOException {
       File f = parts.get(key); if (f == null) parts.put(key, f = File.createTempFile("write", ".tmp", getCacheDir()));
