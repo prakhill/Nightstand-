@@ -28,7 +28,7 @@ def bars_hidden():
     # what the screen itself reports: both bars must be listed, and neither visible
     d = sh('dumpsys window'); ok = True
     for kind in ('statusBars', 'navigationBars'):
-        l = [m.group(0).strip() for m in re.finditer(r'InsetsSource[^\n]*' + kind + r'[^\n]*[vV]isible=(true|false)[^\n]*', d)]
+        l = [m.group(0).strip() for m in re.finditer(r'InsetsSource [^\n]*' + kind + r'[^\n]*[vV]isible=(true|false)[^\n]*', d)]
         if not l or any(re.search(r'[vV]isible=true', x) for x in l): ok = False; print('BAR', kind, l[:4] or 'not found in the report')
     return ok
 
@@ -37,6 +37,7 @@ print(adb('install', '-r', 'out/Nightstand.apk')); adb('push', 'test/one.pdf', '
 W, H = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]
 x, y = W * 3 // 10, H // 2 # inside the left page on tablet or main column on phone
 adb('logcat', '-c'); sh('am start -W -n ' + A); time.sleep(10); shot('library')
+tap('Got it', 6) # Android says once how to leave full screen
 check('full screen on start (status and nav bars hidden)', bars_hidden())
 
 tap('Open', exact=True); tap('This device or another app'); time.sleep(3); shot('picker')
