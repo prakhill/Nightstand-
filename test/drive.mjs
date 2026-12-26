@@ -1,8 +1,9 @@
 // Runs the reader in Chrome against a pretend Google Drive: browsing, saving, converting, scans, and two devices staying in step.
 // node test/drive.mjs         all parts, side by side
+// SAFARI=1 node test/drive.mjs  the same in Safari's engine (needs: npx playwright-core install webkit)
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
-const { chromium } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
+const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
 const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'); const r = await Promise.all(PARTS.map((p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }))); console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
@@ -28,7 +29,7 @@ function drive(m, url, body, head) {
   return ok({ files: l.map(show) });
 }
 /* ---- helpers ---- */
-const chrome = process.env.CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome'].find(existsSync), br = await chromium.launch({ executablePath: chrome }); const fails = [], errs = []; const check = (n, ok, more = '') => { console.log(ok ? 'ok    ' : 'FAILED', n, ok ? '' : more); if (!ok) fails.push(n); };
+const chrome = process.env.CHROME || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome'].find(existsSync), br = await (process.env.SAFARI ? webkit.launch() : chromium.launch({ executablePath: chrome })); const fails = [], errs = []; const check = (n, ok, more = '') => { console.log(ok ? 'ok    ' : 'FAILED', n, ok ? '' : more); if (!ok) fails.push(n); };
 async function device(name, size = { width: 390, height: 800 }, signed = true) {
   const c = await br.newContext({ viewport: size, hasTouch: true, serviceWorkers: 'block' }); if (signed) await c.addInitScript(() => { if (!localStorage.getItem('ns-token')) { localStorage.setItem('ns-token', JSON.stringify({ t: 'x', until: Date.now() + 9e6 })); localStorage.setItem('ns-linked', '1'); localStorage.setItem('ns-client', 'a.apps.googleusercontent.com'); localStorage.setItem('ns-tip', '1'); } });
   await c.route(/googleapis\.com/, async (r) => { const q = r.request(); if (q.method() === 'OPTIONS') return down ? r.abort('internetdisconnected') : r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*,authorization', 'access-control-allow-methods': '*' } }); if (down) return r.abort('internetdisconnected'); r.fulfill(drive(q.method(), q.url(), q.postDataBuffer(), q.headers())); });

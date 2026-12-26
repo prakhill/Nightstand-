@@ -68,12 +68,15 @@ jobs:
         with: { name: apk, path: out }
       - run: gh release create "v1.${{ github.run_number }}" out/Nightstand.apk --title "Nightstand 1.${{ github.run_number }}" --notes "Download Nightstand.apk on your phone and open it to install."
         env: { GH_TOKEN: '${{ github.token }}' }
-  site:
+  site: # GitHub Pages, with its source set to "GitHub Actions"
     needs: [drive, phone]
     runs-on: ubuntu-latest
+    permissions: { contents: read, pages: write, id-token: write }
+    environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          cd assets/www && sed -i "s/nightstand-VERSION/nightstand-${{ github.run_number }}/" sw.js && touch .nojekyll
-          git init -q -b gh-pages && git add -A && git -c user.name=ci -c user.email=ci@localhost commit -qm "Website ${{ github.run_number }}"
-          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" gh-pages
+      - run: sed -i "s/nightstand-VERSION/nightstand-${{ github.run_number }}/" assets/www/sw.js
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: assets/www }
+      - id: d
+        uses: actions/deploy-pages@v4
