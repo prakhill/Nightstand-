@@ -346,7 +346,14 @@ function library(force) {
   };
   gridMore = () => renderChunk(false);
   renderChunk(true);
-  if (list.length && !shown.length) grid.append(h('p', { class: 'dim', style: 'grid-column:1/-1' }, 'No book matches.'));
+  if (list.length && !shown.length) {
+    if (LV.q) grid.append(h('div', { style: 'grid-column:1/-1;margin-top:8px' },
+      h('p', { class: 'dim', style: 'margin:0 0 10px' }, `No book in your library matches “${LV.q}”.`),
+      h('button', { class: 'btn', onclick: () => openDiscoverSheet('books', LV.q) }, `Search all books for “${LV.q}”`)));
+    else grid.append(h('p', { class: 'dim', style: 'grid-column:1/-1' }, 'No book matches.'));
+  } else if (LV.q && shown.length) {
+    grid.append(h('button', { class: 'chip', style: 'grid-column:1/-1;margin-top:8px;justify-self:start', onclick: () => openDiscoverSheet('books', LV.q) }, `Search all books for “${LV.q}”`));
+  }
   if (!LV.q && !LV.shelf && !LV.kind) saveLibSnap(first, qList, shelves, groups);
   const news = feed.filter((f) => !S.books.has(idFor(f.uri))); $('#feed').hidden = !news.length;
   $('#feed').replaceChildren(h('h2', {}, 'New in your Drive folders'), ...news.slice(0, 5).map((f) => h('button', { class: 'it', onclick: () => openFile(f) }, f.name)), ...(news.length > 5 ? [h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => fileSheet() }, `See all ${news.length}`)] : []));
@@ -359,9 +366,9 @@ function openExternal(u) {
   File.web ? window.open(s, '_blank', 'noopener') : location.assign(s);
 }
 const discCtx = () => ({ S, Cloud, h, sheet, closeSheet, toast, openLink, openExternal, lookupOn: lookupSetting, syncSoon, refreshLib: () => library(true), isBook, kindOf, categoryOf });
-async function openDiscoverSheet(tab = 'foryou') {
+async function openDiscoverSheet(tab = 'foryou', q = '') {
   const D = await getDisc();
-  D.openDiscover(discCtx(), tab);
+  D.openDiscover(discCtx(), tab, q);
 }
 
 function bookSheet(id) {
