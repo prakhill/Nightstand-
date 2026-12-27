@@ -870,7 +870,7 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
     const owned = new Set([...ctx.S.books.values()].map((b) => normTitle(splitTitleAuthor(b.title).title)));
     const wIds = new Set(Object.keys(Cloud.wish())), dKeys = new Set(Object.keys(Cloud.dismissed()));
     got.items = (got.items || []).filter((x) => !owned.has(normTitle(x.title)) && !wIds.has(x.id) && !dKeys.has(x.id));
-    forYou = got; if (tab === 'foryou' && !detail) { status = ''; render(); }
+    forYou = got; if (tab === 'foryou' && !detail) { status = force && !got.items.length ? 'Nothing new was found this time. Try again later.' : ''; render(); }
   }
 
   // everything the owner wants to read, reads and has read: marked here, or a book of the library itself
@@ -951,7 +951,7 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
         oninput: () => { query = inp.value; },
         onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); runSearch(inp.value, false); } },
       });
-      const goBtn = h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => runSearch(inp.value, false) }, 'Search');
+      const goBtn = h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => { runSearch(inp.value, false); if (!inp.value.trim()) inp.focus(); } }, 'Search');
       const hintEl = h('p', { class: 'dim', style: 'margin:10px 0 0;font-weight:600', hidden: !hint }, hint);
       const statusEl = h('p', { class: 'dim', role: 'status', style: 'margin:10px 0 0', hidden: !status }, status);
       const retryWrap = h('div', { hidden: true });

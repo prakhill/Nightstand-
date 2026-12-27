@@ -43,6 +43,8 @@ export const why = (e) => ({
   zip: 'This zip is locked with a password.',
   big: 'This file is over 100 MB, so it was skipped.',
   empty: 'There are no books in it.',
+  zero: 'This file is empty.',
+  damaged: 'This PDF is damaged or incomplete. Try downloading it again.',
   password: 'It needs a password. Open it by itself.',
   notbook: 'This file is not a PDF, EPUB or text file that can be read.',
 }[e?.code] || e?.code || e?.message || 'Something went wrong');

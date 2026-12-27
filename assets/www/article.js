@@ -143,19 +143,34 @@ function cleanNoise(d, paid, loggedIn, paySelectors = []) {
     }
   }
 }
+// "Also read: …" lines and Subscribe / Share buttons that sit between the paragraphs
+const PROMO = /^(?:also read|read also|read more|read next|must read|see also|more on this|यह भी पढ़ें|ये भी पढ़ें)\s*[:|\-–—।]/i;
+function cleanBetween(d) {
+  for (const w of d.querySelectorAll('.button-wrapper,.captioned-button-wrap')) if ([...w.querySelectorAll('a')].some((x) => /\/subscribe\b|action=share|\/comments\b|\/leaderboard\b|\/referrals?\b/i.test(x.getAttribute('href') || ''))) w.remove();
+  for (const p of d.querySelectorAll('p,li,h3,h4,h5,h6')) { const t = p.textContent.trim(), m = t.match(PROMO), l = [...p.querySelectorAll('a')].map((x) => x.textContent.trim()).join(' '); if (m && t.length < 250 && l && t.length - m[0].length <= l.length + 3) p.remove(); }
+  for (const x of d.querySelectorAll('h1,h2,h3,h4,h5,h6')) if (/header|heading/i.test(x.className)) x.removeAttribute('class'); // Readability throws out anything called "header": every heading of a Substack post
+}
+// the picture and the line under the title often sit outside the block with the text, and are lost with it
+function leadOf(d, c) {
+  const scope = d.querySelector('article') || d.querySelector('main'), h1 = scope?.querySelector('h1'); if (!h1) return;
+  const outside = (x) => !x.closest('aside,nav,footer'), first = [...scope.querySelectorAll('p')].find((x) => wcount(x) >= 12 && !x.closest('figure') && outside(x) && h1.compareDocumentPosition(x) & 4), before = (x) => first && x.compareDocumentPosition(first) & 4, has = (t) => c.body.textContent.replace(/\s+/g, ' ').includes(t);
+  const fig = [...scope.querySelectorAll('figure')].find((x) => x.querySelector('img') && outside(x)), src = fig?.querySelector('img').getAttribute('src'); if (fig && before(fig) && ![...c.querySelectorAll('img')].some((i) => i.getAttribute('src') === src)) c.body.prepend(c.importNode(fig, true));
+  const sub = h1.nextElementSibling, t = sub?.textContent.replace(/\s+/g, ' ').trim(); if (sub && (/^h[23]$/i.test(sub.localName) || /summary|subtitle|standfirst|dek\b|deck|excerpt/i.test(sub.className)) && !/^(?:by|published|updated|posted)\b/i.test(t) && wcount(sub) > 3 && wcount(sub) < 60 && !sub.querySelector('a') && !has(t)) { const p = c.createElement('p'), em = c.createElement('em'); em.textContent = t; p.append(em); c.body.prepend(p); }
+}
 /** Parses already-loaded HTML into { name, blob, web, site, partial? }. opts.loggedIn keeps what the signed-in page shows. */
 export async function articleFromHtml(html, url, opts = {}) {
   let web = url; try { web = tidy(url); } catch { /* keep as given */ }
   const loggedIn = !!opts.loggedIn;
   const d = new DOMParser().parseFromString(html || '', 'text/html');
   if (!d.body) throw { code: 'article' };
+  try { const k = new URL(d.querySelector('link[rel="canonical"]').getAttribute('href'), web), w = new URL(web); if (k.host === w.host && k.pathname === w.pathname) web = tidy(k.href); } catch { /* none */ } // the page's own address, without whatever the sharing app hung on it: the same article is one book
   const meta = readPageMeta(d);
   const paid = !loggedIn && (meta.paid || [...d.querySelectorAll('.paywall')].some((x) => wcount(x) > 0)); // an empty box is only a leftover of the template
   if (loggedIn) d.querySelectorAll('[data-ns-unseen]').forEach((x) => x.remove()); // only what the site really shows this member
   fixUrls(d, url);
   d.querySelectorAll('.mw-editsection').forEach((x) => x.remove()); // scripts and noscript stay: Readability takes the author and late-loading pictures from them
   if (!paid && !loggedIn) unhidePublic(d);
-  cleanNoise(d, paid, loggedIn, meta.paySelectors);
+  cleanNoise(d, paid, loggedIn, meta.paySelectors); cleanBetween(d);
   const heads = [...d.querySelectorAll('h1')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).filter((x) => x.length > 3);
   const minLen = paid ? 20 : 200;
   let a = null; try { a = new Readability(d.cloneNode(true), { charThreshold: paid ? 20 : 250 }).parse(); } catch (e) { console.warn(e); }
@@ -178,7 +193,9 @@ export async function articleFromHtml(html, url, opts = {}) {
     }
   }
   if (!a || (a.textContent || '').trim().length < (usedFallback ? 100 : minLen)) throw { code: 'article' };
-  const c = new DOMParser().parseFromString(a.content, 'text/html'); c.querySelectorAll('script,style,iframe,object,embed,form,button,input,svg,video,audio,noscript,link,meta').forEach((x) => x.remove());
+  const c = new DOMParser().parseFromString(a.content, 'text/html'); if (!usedFallback) leadOf(d, c);
+  for (const f of c.querySelectorAll('iframe')) { const u = abs(f.getAttribute('src'), url), y = u.match(/youtube(?:-nocookie)?\.com\/embed\/([\w-]{6,})/), v = u.match(/player\.vimeo\.com\/video\/(\d+)/); if (!y && !v) continue; const p = c.createElement('p'), k = c.createElement('a'); k.href = y ? 'https://www.youtube.com/watch?v=' + y[1] : 'https://vimeo.com/' + v[1]; k.textContent = 'Video: ' + (f.getAttribute('title')?.trim() || (y ? 'YouTube' : 'Vimeo')); p.append(k); f.replaceWith(p); }
+  c.querySelectorAll('script,style,iframe,object,embed,form,button,input,svg,video,audio,noscript,link,meta').forEach((x) => x.remove());
   const pics = [], imgs = [...c.querySelectorAll('img')], had = new Map(); let room = 25e6;
   const one = async (i) => { const u = i.getAttribute('src'); try { if (!had.has(u)) had.set(u, get(u, 6e6).then((p) => { const t = p.type.split(';')[0].trim().toLowerCase(), e = PIC[t]; if (!e || p.bytes.length < 200 || p.bytes.length > 6e6 || (room -= p.bytes.length) < 0) return null; const n = `images/${pics.length + 1}.${e}`; pics.push({ n, t, b: p.bytes }); return n; })); const n = await had.get(u); n ? i.setAttribute('src', n) : i.remove(); } catch { i.remove(); } };
   for (const i of imgs.slice(40)) i.remove(); const wait = imgs.slice(0, 40); await Promise.all([0, 1, 2, 3].map(async () => { while (wait.length) await one(wait.shift()); }));
@@ -186,6 +203,7 @@ export async function articleFromHtml(html, url, opts = {}) {
   if (paid) { const p = c.createElement('p'), em = c.createElement('em'); em.textContent = PAID_LINE; p.append(em); c.body.append(p); }
   let host = ''; try { host = new URL(web).hostname.replace(/^www\./, ''); } catch { /* ignore */ }
   const site = (a.siteName || meta.siteName || host).trim(), full = (a.title || meta.title || site || 'Article').replace(/\s+/g, ' ').trim(), title = heads.find((x) => full.startsWith(x)) || full, when = a.publishedTime && !isNaN(Date.parse(a.publishedTime)) ? new Date(a.publishedTime).toLocaleDateString(undefined, { dateStyle: 'medium' }) : '', by = [a.byline?.replace(/\s+/g, ' ').trim().slice(0, 120), site, when].filter(Boolean).join(' · ');
+  for (const x of [...c.querySelectorAll('h1,h2')].slice(0, 1)) if (x.textContent.replace(/\s+/g, ' ').trim() === title) x.remove(); // Readability knows the title again only in Latin letters
   const body = [...c.body.childNodes].map((x) => new XMLSerializer().serializeToString(x)).join('').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, ''), x = '<?xml version="1.0" encoding="utf-8"?>\n';
   const blob = await zip([['mimetype', 'application/epub+zip'], ['META-INF/container.xml', x + '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="book.opf" media-type="application/oebps-package+xml"/></rootfiles></container>'],
     ['book.opf', x + `<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:identifier id="id">${esc(web)}</dc:identifier><dc:title>${esc(title)}</dc:title><dc:language>${esc(a.lang || 'en')}</dc:language><dc:creator>${esc(a.byline || site)}</dc:creator><dc:source>${esc(web)}</dc:source><meta property="dcterms:modified">${new Date().toISOString().slice(0, 19)}Z</meta></metadata><manifest><item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/><item id="a" href="article.xhtml" media-type="application/xhtml+xml"/>${pics.map((p, i) => `<item id="p${i}" href="${p.n}" media-type="${p.t}"/>`).join('')}</manifest><spine><itemref idref="a"/></spine></package>`],

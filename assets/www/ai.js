@@ -263,7 +263,7 @@ export async function streamExplain(params, { signal, onDelta, onDone } = {}) {
     }
     if (!full.trim() && !doneFlag) throw { code: 'busy' };
     onDone?.({ text: full, left });
-    return { text: full, left };
+    return { text: full, left, whole: doneFlag };
   }
 }
 

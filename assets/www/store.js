@@ -37,7 +37,7 @@ export const S = {
     this.lost = !idb; this.booted = true; this.onchange();
   },
   // keep: leave the change time as it is (the change was made on another device)
-  async save(c, id, d, keep) { if (!keep || !d.updated) d.updated = Date.now(); const k = c + '/' + id; this[c].set(id, d); if (this.gone.delete(k)) drop('docs', 'gone/' + k); if (!keep) this.ontouch(); await put('docs', k, { d }); },
+  async save(c, id, d, keep) { if (!keep || !d.updated) d.updated = Math.max(Date.now(), (this[c].get(id)?.updated || 0) + 1); /* also after a device whose clock runs ahead */ const k = c + '/' + id; this[c].set(id, d); if (this.gone.delete(k)) drop('docs', 'gone/' + k); if (!keep) this.ontouch(); await put('docs', k, { d }); },
   async remove(c, id, at) { const k = c + '/' + id; this[c]?.delete(id); this.gone.set(k, at || Date.now()); if (!at) this.ontouch(); await put('docs', 'gone/' + k, { at: at || Date.now() }); await drop('docs', k); },
   async purge(c, id) { this[c]?.delete(id); await drop('docs', c + '/' + id); }, // gone from this device only, not a deletion to pass on
   async file(id) { const f = await this.getFile(id); if (f) return f; throw new Error('This book is no longer on this device. Open it again with the Open button.'); },

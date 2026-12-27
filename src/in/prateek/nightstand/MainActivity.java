@@ -62,6 +62,7 @@ public class MainActivity extends Activity {
       float d = Math.max(1f, getResources().getDisplayMetrics().density);
       if (Build.VERSION.SDK_INT >= 30) {
         android.graphics.Insets cut = in.getInsets(WindowInsets.Type.displayCutout());
+        if (isInMultiWindowMode()) cut = android.graphics.Insets.max(cut, in.getInsets(WindowInsets.Type.systemBars())); // in a split screen Android keeps its bars, over the app
         android.graphics.Insets ime = in.getInsets(WindowInsets.Type.ime());
         cutT = Math.round(cut.top / d); cutR = Math.round(cut.right / d); cutB = Math.round(cut.bottom / d); cutL = Math.round(cut.left / d);
         v.setPadding(0, 0, 0, ime.bottom); sendInsets();
@@ -92,7 +93,7 @@ public class MainActivity extends Activity {
     });
     // Start loading the reader page before any non-essential setup (Drive prefs, network callback, tmp cleanup)
     drive = new Drive(this);
-    hidePreview(); onNewIntent(getIntent());
+    hidePreview(); if (b == null) onNewIntent(getIntent()); // b: Android closed the app and brings it back with the intent it was first started with: that file or link was opened long ago
     web.loadUrl(HOME);
     io.execute(() -> { File[] old = getCacheDir().listFiles((d, n) -> n.endsWith(".tmp")); if (old != null) for (File f : old) f.delete(); });
     root.post(() -> {
@@ -114,7 +115,7 @@ public class MainActivity extends Activity {
       }
       WindowInsetsController c = getWindow().getInsetsController();
       if (c != null) {
-        c.hide(WindowInsets.Type.systemBars());
+        if (!settling) c.hide(WindowInsets.Type.systemBars()); // a hide() now would take the bars out of settleBars' hands
         c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
         int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         c.setSystemBarsAppearance(darkBars ? 0 : mask, mask);
@@ -135,16 +136,39 @@ public class MainActivity extends Activity {
       Sending them away once more does nothing then, because Android believes it is done: let them in for one frame and send them away anew. */
   void checkBars() {
     hideBars();
-    if (Build.VERSION.SDK_INT < 30 || hidden || root == null || !hasWindowFocus() || isInMultiWindowMode()) return;
+    if (settling || Build.VERSION.SDK_INT < 30 || hidden || root == null || !hasWindowFocus() || isInMultiWindowMode()) return;
     WindowInsets in = root.getRootWindowInsets(); WindowInsetsController c = getWindow().getInsetsController();
     if (in == null || c == null || in.isVisible(WindowInsets.Type.ime()) || !in.isVisible(WindowInsets.Type.statusBars()) && !in.isVisible(WindowInsets.Type.navigationBars())) return;
     c.show(WindowInsets.Type.systemBars()); root.post(this::hideBars);
   }
+  boolean barsAgain; // back from another app: the hidden bars must be put on the screen as hidden once more
+  boolean settling; int settleTries;
+  final Runnable settle = this::settleBars, settleEnd = () -> settled(false);
+  void settleSoon() { if (!barsAgain || root == null) return; settleTries = 0; root.removeCallbacks(settle); root.postDelayed(settle, 400); root.postDelayed(settle, 1500); root.postDelayed(settle, 4000); }
+  /** On a slow device the last step of hiding can get lost while the app comes back: Android says "hidden", the bars stay drawn, and hide() does nothing.
+      Take hold of the bars and put them at their hidden place directly, without an animation; on a healthy device nothing is seen of it. */
+  void settleBars() {
+    if (settling || Build.VERSION.SDK_INT < 30 || hidden || root == null || !hasWindowFocus() || isInMultiWindowMode() || isFinishing()) return;
+    WindowInsets in = root.getRootWindowInsets(); WindowInsetsController c = getWindow().getInsetsController();
+    if (in == null || c == null || in.isVisible(WindowInsets.Type.ime()) || in.isVisible(WindowInsets.Type.statusBars()) || in.isVisible(WindowInsets.Type.navigationBars())) return; // still visible: checkBars() does it
+    settling = true; root.postDelayed(settleEnd, 1200); // never wait for an answer that does not come
+    try {
+      c.controlWindowInsetsAnimation(WindowInsets.Type.systemBars(), 0, null, null, new android.view.WindowInsetsAnimationControlListener() {
+        @Override public void onReady(android.view.WindowInsetsAnimationController a, int types) {
+          try { a.setInsetsAndAlpha(a.getHiddenStateInsets(), 0f, 1f); } catch (RuntimeException e) { /* taken away meanwhile */ }
+          try { a.finish(false); } catch (RuntimeException e) { root.post(() -> settled(false)); }
+        }
+        @Override public void onFinished(android.view.WindowInsetsAnimationController a) { root.post(() -> settled(true)); }
+        @Override public void onCancelled(android.view.WindowInsetsAnimationController a) { root.post(() -> settled(false)); }
+      });
+    } catch (RuntimeException e) { settled(false); }
+  }
+  void settled(boolean ok) { if (!settling) return; settling = false; root.removeCallbacks(settleEnd); hideBars(); if (!ok && ++settleTries < 6) root.postDelayed(settle, 700); }
   /** Android is short of memory, or the app went to the background: let go of what can be made again, so Android does not close the book. */
   @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (ready && level >= 10) js("window.__trim&&__trim()"); }
   void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
   @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); hideBars(); if (root != null) { root.post(this::hideBars); for (int ms : new int[]{ 700, 2500, 6000, 12000 }) root.postDelayed(this::checkBars, ms); } if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
-  @Override protected void onPause() { hidden = true; super.onPause(); }
+  @Override protected void onPause() { hidden = true; barsAgain = true; if (root != null) root.removeCallbacks(settle); super.onPause(); }
   @Override protected void onStop() { super.onStop(); if (!isChangingConfigurations() && cover == null) leftAt = android.os.SystemClock.elapsedRealtime(); }
 
   /* the fingerprint lock: a plain sheet over the whole app until the owner of the device is recognised */
@@ -221,7 +245,7 @@ public class MainActivity extends Activity {
       notifyBgState();
     }
   }
-  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { hideBars(); if (root != null) { root.post(this::hideBars); root.postDelayed(this::checkBars, 700); } } }
+  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { hideBars(); if (root != null) { root.post(this::hideBars); root.postDelayed(this::checkBars, 700); settleSoon(); } } }
   @Override public void onConfigurationChanged(Configuration newConfig) { super.onConfigurationChanged(newConfig); hideBars(); if (root != null) root.post(this::hideBars); }
 
   /** A page without Android's floating Copy/Share bar, which would cover the word meaning. The app has its own bar. */
@@ -264,7 +288,7 @@ public class MainActivity extends Activity {
     }
     if (any) { setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); }
   }
-  @Override protected void onDestroy() { if (siteDialog != null) { try { siteDialog.dismiss(); } catch (RuntimeException ignored) {} siteDialog = null; } if (active == this) { active = null; SyncService.pageChanged(); } if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); }
+  @Override protected void onDestroy() { if (siteDialog != null) { try { siteDialog.dismiss(); } catch (RuntimeException ignored) {} siteDialog = null; } if (active == this) { active = null; SyncService.pageChanged(); } if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); if (root != null) root.removeAllViews(); if (web != null) web.destroy(); } // else the old page lives on beside the next one, and both save
   void connected(String token, String e) { note = e == null ? "" : e; sendViewed(); }
   void sendViewed() {
     if (!ready) return; if (note != null) { js("window.__signedIn(" + JSONObject.quote(note) + ")"); note = null; }
@@ -530,19 +554,21 @@ public class MainActivity extends Activity {
         if (nextId != null) say(nextId, nextText, nextRate);
       }));
     }); }
-    void say(String id, String text, float rate) { tts.setSpeechRate(rate); if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) spoke(id, false); }
+    void say(String id, String text, float rate) { tts.setSpeechRate(rate); if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) { tts.shutdown(); tts = null; ttsOk = false; spoke(id, false); } } // the voice app was updated or closed: the next press starts it anew
     void spoke(String id, boolean ok) { js("window.__spoke&&__spoke(" + JSONObject.quote(id) + "," + ok + ")"); }
     @JavascriptInterface public void hush() { runOnUiThread(() -> { nextId = null; if (tts != null && ttsOk) tts.stop(); }); }
     @JavascriptInterface public void awake(boolean on) { runOnUiThread(() -> { if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }); }
     @SuppressWarnings("deprecation") @JavascriptInterface public void bars(String color, boolean dark) { runOnUiThread(() -> { darkBars = dark; int c = Color.parseColor(color); web.setBackgroundColor(c); root.setBackgroundColor(c); getPreferences(MODE_PRIVATE).edit().putInt("bg", c).putBoolean("dark", dark).apply(); if (Build.VERSION.SDK_INT < 30) { getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); } hideBars(); }); }
-    @JavascriptInterface public void share(String title, String text) { runOnUiThread(() -> startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Share notes"))); }
+    @JavascriptInterface public void share(String title, String text) { runOnUiThread(() -> { try { startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Share notes")); } catch (RuntimeException e) { tooLong(); } }); }
+    /** Android hands at most about 1 MB from app to app and throws above it, which would close the app. */
+    void tooLong() { android.widget.Toast.makeText(MainActivity.this, "Too long to hand over at once. Try one book, or a shorter piece.", android.widget.Toast.LENGTH_LONG).show(); }
     @JavascriptInterface public void shareGemini(String title, String text) { runOnUiThread(() -> {
       Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text);
       Intent g = new Intent(i).setPackage("com.google.android.apps.bard");
       if (g.resolveActivity(getPackageManager()) != null) startActivity(g);
       else startActivity(Intent.createChooser(i, "Explain with"));
     }); }
-    @JavascriptInterface public void copy(String text) { runOnUiThread(() -> ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nightstand", text))); }
+    @JavascriptInterface public void copy(String text) { runOnUiThread(() -> { try { ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("Nightstand", text)); } catch (RuntimeException e) { tooLong(); } }); }
     @JavascriptInterface public String bgState() {
       JSONObject o = new JSONObject();
       try {

@@ -47,7 +47,9 @@ function display(save) {
   if (save && R.id) setTimeout(() => R.id && plainSync(), 60);
   if (save) try { localStorage.setItem('ns-display', JSON.stringify(P)); } catch { /* not kept */ }
 }
+let insets = '';
 window.__insets = (t, r, b, l) => {
+  if (insets === (insets = [t, r, b, l, innerWidth, innerHeight].join())) return; // Android repeats this at every change of its bars: nothing new, the page stays as it is
   const s = root.style; s.setProperty('--st', t + 'px'); s.setProperty('--sr', r + 'px'); s.setProperty('--sb', b + 'px'); s.setProperty('--sl', l + 'px');
   if (R.id && R.x) { clearTimeout(rT); rT = setTimeout(() => R.mode === 'book' ? relayout() : showPage(), 60); }
 };
@@ -117,7 +119,7 @@ const engine = async () => { if (!lib) { lib = await import('./pdf.min.js'); lib
 const PW = new Set(); // passwords typed since the app started, never stored
 const extractor = (doc) => doc.epub ? doc : new Extractor(doc, lib);
 async function openPdf(blob, silent) {
-  const k = await kind(blob); if (k === 'epub') return openEpub(blob); if (k === 'text') return openText(blob); if (k === 'other') throw { code: 'notbook' };
+  if (!blob.size) throw { code: 'zero' }; const k = await kind(blob); if (k === 'epub') return openEpub(blob); if (k === 'text') return openText(blob); if (k === 'other') throw { code: 'notbook' };
   const L = await engine();
   // Stream large PDFs (> 4 MB) by range instead of copying the whole file into a Uint8Array twice
   let src;
@@ -130,13 +132,13 @@ async function openPdf(blob, silent) {
   } else src = { data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false };
   const task = L.getDocument(src);
   let tried = 0; const known = [...PW];
-  let shut = false; task.onPassword = (set, why) => {
+  let shut = false, left = false; task.onPassword = (set, why) => {
     if (tried < known.length) return set(known[tried++]); if (silent) { shut = true; return task.destroy(); }
     const i = h('input', { type: 'password', 'aria-label': 'PDF password', autocomplete: 'off' }); let ok = false;
     sheet(why === 2 ? 'Wrong password, try again' : 'This PDF is locked', h('p', { class: 'dim' }, 'Enter its password. It is used once and not saved.'), i, h('button', { class: 'btn', style: 'margin-top:14px;width:100%', onclick: () => { ok = true; closeSheet(); PW.add(i.value); set(i.value); } }, 'Open'));
-    onClose = () => { if (!ok) task.destroy(); }; i.focus();
+    onClose = () => { if (!ok) { left = true; task.destroy(); } }; i.focus();
   };
-  return task.promise.catch((e) => { throw shut ? { code: 'password' } : e; });
+  return task.promise.catch((e) => { throw left ? { code: 'cancelled' } : shut ? { code: 'password' } : e?.name === 'InvalidPDFException' ? { code: 'damaged' } : e; });
 }
 
 S.save0 = S.save.bind(S); S.remove0 = S.remove.bind(S); // without marking the book as changed
@@ -729,7 +731,7 @@ async function openLink(u, loggedHtml, loggedUrl) {
 }
 window.__link = async (t) => { const { linkIn } = await getArt(); const u = linkIn(t); u ? openLink(u) : sheet('No link in that', h('p', {}, 'Nightstand can open a web page when you share its link. In your browser, use Share while the article is open.')); };
 /* what was read, and how much of it is left */
-const span = (m) => m < 1 ? '0 min' : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)} min` : ''}`;
+const span = (x) => { const m = x < 1 ? 0 : Math.round(x); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ''}`; };
 let _stats, statsReq = 0;
 function statsSheet() {
   const req = ++statsReq;
@@ -894,7 +896,7 @@ async function openFile(f, quiet) {
   try {
     const m = await File.info(f.uri), r = await refresh(id, f.uri), twin = r.sha && [...S.books].find(([k, o]) => k !== id && o.drive?.sha === r.sha);
     if (twin && !(m.write && twin[1].drive.off)) { await S.dropFile(id); for (const x of S.marksOf(id)) await S.purge('marks', x.id); return quiet ? null : openBook(twin[0]); } // the same file, already here
-    const pdf = await openPdf(r.blob, quiet === 'many'); await makeCover(id, pdf).catch(() => {}); const was = await Cloud.recall(id, r.sha).catch(() => null), old = was?.book || {}, isSlide = await slides(pdf);
+    const pdf = await openPdf(r.blob, quiet === 'many'); if (pdf.plain && /\.(pdf|epub)$/i.test(f.name)) throw { code: 'notbook' }; /* a web page saved under a book's name */ await makeCover(id, pdf).catch(() => {}); const was = await Cloud.recall(id, r.sha).catch(() => null), old = was?.book || {}, isSlide = await slides(pdf);
     const sorted = old.shelf && old.kind ? { kind: old.kind, shelf: old.shelf, field: old.field, topic: old.topic } : await sortBook(pdf, `${pdf.title || ''} ${f.name}`, f.folder, f.web, { slides: isSlide, knownKind: old.kindBy === 'me' ? old.kind : undefined, knownShelf: old.shelf || undefined, knownField: old.field || undefined });
     const title = old.title || pdf.title || f.name.replace(/\.(pdf|epub|txt|md)$/i, '');
     await S.save0('books', id, { title, pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, doneAt: old.doneAt, kind: old.kind || sorted.kind, shelf: old.shelf || sorted.shelf || undefined, field: old.field || sorted.field || undefined, topic: old.topic || sorted.topic || undefined, shelfBy: old.shelfBy, kindBy: old.kindBy, auto: SORT_VER, nameKeep: old.nameKeep, metaAt: old.metaAt || Date.now(), opened: old.opened, mode: isSlide ? 'page' : 'book', ...(f.web ? { web: f.web, site: f.site } : {}), drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), w: r.marks?.w || 1, ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: File.isLocal(f.uri) ? 'app' : 'readonly' }) } });
@@ -909,7 +911,7 @@ async function openFile(f, quiet) {
       }
     }
     return { newId: id };
-  } catch (e) { if (!e?.code) console.error(e); if (!S.books.has(id)) { S.forget(id); for (const x of S.marksOf(id)) S.purge('marks', x.id); } if (quiet === 'many') throw e?.name === 'InvalidPDFException' ? { code: 'notbook' } : e; sheet('Could not open this file', h('p', {}, e?.name === 'InvalidPDFException' ? 'This file is not a readable PDF.' : File.why(e)), h('button', { class: 'btn', onclick: () => fileSheet() }, 'Choose another')); }
+  } catch (e) { if (!e?.code) console.error(e); if (!S.books.has(id)) { S.forget(id); for (const x of S.marksOf(id)) S.purge('marks', x.id); } if (e?.code === 'cancelled') return; if (quiet === 'many') throw e; sheet('Could not open this file', h('p', {}, File.why(e)), h('button', { class: 'btn', onclick: () => fileSheet() }, 'Choose another')); }
 }
 // Word, Docs, slides and sheets: Drive turns them into a PDF first
 async function makeSheet(f) {
@@ -1366,10 +1368,10 @@ const lookedUp = () => { if (R.x && frac() >= 1) R.look = R.id; }; // sent to th
 const jump = (p, o = 0) => { const far = Math.abs(p - R.pos.p) > 2; if (far) { (R.hist ||= []).push({ ...R.pos }); if (R.hist.length > 10) R.hist.shift(); later.n = 0; } showBack(); return go(p, o).then(() => { if (far) lookedUp(); }).catch(() => { wait(''); toast('That page could not be opened'); }); };
 let pT; function savePos(now) {
   if (R.x && frac() < 1) R.look = null;
-  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 && R.look !== R.id && (now || R.slid !== R.id) || !!b.done; /* stays finished until Read again, also when a page is looked up in it; slid to the end only to look: finished when the book is closed there */ if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) leaveQueue(R.id), Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); }); b.pos = { ...R.pos }; b.pct = n; if (done) b.doneAt = b.done ? b.doneAt || b.posAt : Date.now(); b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
+  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 && R.look !== R.id && (now || R.slid !== R.id) || !!b.done; /* stays finished until Read again, also when a page is looked up in it; slid to the end only to look: finished when the book is closed there */ if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) leaveQueue(R.id), Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); }); b.pos = { ...R.pos }; b.pct = n; if (done) b.doneAt = b.done ? b.doneAt || b.posAt : Date.now(); b.done = done; b.posAt = b.opened = Date.now(); /* read on in a book left open for days: it is the newest, not the one opened since on the other device */ S.save('books', R.id, b); };
   now ? f() : pT = setTimeout(f, 2500);
 }
-addEventListener('visibilitychange', () => { if (document.hidden && R.id) { savePos(true); const b = S.books.get(R.id); if (b && unsaved(b) && !b.drive.off) saveDrive(R.id); } if (document.hidden) syncNow(); });
+addEventListener('visibilitychange', () => { if (document.hidden) noteKeep?.(); if (document.hidden && R.id) { savePos(true); const b = S.books.get(R.id); if (b && unsaved(b) && !b.drive.off) saveDrive(R.id); } if (document.hidden) syncNow(); });
 
 /* one pinned page per book, a tap away and a tap back */
 const box = (k, v) => { let m = {}; try { m = JSON.parse(localStorage.getItem(k)) || {}; } catch { /* empty */ } if (v === undefined) return m[R.id]; v === null ? delete m[R.id] : m[R.id] = v; mem(k, JSON.stringify(m)); };
@@ -1441,11 +1443,12 @@ async function plainBlocks() { // what stands on the screen, piece by piece; pic
 }
 async function plainTap() {
   const k = plainKey(); if (!R.x || !k) return; if (plains.delete(k)) { plainSync(); readySoon(); return; } if (plainWork.has(k)) return; plainWork.set(k, 1); plainSync();
-  const id = R.id, done = () => { plainWork.delete(k); if (R.id) plainSync(); }, AI = await import('./ai.js').catch(() => null); if (!AI || R.id !== id || plainKey() !== k) return done(); if (AI.hasConsent() !== true) return done(), sheet('This page in simple words', h('p', {}, 'The words of the page are sent to Google Gemini, which writes them again in simple words. You are asked this only once.'), h('button', { class: 'btn', style: 'width:100%', onclick: () => { AI.setConsent(true); closeSheet(); plainTap(); } }, 'Allow'));
+  const id = R.id, at = plainAt(), done = () => { plainWork.delete(k); if (R.id) plainSync(); }, AI = await import('./ai.js').catch(() => null); if (!AI || R.id !== id || plainKey() !== k) return done(); if (AI.hasConsent() !== true) return done(), sheet('This page in simple words', h('p', {}, 'The words of the page are sent to Google Gemini, which writes them again in simple words. You are asked this only once.'), h('button', { class: 'btn', style: 'width:100%', onclick: () => { AI.setConsent(true); closeSheet(); plainTap(); } }, 'Allow'));
   clearSel(); const got = await plainBlocks().catch(() => null); if (!got || R.id !== id || plainKey() !== k) return done(); const { blocks } = got, words = blocks.filter((b) => !b.fig && !b.rows); if (words.reduce((n, b) => n + b.t.length, 0) < 60) return done(), toast('There are too few words on this page');
   try {
     const b = S.books.get(id), parts = [[]]; let n = 0; for (const w of words) { const s = (w.head ? '# ' : '') + w.t; for (let i = 0; i < s.length; i += 5400) { const c = s.slice(i, i + 5400); if (n + c.length > 5600) { parts.push([]); n = 0; } parts.at(-1).push(c); n += c.length + 2; } }
-    const said = (await Promise.all(parts.map(async (l) => { const text = l.join('\n\n'), old = await AI.getCached(S, 'rewrite', '', b?.title, text); if (old) return old.text; const r = await AI.streamExplain({ mode: 'rewrite', text, title: b?.title, author: b?.author }); if (r.text.length < text.length * .4) throw { code: 'busy' }; /* broken off half way: never half a page */ await AI.putCached(S, 'rewrite', '', b?.title, text, r.text, r.left); return r.text; }))).join('\n\n');
+    const size = (t) => t.split(/\s+/).length, right = (t, from) => t.length >= from.length * .4 && size(t) >= size(from) * .6 && size(t) <= size(from) * 1.6 + 20; // never half a page, nor one so long that its letters get tiny
+    const said = (await Promise.all(parts.map(async (l) => { const text = l.join('\n\n'), old = await AI.getCached(S, 'rewrite', '', b?.title, text); if (old && right(old.text, text)) return old.text; const r = await AI.streamExplain({ mode: 'rewrite', text, title: b?.title, author: b?.author }); if (!r.whole || !right(r.text, text)) throw { code: 'busy' }; await AI.putCached(S, 'rewrite', '', b?.title, text, r.text, r.left); return r.text; }))).join('\n\n');
     const lists = words.some((w) => w.li), l = said.replace(/\*\*/g, '').split(lists ? /\n\s*\n|\n(?=# |[-*•–] |\d+[.)] )/ : /\n\s*\n|\n(?=# )/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).map((t) => { const head = /^#+ /.test(t), li = lists && !head && /^([-*•–]|\d+[.)]) /.test(t); return { head: head ? 3 : 0, li, t: li ? t.replace(/^[-*–] /, '• ') : t.replace(/^#+ /, '') }; }); if (!l.length) throw { code: 'busy' };
     if (l.length === words.length) l.forEach((x, i) => { const w = words[i]; x.sm = w.sm && !x.head; if (w.li && !x.li && !x.head) { x.li = true; const m = w.t.match(/^([•·▪◦‣*–-]|\(?[\da-z]{1,2}[.)])\s/i); if (m) x.t = m[1] + ' ' + x.t; } }); // a list stays a list, a title keeps its size
     const big = words.filter((w) => w.head), now3 = l.filter((x) => x.head); if (big.length === now3.length) now3.forEach((x, i) => x.head = big[i].head); if (words[0].cont && !words[0].li && !l[0].head && !l[0].li) l[0].first = true;
@@ -1454,7 +1457,8 @@ async function plainTap() {
       const upTo = (share) => { while (at < l.length && (same ? at < share : (n + len(l[at]) / 2) / now <= share)) { n += len(l[at]); out.push(l[at++]); } }; let seen = 0;
       for (const x of blocks) if (x.fig || x.rows) { upTo(same ? seen : was / all); out.push(x.rows ? x : { fig: x.fig }); } else { was += len(x); seen++; } out.push(...l.slice(at)); }
     plains.set(k, { blocks: out }); if (plains.size > 60) plains.delete(plains.keys().next().value);
-  } catch (e) { toast({ offline: 'There is no internet right now.', auth: 'Connect Google Drive first: it is also the key to Gemini.', limit: 'The free limit for today is used up. It works again tomorrow.' }[e?.code] || 'The page could not be rewritten just now. Tap the bulb again.'); }
+    if (R.id === id && at !== plainAt() && !plainOn()) toast('The page has a new shape now. Tap the bulb again.');
+  } catch (e) { if (R.id === id) toast({ offline: 'There is no internet right now.', auth: 'Connect Google Drive first: it is also the key to Gemini.', limit: 'The free limit for today is used up. It works again tomorrow.' }[e?.code] || 'The page could not be rewritten just now. Tap the bulb again.'); }
   plainWork.delete(k); if (R.id) { plainSync(); dropReady(); readySoon(); }
 }
 addEventListener('resize', () => { if (plainOn()) setTimeout(() => R.id && plainSync(), 150); });
@@ -1594,6 +1598,7 @@ const up = (e) => {
   if (Date.now() - d.t > 450 || Math.hypot(dx, dy) > 12 || hasSel()) return;
   if (R.grow) { const c = spotAt(e.clientX, e.clientY); if (c) growTo(...c); return; }
   if (!$('#def').hidden) { hideDef(); return; }
+  if (plainOn()) return void $('#rd').classList.toggle('clean'); // what lies unseen under the rewritten page is not to be tapped
   const fn = e.target.closest?.('.fn'); if (fn && fn.dataset.fn) { showPopup(fn.getBoundingClientRect(), h('b', {}, 'Note ' + fn.textContent), h('p', {}, fn.dataset.fn)); return; }
   const m = e.target.closest?.('mark[data-id]'); if (m) return noteSheet(m.dataset.id, false, m.parentNode.closest?.('mark[data-id]')?.dataset.id || m.querySelector('mark[data-id]')?.dataset.id);
   const f = e.target.closest?.('figure');
@@ -1844,11 +1849,13 @@ function citeText(m) {
   const b = S.books.get(m.book), where = `${b?.title || 'Book'}, p. ${m.p}${b?.web ? ` (${b.web})` : ''}`;
   return m.q ? `“${m.q}” — ${where}` : m.n ? `${m.n} — ${where}` : where;
 }
+let noteKeep = null; // a note being written, kept when the app is left: Android may close it there
 function noteSheet(id, fresh, other) { // other: a second mark on the same words
   const m = S.marks.get(id); if (!m) return; const ta = h('textarea', { value: m.n || '', placeholder: 'Write a note', 'aria-label': 'Note' }); let c = m.c, gone = false;
   const q = m.q ? h('div', { class: 'it ' + m.c, style: 'border:0' }, h('q', {}, m.q)) : null;
   sheet(m.t === 'note' ? `Note on page ${m.p}` : m.u ? 'Underline' : 'Highlight', q, ta, h('div', { class: 'row', style: 'margin-top:12px;flex-wrap:wrap' }, ...(m.t === 'hl' ? Object.entries(COL).map(([k]) => h('button', { class: 'dot ' + k + (k === c ? ' on' : ''), 'aria-label': colName(k), onclick: (e) => { c = k; [...e.target.parentNode.querySelectorAll('.dot')].forEach((d) => d.classList.toggle('on', d === e.target)); q.className = 'it ' + k; } })) : []), h('span', { class: 'grow' }), other && S.marks.get(other) ? h('button', { class: 'chip', onclick: () => { closeSheet(); noteSheet(other, false, id); } }, S.marks.get(other).u ? 'Underline' : 'Highlight') : null, h('button', { class: 'chip', onclick: () => copy(citeText({ ...m, n: ta.value.trim() })) }, 'Cite'), h('button', { class: 'chip', onclick: () => { gone = true; closeSheet(); } }, 'Delete'), h('button', { class: 'btn', onclick: closeSheet }, 'Done')));
-  onClose = () => { const now = S.marks.get(id); const n = ta.value.trim(); if (gone || (m.t === 'note' && !n)) S.remove('marks', id); else if (now && (n !== (now.n || '') || c !== now.c)) S.save('marks', id, { ...now, n, c }); paintMarks(); if (R.mode === 'page') drawInk(); };
+  noteKeep = () => { const now = S.marks.get(id), n = ta.value.trim(); if (now && n && n !== now.n) S.save('marks', id, { ...now, n, c }); };
+  onClose = () => { noteKeep = null; const now = S.marks.get(id); const n = ta.value.trim(); if (gone || (m.t === 'note' && !n)) S.remove('marks', id); else if (now && (n !== (now.n || '') || c !== now.c)) S.save('marks', id, { ...now, n, c }); paintMarks(); if (R.mode === 'page') drawInk(); };
   if (fresh) ta.focus();
 }
 
@@ -2091,7 +2098,7 @@ const swipe = (e) => { if (!tp || drawing() || pinch) return; const dx = e.clien
     letGo(was, ctrl, dx, t, orig.clientWidth || 390); return;
   }
   if (flat() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) return turn(dx < 0 ? 1 : -1);
-  if (e.type !== 'pointerup' || t > 400 || Math.hypot(dx, dy) > 12) return; if (!$('#def').hidden || pick) return clearSel(); if (e.target.dataset?.id) return noteSheet(e.target.dataset.id); const now = Date.now();
+  if (e.type !== 'pointerup' || t > 400 || Math.hypot(dx, dy) > 12) return; if (!$('#def').hidden || pick) return clearSel(); if (e.target.dataset?.id && !plainOn()) return noteSheet(e.target.dataset.id); const now = Date.now();
   if (now - lastTap < 300) { clearTimeout(tapT); lastTap = 0; const r = stage.getBoundingClientRect(); zoomTo(R.z > 1.05 ? 1 : 2.2, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, e.clientX, e.clientY); return showPage(); }
   lastTap = now; tapT = setTimeout(() => $('#rd').classList.toggle('clean'), 300); };
 orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (tp && t && e.touches.length === 0) { const dx = t.clientX - tp.x, dy = t.clientY - tp.y; if (tp.ctrl || (flat() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy))) swipe({ type: 'touchend', clientX: t.clientX, clientY: t.clientY, target: e.target }); } });
