@@ -1581,8 +1581,9 @@ async course() {
     const bar = sr.querySelector('.sel-bar'), ex = bar.querySelector('button'), cp = bar.querySelectorAll('button')[1];
     return { open: !bar.hidden, explainHidden: ex.hidden, copyShown: !cp.hidden };
   });
-  await a.evaluate(() => { const sr = __learn.shadow(), p = sr.querySelector('article p'), t = document.createTreeWalker(p, 4).nextNode(), r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 6); const s = sr.getSelection ? sr.getSelection() : document.getSelection(); s.removeAllRanges(); s.addRange(r); __learn.shadow().querySelector('.sel-bar').hidden = true; p.dispatchEvent(new Event('contextmenu', { bubbles: true })); });
-  await a.waitForTimeout(700); check('a long press offers Explain, also when the system stays silent', await a.evaluate(() => !__learn.shadow().querySelector('.sel-bar').hidden));
+  await a.evaluate(() => { getSelection().removeAllRanges(); const p = document.querySelector('#learn article p:not([class])'); p.scrollIntoView({ block: 'center' }); }); await a.waitForTimeout(200);
+  await a.evaluate(() => { const p = document.querySelector('#learn article p:not([class])'), r = document.createRange(), n = document.createTreeWalker(p, 4).nextNode(); r.setStart(n, 7); r.setEnd(n, 9); const b = r.getBoundingClientRect(); p.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true, isPrimary: true, pointerType: 'touch', clientX: b.left + 2, clientY: b.top + b.height / 2 })); });
+  await a.waitForTimeout(800); check('press and hold picks a word and offers Explain', await a.evaluate(() => /^\S+\s*$/.test(String(getSelection())) && !__learn.shadow().querySelector('.sel-bar').hidden), await a.evaluate(() => String(getSelection())));
   const s1 = await selCheck();
   check('Explain and Copy are offered in a lesson', s1.open && !s1.explainHidden && s1.copyShown, JSON.stringify(s1));
   await a.evaluate(() => { localStorage.setItem('ns-ai-sess', JSON.stringify({ s: 'lesson-sess', at: Date.now() })); localStorage.setItem('ns-ai-ok', '1'); const f = window.fetch; window.__f = f; window.fetch = async (u, o) => { if (!String(u).includes('/api/explain')) return f(u, o); window.__lessonAsk = JSON.parse(o.body); return new Response('data: {"t":"## Main idea\\n\\nMoney **earned**."}\n\ndata: {"done":true,"left":9}\n\n', { headers: { 'content-type': 'text/event-stream' } }); }; });
@@ -1605,7 +1606,7 @@ async course() {
     localStorage.setItem('ns-display', JSON.stringify({ ...JSON.parse(localStorage.getItem('ns-display') || '{}'), paper: p }));
     document.documentElement.setAttribute('style', document.documentElement.getAttribute('style') + ' ');
     await new Promise((k) => setTimeout(k, 30));
-    const h = document.querySelector('#learn'), sr = h.shadowRoot, c = sr.querySelector('ln-chart'), art = sr.querySelector('article');
+    const h = document.querySelector('#learn'), sr = __learn.shadow(), c = sr.querySelector('ln-chart'), art = sr.querySelector('article');
     return {
       paper: h.dataset.paper,
       bg: getComputedStyle(sr.querySelector('.shell')).backgroundColor,

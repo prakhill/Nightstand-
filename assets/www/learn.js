@@ -83,6 +83,16 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .li.td .lt{font-weight:600}
 .empty{color:var(--mute);padding:20px 0;text-align:center;font-size:15px}
 
+.sel-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(22px + var(--sb,0px));z-index:20;background:var(--card);border:1px solid var(--line);border-radius:24px;box-shadow:0 4px 18px #0004;display:flex;align-items:center;padding:4px 8px;gap:2px}
+.sel-bar[hidden]{display:none!important}
+.sel-bar button{min-height:42px;padding:0 14px;font:700 14.5px/1 var(--sans);border-radius:20px;color:var(--ink)}
+.sel-bar button:active{background:var(--soft)}
+`;
+
+// The lesson itself sits in the normal page (shown through a <slot>): Android cannot select words inside a shadow root
+const LESSON_CSS = `
+:where(.ln),:where(.ln) *{box-sizing:border-box;min-width:0}
+:where(.ln) button,:where(.ln) input{font:inherit;color:inherit}:where(.ln) button{background:none;border:0;padding:0;cursor:pointer}
 /* Lesson */
 .ln{font:var(--fs,18px)/var(--lh,1.6) var(--ff,Literata,serif);overflow-wrap:break-word;-webkit-user-select:text;user-select:text}
 .ln-meta{font:500 13px/1.4 var(--sans);color:var(--mute);margin:0 0 8px}
@@ -123,10 +133,6 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .ln-nav button{min-height:46px;padding:0 16px;border-radius:12px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:600 14.5px/1 var(--sans)}
 .ln-nav button.pri{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .ln-foot{margin:28px 0 0;font:400 12.5px/1.45 var(--sans);color:var(--mute)}
-.sel-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(22px + var(--sb,0px));z-index:20;background:var(--card);border:1px solid var(--line);border-radius:24px;box-shadow:0 4px 18px #0004;display:flex;align-items:center;padding:4px 8px;gap:2px}
-.sel-bar[hidden]{display:none!important}
-.sel-bar button{min-height:42px;padding:0 14px;font:700 14.5px/1 var(--sans);border-radius:20px;color:var(--ink)}
-.sel-bar button:active{background:var(--soft)}
 @media (max-width:520px){.ln-f dl{grid-template-columns:1fr;gap:0}.ln-f dd{margin-bottom:8px}.ln h1{font-size:1.45em}}
 `;
 
@@ -145,6 +151,7 @@ function ensureFonts() {
   st.id = 'ln-fonts';
   st.textContent = '@font-face{font-family:"Learn Sans";src:url("learn/fonts/sans.woff2") format("woff2");font-weight:400 700;font-display:swap}'
     + '@font-face{font-family:"Learn Serif";src:url("learn/fonts/serif.woff2") format("woff2");font-weight:400 600;font-display:swap}';
+  st.textContent += LESSON_CSS;
   document.head.append(st);
 }
 
@@ -244,7 +251,7 @@ function applyTheme() {
   st.setProperty('--ff', FONTS[d.font] || FONTS.Literata); st.setProperty('--m', (d.m || 20) + 'px');
   const rs = getComputedStyle(document.documentElement);
   for (const k of ['--st', '--sr', '--sb', '--sl']) st.setProperty(k, rs.getPropertyValue(k) || '0px');
-  shadow.querySelectorAll('ln-chart').forEach((c) => {
+  host.querySelectorAll('ln-chart').forEach((c) => {
     if (paper === 'ink' || paper === 'kindle') { c.style.setProperty('--ca', ca); c.style.setProperty('--cb', cb); }
     else { c.style.removeProperty('--ca'); c.style.removeProperty('--cb'); }
     c.theme?.();
@@ -259,12 +266,8 @@ function hideSel() {
 
 function checkSel() {
   if (view !== 'lesson' || !lessonId) return hideSel();
-  const s = shadow.getSelection?.() || document.getSelection?.();
-  if (!s || s.isCollapsed) return hideSel();
-  const text = String(s.toString() || '').replace(/\s+/g, ' ').trim();
-  if (!text) return hideSel();
-  const node = s.anchorNode;
-  if (!node || (!shadow.contains(node) && !host.contains(node))) return hideSel();
+  const sl = document.getSelection(), text = sl && !sl.isCollapsed ? String(sl).replace(/\s+/g, ' ').trim() : '', node = sl?.anchorNode;
+  if (!text || !node || node === host || !host.contains(node)) return hideSel();
   const el = node.nodeType === 1 ? node : node.parentElement;
   const block = el?.closest('p,li,dd,dt,td,th,h1,h3,summary,figcaption,.say') || content;
   const full = (block?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -287,7 +290,7 @@ function checkSel() {
 
 function clearCharts() {
   if (io) { io.disconnect(); io = null; }
-  content?.querySelectorAll('ln-chart').forEach((c) => c.remove());
+  host?.querySelectorAll('ln-chart').forEach((c) => c.remove());
 }
 
 function mountChart(ph) {
@@ -414,7 +417,7 @@ function ensureHost() {
   explainBtn.onpointerdown = press; explainBtn.onmousedown = press;
   explainBtn.onclick = () => {
     const d = selData;
-    (shadow.getSelection?.() || document.getSelection?.())?.removeAllRanges?.();
+    document.getSelection()?.removeAllRanges();
     hideSel();
     if (d && typeof window.__explain === 'function') window.__explain(d.text, d.meta);
   };
@@ -423,7 +426,7 @@ function ensureHost() {
   copyBtn.onpointerdown = press; copyBtn.onmousedown = press;
   copyBtn.onclick = () => {
     const d = selData;
-    (shadow.getSelection?.() || document.getSelection?.())?.removeAllRanges?.();
+    document.getSelection()?.removeAllRanges();
     hideSel();
     if (d) ctx.copy?.(d.text);
   };
@@ -433,10 +436,18 @@ function ensureHost() {
   shadow.append(style, shell);
 
   document.addEventListener('selectionchange', () => { if (!host.hidden && view === 'lesson') checkSel(); });
-  // Android says nothing when words inside a shadow root get selected or the handles are dragged: look for as long as something is selected
-  let watching = 0;
-  const watch = () => { clearInterval(watching); let n = 0; watching = setInterval(() => { if (host.hidden || view !== 'lesson') { clearInterval(watching); return; } const was = selData?.text; const s = shadow.getSelection?.() || document.getSelection?.(), on = s && !s.isCollapsed; if (on) n = 0; if (!on && ++n > 3) clearInterval(watching); if (on ? s.toString().replace(/\s+/g, ' ').trim() !== was : was) checkSel(); }, 250); };
-  for (const t of ['pointerup', 'pointercancel', 'contextmenu', 'touchend']) shadow.addEventListener(t, watch, { passive: true });
+  // press and hold picks a word: Android does not always do it by itself (the reader does the same)
+  let hold = null;
+  const pick = (x, y) => {
+    if (host.hidden || view !== 'lesson' || String(document.getSelection() || '').trim()) return;
+    const c = document.caretRangeFromPoint?.(x, y), n = c?.startContainer, s = document.getSelection(); if (n?.nodeType !== 3 || !host.contains(n)) return;
+    s.collapse(n, c.startOffset); s.modify('move', 'backward', 'word'); s.modify('extend', 'forward', 'word'); checkSel();
+  };
+  const letGo = () => { clearTimeout(hold?.t); hold = null; };
+  host.addEventListener('pointerdown', (e) => { letGo(); if (!e.isPrimary || e.pointerType === 'mouse' || e.target.closest?.('button,input,summary,ln-chart,svg')) return; const { clientX: x, clientY: y } = e; hold = { x, y, t: setTimeout(() => pick(x, y), 640) }; });
+  host.addEventListener('pointermove', (e) => { if (hold && Math.hypot(e.clientX - hold.x, e.clientY - hold.y) > 10) letGo(); });
+  host.addEventListener('pointerup', letGo); host.addEventListener('contextmenu', () => { const at = hold; if (at) setTimeout(() => pick(at.x, at.y), 80); });
+  scroller.addEventListener('scroll', letGo, { passive: true });
   obs = new MutationObserver(() => { if (!host.hidden) applyTheme(); });
   obs.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'data-paper'] });
   document.getElementById('sheet')?.addEventListener('click', () => { if (!host.hidden) setTimeout(applyTheme, 0); });
@@ -532,7 +543,7 @@ function openHome(dir = 'enter') {
   search.oninput = () => { query = search.value; renderList(listEl, readState(), todayIdx(readState())); };
   renderList(listEl, s, tIdx);
 
-  content.replaceChildren(hero, progRow, bar, note, search, listEl);
+  host.replaceChildren(); content.replaceChildren(hero, progRow, bar, note, search, listEl);
   scroller.scrollTop = 0;
   anim(dir);
 }
@@ -553,7 +564,7 @@ async function openLesson(id) {
   wrap.className = 'ln';
   wrap.dataset.id = id;
   wrap.innerHTML = '<p class="ln-meta">Loading lesson…</p>';
-  content.replaceChildren(wrap);
+  host.replaceChildren(wrap); content.replaceChildren(document.createElement('slot'));
   scroller.scrollTop = 0;
   anim('slide-r');
 
@@ -673,7 +684,7 @@ export function close() {
 export function back() {
   if (!host || host.hidden) return false;
   if (selBar && !selBar.hidden) {
-    (shadow.getSelection?.() || document.getSelection?.())?.removeAllRanges?.();
+    document.getSelection()?.removeAllRanges();
     hideSel();
     return true;
   }
@@ -691,13 +702,13 @@ export function refresh() {
   if (view === 'home') { if (!query && scroller.scrollTop < 40) openHome(''); }
   else if (view === 'lesson' && lessonId) {
     const it = idMap.get(lessonId), s = readState();
-    const tick = shadow.querySelector('.ln-tick');
+    const tick = host.querySelector('.ln-tick');
     if (tick && it) {
       const on = lessonId in s.done;
       tick.setAttribute('aria-pressed', String(on));
       tick.lastElementChild.textContent = on ? 'Done, I got it' : 'Mark as done, I got it';
     }
-    const backBtn = shadow.querySelector('.ln-back');
+    const backBtn = host.querySelector('.ln-back');
     if (backBtn && it) {
       const tIdx = todayIdx(s);
       backBtn.hidden = tIdx === it.idx;
@@ -714,11 +725,11 @@ window.__learn = {
   ids: () => flat.map((x) => x.id),
   today: () => flat[todayIdx(readState())]?.id,
   state: () => readState(),
-  shadow: () => shadow,
+  shadow: () => ({ querySelector: (q) => shadow.querySelector(q) || host.querySelector(q), querySelectorAll: (q) => [...shadow.querySelectorAll(q), ...host.querySelectorAll(q)], getSelection: () => document.getSelection(), contains: (n) => shadow.contains(n) || host.contains(n) }),
   mountChartsNow: async () => {
     await loadCharts();
     if (io) { io.disconnect(); io = null; }
-    shadow?.querySelectorAll('.ln-ch-ph').forEach(mountChart);
+    host?.querySelectorAll('.ln-ch-ph').forEach(mountChart);
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
   },
 };
