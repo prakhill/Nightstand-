@@ -609,7 +609,7 @@ function browseSheet(o = {}) {
   }, (e) => { if (run === fRunN) st.textContent = File.why(e); }); load();
 }
 function fileSheet(at = null, q = '') {
-  const fs = folders().filter((f) => !File.isDrive(f.uri) || File.cloud.connected()), run = ++fRunN, st = h('p', { class: 'dim', role: 'status' }), out = h('div'), all = [], wide = 'width:100%;margin-top:14px';
+  const fs = folders().filter((f) => !File.isDrive(f.uri) || File.cloud.connected()), run = ++fRunN, st = h('p', { class: 'dim', role: 'status' }), out = h('div', fs.length ? { style: 'min-height:60vh' } : {}), all = [], wide = 'width:100%;margin-top:14px';
   const box = h('input', { type: 'search', placeholder: 'Search your folders', value: q, 'aria-label': 'Search your folders', style: 'margin-top:14px', oninput: () => draw() });
   const draw = () => { const t = box.value.trim().toLowerCase(), l = all.filter((f) => (f.name || '').toLowerCase().includes(t)).sort((x, y) => y.mod - x.mod); out.replaceChildren(...l.slice(0, 200).map((f) => h('button', { class: 'it', onclick: () => { closeSheet(); openFile(f); } }, h('span', { class: 'row' }, h('span', { class: 'grow' }, f.name), h('small', {}, f.size ? mb(f.size) : ''))))); if (fs.length && !l.length && !st.textContent) out.append(h('p', { class: 'dim' }, 'No books here.')); };
   sheet('Open a book', h('button', { class: 'btn', style: wide, onclick: () => browseSheet() }, icon('drive'), File.cloud.connected() ? 'Google Drive' : 'Connect Google Drive'),
