@@ -1,6 +1,7 @@
 package in.prateek.nightstand;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.*;
 import android.content.res.Configuration;
 import android.database.Cursor;
@@ -13,13 +14,21 @@ import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Base64;
+import android.util.TypedValue;
 import android.view.DisplayCutout;
+import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.*;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
@@ -34,9 +43,10 @@ public class MainActivity extends Activity {
   WebView web; android.widget.FrameLayout root;
   final ExecutorService io = Executors.newSingleThreadExecutor();
   final Map<String, File> parts = new ConcurrentHashMap<>();
+  final Map<String, File> siteFiles = new ConcurrentHashMap<>();
   android.net.ConnectivityManager.NetworkCallback net;
   String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready, darkBars, hidden;
-  int cutT, cutR, cutB, cutL; Drive drive;
+  int cutT, cutR, cutB, cutL; Drive drive; Dialog siteDialog; WebView siteWeb;
   android.speech.tts.TextToSpeech tts; boolean ttsOk; String nextId, nextText; float nextRate;
 
   @Override protected void onCreate(Bundle b) {
@@ -193,7 +203,7 @@ public class MainActivity extends Activity {
     }
     if (any) { setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); }
   }
-  @Override protected void onDestroy() { if (active == this) { active = null; SyncService.pageChanged(); } if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); }
+  @Override protected void onDestroy() { if (siteDialog != null) { try { siteDialog.dismiss(); } catch (RuntimeException ignored) {} siteDialog = null; } if (active == this) { active = null; SyncService.pageChanged(); } if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); }
   void connected(String token, String e) { note = e == null ? "" : e; sendViewed(); }
   void sendViewed() {
     if (!ready) return; if (note != null) { js("window.__signedIn(" + JSONObject.quote(note) + ")"); note = null; }
@@ -221,6 +231,13 @@ public class MainActivity extends Activity {
         long cap = 40000000L; String ms = u.getQueryParameter("max");
         if (ms != null) try { long m = Long.parseLong(ms); if (m > 0 && m < cap) cap = m; } catch (NumberFormatException ignored) {}
         return page(u.getQueryParameter("u"), cap);
+      }
+      if (p.equals("/_site")) {
+        String k = u.getQueryParameter("k");
+        final File t = k == null ? null : siteFiles.remove(k);
+        if (t == null || !t.exists()) throw new FileNotFoundException("missing");
+        Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "no-store");
+        return new WebResourceResponse("text/plain", "utf-8", 200, "OK", h, new FileInputStream(t) { @Override public void close() throws IOException { super.close(); t.delete(); } });
       }
       String t = p.endsWith(".html") ? "text/html" : p.endsWith(".js") ? "text/javascript" : p.endsWith(".json") ? "application/json" : p.endsWith(".woff2") ? "font/woff2" : p.endsWith(".wasm") ? "application/wasm" : p.endsWith("traineddata") ? "application/octet-stream" : "text/plain";
       return new WebResourceResponse(t, t.startsWith("text/") || t.endsWith("json") ? "utf-8" : null, getAssets().open("www" + p));
@@ -403,6 +420,17 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void signIn() { runOnUiThread(() -> drive.connect(MainActivity.this::connected)); }
     @JavascriptInterface public void signOut() { runOnUiThread(drive::forget); }
     @JavascriptInterface public void token(String cb, boolean stale) { runOnUiThread(() -> drive.token(stale, (t, e) -> { try { reply(cb, e != null ? err(e) : new JSONObject().put("t", t).put("until", System.currentTimeMillis() + 240000)); } catch (JSONException x) { reply(cb, err("auth")); } })); }
+    @JavascriptInterface public void aiToken(String cb) { runOnUiThread(() -> drive.aiToken((t, e) -> { try { reply(cb, e != null ? err(e) : new JSONObject().put("t", t)); } catch (JSONException x) { reply(cb, err("auth")); } })); }
+    @JavascriptInterface public void siteLogin(String cb, String url) { runOnUiThread(() -> openSiteLogin(cb, url)); }
+    @JavascriptInterface public void siteSignOut() {
+      runOnUiThread(() -> {
+        try { CookieManager cm = CookieManager.getInstance(); cm.removeAllCookies(null); cm.flush(); }
+        catch (RuntimeException ignored) {}
+        // never deleteAllData(): the library itself lives in the same store, under the app's own address
+        try { WebStorage ws = WebStorage.getInstance(); ws.getOrigins(m -> { if (m != null) for (Object o : m.keySet()) { String k = String.valueOf(o); if (!k.contains(HOST)) ws.deleteOrigin(k); } }); }
+        catch (RuntimeException ignored) {}
+      });
+    }
     /** Reads one sentence aloud, then calls __spoke(id, ok). */
     @JavascriptInterface public void speak(String id, String text, float rate) { runOnUiThread(() -> {
       nextId = id; nextText = text; nextRate = rate; if (tts != null) { if (ttsOk) say(id, text, rate); return; } // still starting: the newest sentence is said when it is ready
@@ -458,5 +486,223 @@ public class MainActivity extends Activity {
       SyncService.lastDeliveredAt = System.currentTimeMillis();
       android.util.Log.i("NightstandSync", "delivered #" + SyncService.delivered + " hidden=" + hidden);
     }
+  }
+
+  @SuppressWarnings("deprecation")
+  private static void noFileUrls(WebSettings ws) {
+    ws.setAllowFileAccessFromFileURLs(false);
+    ws.setAllowUniversalAccessFromFileURLs(false);
+  }
+  private void hideDialogBars(Window w) {
+    if (w == null) return;
+    if (Build.VERSION.SDK_INT >= 30) {
+      w.setDecorFitsSystemWindows(false);
+      WindowManager.LayoutParams lp = w.getAttributes();
+      lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+      w.setAttributes(lp);
+      WindowInsetsController c = w.getInsetsController();
+      if (c != null) {
+        c.hide(WindowInsets.Type.systemBars());
+        c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+        int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        c.setSystemBarsAppearance(darkBars ? 0 : mask, mask);
+      }
+    } else {
+      if (Build.VERSION.SDK_INT >= 28) {
+        WindowManager.LayoutParams lp = w.getAttributes();
+        lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        w.setAttributes(lp);
+      }
+      @SuppressWarnings("deprecation") int flags = View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+        | View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
+      if (!darkBars) flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+      w.getDecorView().setSystemUiVisibility(flags);
+    }
+  }
+  private int dp(int v) { return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics())); }
+  /** Opens a separate locked-down WebView dialog so the owner can sign in to a site with e-mail/password and hand back the loaded page HTML. */
+  void openSiteLogin(String cb, String rawUrl) {
+    if (isFinishing() || isDestroyed()) { reply(cb, err("cancelled")); return; }
+    Uri parsed;
+    try {
+      parsed = Uri.parse(rawUrl == null ? "" : rawUrl.trim());
+      String sch = parsed.getScheme();
+      if ("http".equalsIgnoreCase(sch)) parsed = parsed.buildUpon().scheme("https").build();
+      if (!"https".equalsIgnoreCase(parsed.getScheme()) || parsed.getHost() == null || parsed.getHost().isEmpty() || HOST.equalsIgnoreCase(parsed.getHost())) {
+        reply(cb, err("site")); return;
+      }
+    } catch (RuntimeException e) { reply(cb, err("site")); return; }
+    final String startUrl = parsed.toString();
+    if (siteDialog != null) { try { siteDialog.dismiss(); } catch (RuntimeException ignored) {} siteDialog = null; }
+    final java.util.concurrent.atomic.AtomicBoolean done = new java.util.concurrent.atomic.AtomicBoolean(false);
+    final WebView[] ref = new WebView[1];
+    final Dialog dlg = new Dialog(this, android.R.style.Theme_DeviceDefault_NoActionBar_Fullscreen) {
+      @SuppressWarnings("deprecation") @Override public void onBackPressed() {
+        WebView w = ref[0];
+        if (w != null && w.canGoBack()) w.goBack(); else dismiss();
+      }
+    };
+    int barBg = darkBars ? Color.parseColor("#282a2d") : Color.parseColor("#f7f5f0");
+    int ink = darkBars ? Color.parseColor("#c9c6bf") : Color.parseColor("#1d1c1a");
+    int dim = darkBars ? Color.parseColor("#918e88") : Color.parseColor("#63605a");
+    int acc = darkBars ? Color.parseColor("#8fb8d4") : Color.parseColor("#2b5876");
+    int line = darkBars ? Color.parseColor("#37393c") : Color.parseColor("#cfccc3");
+
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setBackgroundColor(barBg);
+
+    LinearLayout bar = new LinearLayout(this);
+    bar.setOrientation(LinearLayout.HORIZONTAL);
+    bar.setGravity(Gravity.CENTER_VERTICAL);
+    bar.setPadding(dp(8), dp(4), dp(8), dp(4));
+    bar.setBackgroundColor(barBg);
+
+    Button closeBtn = new Button(this);
+    closeBtn.setText("Close");
+    closeBtn.setAllCaps(false);
+    closeBtn.setTextColor(ink);
+    closeBtn.setBackgroundColor(Color.TRANSPARENT);
+    closeBtn.setMinimumHeight(dp(44));
+    closeBtn.setOnClickListener(v -> dlg.dismiss());
+
+    View spacer = new View(this);
+    Button readBtn = new Button(this);
+    readBtn.setText("Read this page");
+    readBtn.setAllCaps(false);
+    readBtn.setTextColor(acc);
+    readBtn.setTypeface(readBtn.getTypeface(), android.graphics.Typeface.BOLD);
+    readBtn.setBackgroundColor(Color.TRANSPARENT);
+    readBtn.setMinimumHeight(dp(44));
+
+    bar.addView(closeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+    bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1f));
+    bar.addView(readBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+
+    TextView hint = new TextView(this);
+    hint.setText("Sign in with your e-mail or password. Google does not allow its own sign-in button here.");
+    hint.setTextColor(dim);
+    hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+    hint.setPadding(dp(14), 0, dp(14), dp(8));
+    hint.setBackgroundColor(barBg);
+
+    View div = new View(this);
+    div.setBackgroundColor(line);
+
+    final WebView sv = new WebView(this);
+    ref[0] = sv; siteWeb = sv;
+    sv.setBackgroundColor(Color.WHITE);
+    WebSettings ws = sv.getSettings();
+    ws.setJavaScriptEnabled(true);
+    ws.setDomStorageEnabled(true);
+    ws.setAllowFileAccess(false);
+    ws.setAllowContentAccess(false);
+    ws.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+    ws.setGeolocationEnabled(false);
+    ws.setSupportMultipleWindows(false);
+    ws.setJavaScriptCanOpenWindowsAutomatically(false);
+    if (!ua.isEmpty()) ws.setUserAgentString(ua);
+    if (Build.VERSION.SDK_INT < 30) noFileUrls(ws);
+    try { CookieManager cm = CookieManager.getInstance(); cm.setAcceptCookie(true); cm.setAcceptThirdPartyCookies(sv, false); }
+    catch (RuntimeException ignored) {}
+    sv.setWebChromeClient(new WebChromeClient());
+    sv.setWebViewClient(new WebViewClient() {
+      @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+        Uri u = r.getUrl();
+        return u == null || !"https".equalsIgnoreCase(u.getScheme()) || HOST.equalsIgnoreCase(u.getHost());
+      }
+      @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+        if (done.compareAndSet(false, true)) reply(cb, err("site"));
+        dlg.dismiss();
+        return true;
+      }
+    });
+
+    readBtn.setOnClickListener(v -> {
+      if (done.get()) return;
+      readBtn.setEnabled(false);
+      sv.evaluateJavascript("(function(){try{document.body.querySelectorAll('*').forEach(function(e){var c=getComputedStyle(e);if(c.display==='none'||c.visibility==='hidden')e.setAttribute('data-ns-unseen','')});return JSON.stringify({url:location.href,html:document.documentElement.outerHTML})}catch(e){return ''}})()", raw -> {
+        if (done.get()) return;
+        try {
+          if (raw == null || "null".equals(raw)) throw new JSONException("empty");
+          Object val = new JSONTokener(raw).nextValue();
+          if (!(val instanceof String) || ((String) val).isEmpty()) throw new JSONException("empty");
+          JSONObject obj = new JSONObject((String) val);
+          String curUrl = obj.optString("url", startUrl);
+          String html = obj.optString("html", "");
+          if (html.isEmpty()) throw new JSONException("empty");
+          byte[] bytes = html.getBytes(StandardCharsets.UTF_8);
+          if (bytes.length > 1500000) {
+            io.execute(() -> {
+              try {
+                File f = File.createTempFile("site", ".tmp", getCacheDir());
+                try (FileOutputStream o = new FileOutputStream(f)) { o.write(bytes); }
+                String key = UUID.randomUUID().toString();
+                siteFiles.put(key, f);
+                if (done.compareAndSet(false, true)) reply(cb, new JSONObject().put("url", curUrl).put("file", key));
+                else { siteFiles.remove(key); f.delete(); }
+              } catch (Exception e) {
+                if (done.compareAndSet(false, true)) reply(cb, err("article"));
+              }
+              runOnUiThread(() -> { if (!isDestroyed()) try { dlg.dismiss(); } catch (RuntimeException ignored) {} });
+            });
+            return;
+          }
+          if (done.compareAndSet(false, true)) reply(cb, new JSONObject().put("url", curUrl).put("html", html));
+          dlg.dismiss();
+        } catch (Exception e) {
+          if (done.compareAndSet(false, true)) reply(cb, err("article"));
+          dlg.dismiss();
+        }
+      });
+    });
+
+    box.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    box.addView(hint, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    box.addView(div, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+    box.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+    dlg.setContentView(box);
+    box.setOnApplyWindowInsetsListener((v, in) -> {
+      if (Build.VERSION.SDK_INT >= 30) {
+        android.graphics.Insets cut = in.getInsets(WindowInsets.Type.displayCutout());
+        android.graphics.Insets ime = in.getInsets(WindowInsets.Type.ime());
+        v.setPadding(cut.left, cut.top, cut.right, Math.max(cut.bottom, ime.bottom));
+        if (ime.bottom == 0) v.post(() -> hideDialogBars(dlg.getWindow()));
+        return WindowInsets.CONSUMED;
+      }
+      if (Build.VERSION.SDK_INT >= 28) {
+        DisplayCutout dc = in.getDisplayCutout();
+        int t = dc == null ? 0 : dc.getSafeInsetTop(), r = dc == null ? 0 : dc.getSafeInsetRight(), l = dc == null ? 0 : dc.getSafeInsetLeft(), b = Math.max(dc == null ? 0 : dc.getSafeInsetBottom(), in.getSystemWindowInsetBottom());
+        v.setPadding(l, t, r, b);
+        return in.consumeSystemWindowInsets();
+      }
+      v.setPadding(0, 0, 0, in.getSystemWindowInsetBottom());
+      return v.onApplyWindowInsets(in);
+    });
+    if (Build.VERSION.SDK_INT >= 33) {
+      dlg.getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
+        if (sv.canGoBack()) sv.goBack(); else dlg.dismiss();
+      });
+    }
+    dlg.setOnShowListener(d -> { hideDialogBars(dlg.getWindow()); box.post(() -> hideDialogBars(dlg.getWindow())); });
+    dlg.setOnDismissListener(d -> {
+      try { CookieManager.getInstance().flush(); } catch (RuntimeException ignored) {}
+      try { box.removeView(sv); sv.stopLoading(); sv.loadUrl("about:blank"); sv.clearHistory(); sv.destroy(); } catch (RuntimeException ignored) {}
+      ref[0] = null;
+      if (siteWeb == sv) siteWeb = null;
+      if (siteDialog == dlg) siteDialog = null;
+      if (done.compareAndSet(false, true)) reply(cb, err("cancelled"));
+      hideBars(); if (root != null) root.post(this::hideBars);
+    });
+    siteDialog = dlg;
+    Window w = dlg.getWindow();
+    if (w != null) {
+      w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+      w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+    }
+    dlg.show();
+    hideDialogBars(w);
+    sv.loadUrl(startUrl);
   }
 }

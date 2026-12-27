@@ -662,15 +662,39 @@ async function importMany(list) {
 }
 window.__many = (l) => importMany(l.filter((f) => !f.gone));
 /* an article or blog post, shared from the browser or pasted */
-async function linkSheet(v = '') { const { linkIn } = await getArt(); const i = h('input', { type: 'url', placeholder: 'https://', value: v, 'aria-label': 'Link', autocapitalize: 'off', autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') go(); } }), go = () => { const u = linkIn(i.value); if (!u) return toast('That is not a link'); openLink(u); }; sheet('An article or blog', h('p', { class: 'dim' }, 'Paste its link. Or, while reading it in your browser, tap Share and choose Nightstand.'), i, h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: go }, 'Open')); i.focus(); }
+async function linkSheet(v = '') { const { linkIn } = await getArt(); const i = h('input', { type: 'url', placeholder: 'https://', value: v, 'aria-label': 'Link', autocapitalize: 'off', autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') go(); } }), go = () => { const u = linkIn(i.value); if (!u) return toast('That is not a link'); openLink(u); }; sheet('An article or blog', h('p', { class: 'dim' }, 'Paste its link. Or, while reading it in your browser, tap Share and choose Nightstand.'), i, h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: go }, 'Open'), window.Native?.siteSignOut ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { Native.siteSignOut(); toast('Signed out of all sites'); } }, 'Sign out of all sites') : null); i.focus(); }
 let linkRun = 0;
-async function openLink(u) {
+async function openLink(u, loggedHtml, loggedUrl) {
   if (importing) { pendingLinks.push(u); return toast('Article queued until import finishes'); }
-  const { article } = await getArt();
-  const run = ++linkRun, have = (x) => [...S.books].find(([, b]) => b.web === x)?.[0]; if (R.id) closeBook(); if (have(u)) { closeSheet(); return openBook(have(u)); }
+  const { article, articleFromHtml } = await getArt();
+  const have = (x) => { const l = [...S.books].filter(([, b]) => b.web === x); return (l.find(([, b]) => !b.part) || l[0])?.[0]; }, reopen = async (id) => { await openBook(id); if (S.books.get(id)?.part) offerSignIn('Free part only.'); };
+  const signIn = () => {
+    const fn = window.Native?.siteLogin; if (!fn) return;
+    import('./android.js').then(({ ask2 }) => ask2((id) => fn.call(Native, id, u))).then(async (r) => {
+      if (!r) return;
+      const html = r.file ? await fetch('/_site?k=' + encodeURIComponent(r.file)).then((x) => x.text()) : r.html;
+      if (html) openLink(r.url || u, html, r.url || u);
+    }, (e) => { if (e?.code !== 'cancelled') toast(File.why(e?.code ? e : { code: 'article' })); });
+  };
+  const offerSignIn = (msg) => {
+    if (!window.Native?.siteLogin) return;
+    const t = $('#toast');
+    t.replaceChildren(h('span', {}, msg + ' '), h('button', { class: 'chip', style: 'margin-left:8px;min-height:36px;padding:0 12px;background:var(--bg);color:var(--ink)', onclick: () => { t.hidden = true; clearTimeout(tt); signIn(); } }, 'Sign in to this site'));
+    t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 12000);
+  };
+  const run = ++linkRun; if (R.id) closeBook(); if (loggedHtml == null && have(u)) { closeSheet(); return reopen(have(u)); }
   sheet('Getting the article', h('p', { role: 'status' }, new URL(u).hostname.replace(/^www\./, '') + '…')); let shut = false; onClose = () => { shut = true; };
-  try { const a = await article(u); if (shut || run !== linkRun) return; onClose = null; closeSheet(); if (a.web && have(a.web)) return openBook(have(a.web)); await openFile({ ...await File.hold(a.blob, a.name), web: a.web, site: a.site }); }
-  catch (e) { if (shut || run !== linkRun) return; if (!e?.code) console.warn(e); onClose = null; sheet('Could not open this page', h('p', {}, File.why(e?.code ? e : { code: 'article' })), h('button', { class: 'btn', onclick: () => openLink(u) }, 'Try again')); }
+  try {
+    const a = loggedHtml != null ? await articleFromHtml(loggedHtml, loggedUrl || u, { loggedIn: true }) : await article(u);
+    if (shut || run !== linkRun) return; onClose = null; closeSheet();
+    const old = a.web && have(a.web);
+    if (old && loggedHtml == null) return reopen(old);
+    await openFile({ ...await File.hold(a.blob, a.name), web: a.web, site: a.site });
+    const now = R.id && S.books.get(R.id)?.web === a.web ? R.id : null; if (!now) return;
+    if (a.partial) { S.books.get(now).part = 1; await S.save0('books', now, S.books.get(now), true); offerSignIn('Free part only.'); }
+    else if (old && old !== now && !S.marksOf(old).length) { await S.removeBook(old); } // the full text takes the place of the free part, unless you wrote in that one
+  }
+  catch (e) { if (shut || run !== linkRun) return; if (!e?.code) console.warn(e); onClose = null; sheet('Could not open this page', h('p', {}, File.why(e?.code ? e : { code: 'article' })), h('button', { class: 'btn', onclick: () => openLink(u) }, 'Try again'), window.Native?.siteLogin ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { closeSheet(); signIn(); } }, 'Sign in to this site') : null); }
 }
 window.__link = async (t) => { const { linkIn } = await getArt(); const u = linkIn(t); u ? openLink(u) : sheet('No link in that', h('p', {}, 'Nightstand can open a web page when you share its link. In your browser, use Share while the article is open.')); };
 /* what was read, and how much of it is left */
