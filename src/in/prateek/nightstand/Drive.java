@@ -56,6 +56,19 @@ final class Drive {
       }).addOnFailureListener(e -> { String w = why(e); d.on(null, w.equals("setup") || w.equals("play") ? w : "offline"); });
     } catch (RuntimeException e) { d.on(null, playOk() ? "offline" : "play"); }
   }
+  /** Silent token with only the drive.appdata scope, for the Explain server. Never touches last or the linked flag. */
+  void aiToken(Done d) {
+    if (!linked()) { d.on(null, "auth"); return; }
+    if (!playOk()) { d.on(null, "play"); return; }
+    try {
+      String ap = "https://www.googleapis.com/auth/drive.appdata";
+      AuthorizationRequest req = AuthorizationRequest.builder().setRequestedScopes(Collections.singletonList(new Scope(ap))).build();
+      Identity.getAuthorizationClient(a).authorize(req).addOnSuccessListener(r -> {
+        if (r.hasResolution() || r.getAccessToken() == null || !r.getGrantedScopes().contains(ap)) { d.on(null, "auth"); return; }
+        d.on(r.getAccessToken(), null);
+      }).addOnFailureListener(e -> { String w = why(e); d.on(null, w.equals("play") ? "play" : w.equals("offline") ? "offline" : "auth"); });
+    } catch (RuntimeException e) { d.on(null, playOk() ? "offline" : "play"); }
+  }
   static String why(Exception e) {
     int c = e instanceof ApiException ? ((ApiException) e).getStatusCode() : -1;
     if (c == ConnectionResult.SERVICE_MISSING || c == ConnectionResult.SERVICE_DISABLED || c == ConnectionResult.SERVICE_INVALID || c == ConnectionResult.SERVICE_VERSION_UPDATE_REQUIRED || c == CommonStatusCodes.API_NOT_CONNECTED) return "play";

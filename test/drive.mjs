@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -136,6 +136,98 @@ async web() { // articles, folders, zips
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs'), { tmpdir } = await import('node:os'), dir = mkdtempSync(tmpdir() + '/ns-'); mkdirSync(dir + '/Sub/Deeper', { recursive: true }); writeFileSync(dir + '/A.pdf', v(5)); writeFileSync(dir + '/Sub/Deeper/B.pdf', v(6)); writeFileSync(dir + '/Sub/photo.jpg', 'x');
   const n1 = await a.evaluate(() => __ns.S.books.size); await a.click('#add'); const { readFileSync: rd } = await import('node:fs'); // handed over in the page, because Chrome without a screen on Linux never finishes choosing a folder
   await a.evaluate((l) => { const P = HTMLInputElement.prototype, was = P.click; P.click = function () { if (!this.webkitdirectory) return was.call(this); P.click = was; const fs = l.map(([path, b]) => { const f = new File([new Uint8Array(b)], path.split('/').pop()); Object.defineProperty(f, 'webkitRelativePath', { value: 'Mine/' + path }); return f; }); Object.defineProperty(this, 'files', { value: fs }); this.dispatchEvent(new Event('change')); }; }, ['A.pdf', 'Sub/Deeper/B.pdf', 'Sub/photo.jpg'].map((f) => [f, [...rd(dir + '/' + f)]])); await btn(a, 'A whole folder').click(); await btn(a, 'Import all').click(); await a.waitForFunction(() => /Import finished/.test(document.querySelector('#sheet').innerText), null, { timeout: 20000 }); check('a whole folder comes in, folders inside it too', await a.evaluate(() => __ns.S.books.size) === n1 + 2); rmSync(dir, { recursive: true });
+  // aiToken: returns the token on a connected web device, throws auth when disconnected
+  check('aiToken returns token when Drive is connected', (await a.evaluate(() => __ns.File.cloud.aiToken())) === 'x');
+  const off = await device('OFF', undefined, false);
+  check('aiToken throws auth when Drive is not connected', await off.evaluate(() => __ns.File.cloud.aiToken().then(() => 'ok', (e) => e?.code)) === 'auth');
+},
+async articles() { // Substack overlays, unhiding public text, paid hard rules (all marking variants), siteLogin, ordinary prose
+  const a = await device('A'); await a.evaluate(() => localStorage.setItem('ns-phone', 'no'));
+  const read = (html, url, opts) => a.evaluate(async ([h, u, o]) => {
+    const { articleFromHtml } = await import('./article.js');
+    const { openEpub } = await import('./epub.js');
+    const res = await articleFromHtml(h, u, o);
+    const ep = await openEpub(res.blob);
+    let text = '';
+    for (let p = 1; p <= ep.numPages; p++) { const c = await ep.raw(p); text += c.text + '\n'; }
+    return { text, partial: !!res.partial, site: res.site, name: res.name };
+  }, [html, url, opts]);
+  const longP = (tag, n) => `<p>${`${tag} sentence number ${n} explains clearly how cash flow behaves across business cycles and why margins matter over time. `.repeat(4)}</p>`;
+
+  // 1. Public Substack-like page with subscribe/login/dialog overlays, blur, max-height/overflow clip, fade overlay
+  const subPub = `<!doctype html><html><head><title>Open Essay</title><meta property="og:site_name" content="SubTest"></head><body>
+    <div class="subscription-widget-wrap"><p>Subscribe now to get every post!</p><button>Subscribe</button></div>
+    <div class="subscribe-dialog" role="dialog"><p>Log in or subscribe to continue reading this popup.</p></div>
+    <div class="cookie-banner"><p>Accept all cookies banner</p></div>
+    <article><h1>Open Essay</h1>
+      ${longP('First', 1)}
+      <div style="max-height:80px;overflow:hidden;filter:blur(4px)">${longP('BlurredPublic', 2)}${longP('HiddenPublic', 3)}</div>
+      <div style="position:absolute;bottom:0;background:linear-gradient(transparent,white)"></div>
+      <div class="paywall-login"><p>Already a subscriber? Log in here.</p></div>
+      ${longP('Closing', 4)}
+    </article></body></html>`;
+  const r1 = await read(subPub, 'https://sub.example.com/p/open');
+  check('public Substack removes subscribe/login/cookie dialogs', !/Accept all cookies|Subscribe now to get|Already a subscriber|popup/i.test(r1.text), r1.text.slice(0, 300));
+  check('public Substack unhides blur/max-height/overflow text and is not partial', !r1.partial && r1.text.includes('BlurredPublic') && r1.text.includes('HiddenPublic') && r1.text.includes('Closing'), r1.text.slice(0, 400));
+
+  // 2. Public fallback from window._preloads.post.body_html (JSON.parse string form) and JSON-LD articleBody
+  const preJson = JSON.stringify({ post: { audience: 'everyone', title: 'Preload Post', body_html: longP('PreloadBody', 1) + longP('PreloadBody', 2) + longP('PreloadBody', 3), publishedBylines: [{ name: 'Asha' }] }, pub: { name: 'PrePub' } });
+  const rPre = await read(`<!doctype html><html><body><div id="root"></div><script>window._preloads = JSON.parse(${JSON.stringify(preJson)});</script></body></html>`, 'https://sub.example.com/p/preload');
+  check('public window._preloads body_html fallback works', !rPre.partial && rPre.text.includes('PreloadBody') && rPre.site === 'PrePub', JSON.stringify({ p: rPre.partial, s: rPre.site, t: rPre.text.slice(0, 120) }));
+
+  const rLd = await read(`<!doctype html><html><head><script type="application/ld+json">${JSON.stringify({ '@type': 'NewsArticle', headline: 'LD Story', isAccessibleForFree: true, publisher: { name: 'LD Press' }, articleBody: 'LDParagraph one explains carefully why liquidity matters when markets freeze unexpectedly.\n\nLDParagraph two adds enough public text so that the article stands on its own cleanly and completely.' })}</script></head><body><p>Loading…</p></body></html>`, 'https://news.example.com/ld');
+  check('public JSON-LD articleBody fallback works', !rLd.partial && rLd.text.includes('LDParagraph one') && rLd.text.includes('LDParagraph two'), rLd.text.slice(0, 200));
+
+  // 3. Paid hard rule — ALL marking variants: boolean false, "False", schema URL False, nested hasPart, Substack audience != everyone, .paywall block
+  const END = "The free part ends here. The rest is for this site's members.";
+  const paidVariants = [
+    ['jsonld bool false', `<script type="application/ld+json">${JSON.stringify({ '@type': 'Article', isAccessibleForFree: false, articleBody: 'SECRET_PAID_JSONLD_BODY '.repeat(20) })}</script>`],
+    ['jsonld string False', `<script type="application/ld+json">${JSON.stringify({ '@type': 'Article', isAccessibleForFree: 'False', articleBody: 'SECRET_PAID_JSONLD_BODY '.repeat(20) })}</script>`],
+    ['jsonld schema False', `<script type="application/ld+json">${JSON.stringify({ '@type': 'Article', isAccessibleForFree: 'https://schema.org/False', articleBody: 'SECRET_PAID_JSONLD_BODY '.repeat(20) })}</script>`],
+    ['jsonld nested hasPart', `<script type="application/ld+json">${JSON.stringify({ '@graph': [{ '@type': 'NewsArticle', hasPart: [{ '@type': 'WebPageElement', isAccessibleForFree: 'False', cssSelector: '.locked' }] }], articleBody: 'SECRET_PAID_JSONLD_BODY '.repeat(20) })}</script>`],
+    ['substack audience only_paid', `<script>window._preloads = JSON.parse(${JSON.stringify(JSON.stringify({ post: { audience: 'only_paid', body_html: '<p>' + 'SECRET_PAID_PRELOAD '.repeat(20) + '</p>' } }))});</script>`],
+    ['substack audience only_free', `<script>window._preloads = {"post":{"audience":"only_free","body_html":"<p>${'SECRET_PAID_PRELOAD '.repeat(20)}</p>"}};</script>`],
+    ['paywall block', ''],
+  ];
+  for (const [label, head] of paidVariants) {
+    const pw = label === 'paywall block' ? `<div class="paywall"><p>${'SECRET_PAYWALL_BLOCK '.repeat(20)}</p></div>` : `<div class="locked" style="display:none">${'SECRET_HIDDEN_DOM '.repeat(20)}</div><div style="filter:blur(5px)">${'SECRET_BLUR_DOM '.repeat(20)}</div>`;
+    const html = `<!doctype html><html><head><title>Paid Post</title>${head}</head><body><article><h1>Paid Post</h1>${longP('FreeTeaser', 1)}${pw}</article></body></html>`;
+    const r = await read(html, 'https://paid.example.com/p/' + encodeURIComponent(label));
+    check(`paid (${label}): free part only, partial, no secret text`, r.partial && r.text.includes('FreeTeaser') && r.text.includes(END) && !/SECRET_/.test(r.text), r.text.slice(0, 300));
+  }
+
+  // 4. loggedIn=true keeps exactly what the page shows and does not mark partial
+  const loggedHtml = `<!doctype html><html><head><title>Member Post</title><script type="application/ld+json">${JSON.stringify({ '@type': 'Article', isAccessibleForFree: false })}</script></head><body><article><h1>Member Post</h1>${longP('FreeTeaser', 1)}<div class="paywall">${longP('MemberFullBody', 2)}${longP('MemberExtra', 3)}</div></article></body></html>`;
+  const rLog = await read(loggedHtml, 'https://paid.example.com/p/member', { loggedIn: true });
+  check('loggedIn=true keeps full visible article and is not partial', !rLog.partial && rLog.text.includes('MemberFullBody') && !rLog.text.includes(END), rLog.text.slice(0, 300));
+
+  // 5. Ordinary article containing "subscribe" and "log in" in its own sentences keeps them
+  const ordinary = `<!doctype html><html><head><title>Plain Thoughts</title></head><body><article><h1>Plain Thoughts</h1><p>Many readers ask whether they should subscribe to a quiet weekly paper instead of chasing headlines all day. When I log in to my bank account each Friday I notice how calm habits beat frantic trading every single time. This ordinary essay deliberately talks about how people subscribe and log in without any popup.</p>${longP('OrdinaryBody', 2)}${longP('OrdinaryBody', 3)}</article></body></html>`;
+  const rOrd = await read(ordinary, 'https://blog.example.com/ordinary');
+  check('ordinary article keeps subscribe and log in in its own sentences', !rOrd.partial && rOrd.text.includes('should subscribe to') && rOrd.text.includes('When I log in to'), rOrd.text.slice(0, 300));
+
+  // 6. siteLogin flow through openLink (both partial toast button and error sheet button)
+  PAGES.set('https://paid2.example.com/post', { url: 'https://paid2.example.com/post', type: 'text/html', body: `<!doctype html><html><head><title>Gate Story</title></head><body><article><h1>Gate Story</h1>${longP('TeaserOnly', 1)}<div class="paywall"><p>SECRET_PAYWALL_DATA</p></div></article></body></html>` });
+  await a.evaluate((memberHtml) => {
+    window.Native.siteLogin = (cb, url) => setTimeout(() => window.__cb(cb, { url, html: memberHtml }), 30);
+  }, `<!doctype html><html><head><title>Gate Story</title></head><body><article><h1>Gate Story</h1>${longP('TeaserOnly', 1)}${longP('UnlockedMemberText', 2)}${longP('UnlockedMemberText', 3)}</article></body></html>`);
+  await a.evaluate(() => __ns.openLink('https://paid2.example.com/post'));
+  await shown(a);
+  check('partial article offers non-blocking Sign in to this site button', (await a.locator('#toast button', { hasText: 'Sign in to this site' }).count()) === 1 && (await a.locator('#flow').innerText()).includes('TeaserOnly'));
+  await a.locator('#toast button', { hasText: 'Sign in to this site' }).click();
+  await a.waitForFunction(() => document.querySelector('#flow')?.innerText.includes('UnlockedMemberText'), null, { timeout: 15000 });
+  const afterLogin = await a.locator('#flow').innerText();
+  check('siteLogin replaces partial with full member article', afterLogin.includes('UnlockedMemberText') && !afterLogin.includes(END) && !afterLogin.includes('SECRET_PAYWALL_DATA'));
+  await back(a);
+
+  // Also test unreadable page -> error sheet offers Sign in to this site
+  PAGES.set('https://wall.example.com/post', { url: 'https://wall.example.com/post', type: 'text/html', body: '<p>Please sign in</p>' });
+  await a.evaluate(() => __ns.openLink('https://wall.example.com/post'));
+  await a.waitForFunction(() => /Sign in to this site/.test(document.querySelector('#sheet')?.innerText || ''), null, { timeout: 10000 });
+  await a.locator('#sheet button', { hasText: 'Sign in to this site' }).click();
+  await a.waitForFunction(() => document.querySelector('#flow')?.innerText.includes('UnlockedMemberText'), null, { timeout: 15000 });
+  check('unreadable page error sheet offers Sign in to this site and loads member page', true);
+  await back(a);
 },
 async pen() { // a tablet with an S Pen
   const a = await device('T', { width: 1280, height: 800 }), d = await a.context().newCDPSession(a).catch(() => null); if (!d) return check('pen is tried in Chrome only', true); await open(a, 'Finance'); await btn(a, 'Deep').click(); await btn(a, 'One.pdf').click(); await shown(a);
