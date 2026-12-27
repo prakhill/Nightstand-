@@ -217,8 +217,17 @@ async articles() { // Substack overlays, unhiding public text, paid hard rules (
   await a.locator('#toast button', { hasText: 'Sign in to this site' }).click();
   await a.waitForFunction(() => document.querySelector('#flow')?.innerText.includes('UnlockedMemberText'), null, { timeout: 15000 });
   const afterLogin = await a.locator('#flow').innerText();
+await a.waitForTimeout(300); const webs = () => a.evaluate(() => [...__ns.S.books.values()].filter((b) => /paid2/.test(b.web || '')).map((b) => !!b.part)); check('the full text takes the place of the free part', JSON.stringify(await webs()) === '[false]', JSON.stringify(await webs()));
   check('siteLogin replaces partial with full member article', afterLogin.includes('UnlockedMemberText') && !afterLogin.includes(END) && !afterLogin.includes('SECRET_PAYWALL_DATA'));
   await back(a);
+
+  // a free part you wrote in is never thrown away
+  PAGES.set('https://paid3.example.com/post', { url: 'https://paid3.example.com/post', type: 'text/html', body: PAGES.get('https://paid2.example.com/post').body.replaceAll('Gate Story', 'Noted Story') });
+  await a.evaluate(() => __ns.openLink('https://paid3.example.com/post')); await shown(a); await mark(a, 5); await back(a); await a.evaluate(() => { document.querySelector('#toast').hidden = true; return __ns.openLink('https://paid3.example.com/post'); }); await shown(a);
+  check('opened again, the free part offers the sign-in again', await a.locator('#toast button', { hasText: 'Sign in to this site' }).isVisible()); await a.locator('#toast button', { hasText: 'Sign in to this site' }).click(); await a.waitForFunction(() => document.querySelector('#flow')?.innerText.includes('UnlockedMemberText')); await a.waitForTimeout(300);
+  check('a free part with your highlight stays, the full one is opened from now on', await a.evaluate(() => { const l = [...__ns.S.books].filter(([, b]) => /paid3/.test(b.web || '')); return l.length === 2 && l.some(([id, b]) => b.part && __ns.S.marksOf(id).length === 1); })); await back(a); await a.evaluate(() => __ns.openLink('https://paid3.example.com/post')); await shown(a); check('the full one', (await a.locator('#flow').innerText()).includes('UnlockedMemberText')); await back(a);
+  const seen = await read(`<html><head><title>Seen</title></head><body><article><h1>Seen story</h1>${longP('SeenText', 1)}${longP('SeenText', 2)}<div data-ns-unseen="">${longP('NotShownToMember', 3)}</div></article></body></html>`, 'https://paid.example.com/seen', { loggedIn: true }); check('after signing in: only what the site shows', seen.text.includes('SeenText') && !seen.text.includes('NotShownToMember'));
+  const tpl = await read(`<html><head><title>Tpl</title><script type="application/ld+json">{"@context":"https://schema.org","@type":"Article","headline":"Tpl","author":{"@type":"Person","name":"Ada Writer"}}</script></head><body><article><h1>Free story</h1>${longP('FreeAll', 1)}${longP('FreeAll', 2)}<div class="paywall"></div></article></body></html>`, 'https://free.example.com/tpl'); check('an empty paywall box is not a paid article, the author is found', !tpl.partial && tpl.text.includes('Ada Writer'), tpl.text.slice(0, 200));
 
   // Also test unreadable page -> error sheet offers Sign in to this site
   PAGES.set('https://wall.example.com/post', { url: 'https://wall.example.com/post', type: 'text/html', body: '<p>Please sign in</p>' });

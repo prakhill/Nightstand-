@@ -424,7 +424,10 @@ public class MainActivity extends Activity {
     @JavascriptInterface public void siteLogin(String cb, String url) { runOnUiThread(() -> openSiteLogin(cb, url)); }
     @JavascriptInterface public void siteSignOut() {
       runOnUiThread(() -> {
-        try { CookieManager cm = CookieManager.getInstance(); cm.removeAllCookies(null); cm.flush(); WebStorage.getInstance().deleteAllData(); }
+        try { CookieManager cm = CookieManager.getInstance(); cm.removeAllCookies(null); cm.flush(); }
+        catch (RuntimeException ignored) {}
+        // never deleteAllData(): the library itself lives in the same store, under the app's own address
+        try { WebStorage ws = WebStorage.getInstance(); ws.getOrigins(m -> { if (m != null) for (Object o : m.keySet()) { String k = String.valueOf(o); if (!k.contains(HOST)) ws.deleteOrigin(k); } }); }
         catch (RuntimeException ignored) {}
       });
     }
@@ -618,7 +621,7 @@ public class MainActivity extends Activity {
     readBtn.setOnClickListener(v -> {
       if (done.get()) return;
       readBtn.setEnabled(false);
-      sv.evaluateJavascript("(function(){try{return JSON.stringify({url:location.href,html:document.documentElement.outerHTML})}catch(e){return ''}})()", raw -> {
+      sv.evaluateJavascript("(function(){try{document.body.querySelectorAll('*').forEach(function(e){var c=getComputedStyle(e);if(c.display==='none'||c.visibility==='hidden')e.setAttribute('data-ns-unseen','')});return JSON.stringify({url:location.href,html:document.documentElement.outerHTML})}catch(e){return ''}})()", raw -> {
         if (done.get()) return;
         try {
           if (raw == null || "null".equals(raw)) throw new JSONException("empty");

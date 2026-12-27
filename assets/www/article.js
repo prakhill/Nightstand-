@@ -132,7 +132,7 @@ function cleanNoise(d, paid, loggedIn, paySelectors = []) {
       try { for (const el of [...d.querySelectorAll(sel)]) if (el.isConnected && !safeWrap(el)) el.remove(); } catch { /* ignore invalid selector */ }
     }
   }
-  const totalWords = wcount(d.body);
+  const bare = d.body.cloneNode(true); bare.querySelectorAll('script,style,noscript,template').forEach((x) => x.remove()); const totalWords = wcount(bare);
   const sels = paid || loggedIn ? NOISE : [...NOISE, '.paywall'];
   for (const sel of sels) {
     let nodes; try { nodes = [...d.querySelectorAll(sel)]; } catch { continue; }
@@ -150,9 +150,10 @@ export async function articleFromHtml(html, url, opts = {}) {
   const d = new DOMParser().parseFromString(html || '', 'text/html');
   if (!d.body) throw { code: 'article' };
   const meta = readPageMeta(d);
-  const paid = !loggedIn && (meta.paid || !!d.querySelector('.paywall'));
+  const paid = !loggedIn && (meta.paid || [...d.querySelectorAll('.paywall')].some((x) => wcount(x) > 0)); // an empty box is only a leftover of the template
+  if (loggedIn) d.querySelectorAll('[data-ns-unseen]').forEach((x) => x.remove()); // only what the site really shows this member
   fixUrls(d, url);
-  d.querySelectorAll('.mw-editsection,script,style,noscript').forEach((x) => x.remove());
+  d.querySelectorAll('.mw-editsection').forEach((x) => x.remove()); // scripts and noscript stay: Readability takes the author and late-loading pictures from them
   if (!paid && !loggedIn) unhidePublic(d);
   cleanNoise(d, paid, loggedIn, meta.paySelectors);
   const heads = [...d.querySelectorAll('h1')].map((x) => x.textContent.replace(/\s+/g, ' ').trim()).filter((x) => x.length > 3);

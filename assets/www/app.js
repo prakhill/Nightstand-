@@ -667,7 +667,7 @@ let linkRun = 0;
 async function openLink(u, loggedHtml, loggedUrl) {
   if (importing) { pendingLinks.push(u); return toast('Article queued until import finishes'); }
   const { article, articleFromHtml } = await getArt();
-  const have = (x) => [...S.books].find(([, b]) => b.web === x)?.[0];
+  const have = (x) => { const l = [...S.books].filter(([, b]) => b.web === x); return (l.find(([, b]) => !b.part) || l[0])?.[0]; }, reopen = async (id) => { await openBook(id); if (S.books.get(id)?.part) offerSignIn('Free part only.'); };
   const signIn = () => {
     const fn = window.Native?.siteLogin; if (!fn) return;
     import('./android.js').then(({ ask2 }) => ask2((id) => fn.call(Native, id, u))).then(async (r) => {
@@ -682,16 +682,17 @@ async function openLink(u, loggedHtml, loggedUrl) {
     t.replaceChildren(h('span', {}, msg + ' '), h('button', { class: 'chip', style: 'margin-left:8px;min-height:36px;padding:0 12px;background:var(--bg);color:var(--ink)', onclick: () => { t.hidden = true; clearTimeout(tt); signIn(); } }, 'Sign in to this site'));
     t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 12000);
   };
-  const run = ++linkRun; if (R.id) closeBook(); if (loggedHtml == null && have(u)) { closeSheet(); return openBook(have(u)); }
+  const run = ++linkRun; if (R.id) closeBook(); if (loggedHtml == null && have(u)) { closeSheet(); return reopen(have(u)); }
   sheet('Getting the article', h('p', { role: 'status' }, new URL(u).hostname.replace(/^www\./, '') + '…')); let shut = false; onClose = () => { shut = true; };
   try {
     const a = loggedHtml != null ? await articleFromHtml(loggedHtml, loggedUrl || u, { loggedIn: true }) : await article(u);
     if (shut || run !== linkRun) return; onClose = null; closeSheet();
     const old = a.web && have(a.web);
-    if (old && loggedHtml == null) return openBook(old);
-    if (old && loggedHtml != null) await S.removeBook(old);
+    if (old && loggedHtml == null) return reopen(old);
     await openFile({ ...await File.hold(a.blob, a.name), web: a.web, site: a.site });
-    if (a.partial) offerSignIn('Free part only.');
+    const now = R.id && S.books.get(R.id)?.web === a.web ? R.id : null; if (!now) return;
+    if (a.partial) { S.books.get(now).part = 1; await S.save0('books', now, S.books.get(now), true); offerSignIn('Free part only.'); }
+    else if (old && old !== now && !S.marksOf(old).length) { await S.removeBook(old); } // the full text takes the place of the free part, unless you wrote in that one
   }
   catch (e) { if (shut || run !== linkRun) return; if (!e?.code) console.warn(e); onClose = null; sheet('Could not open this page', h('p', {}, File.why(e?.code ? e : { code: 'article' })), h('button', { class: 'btn', onclick: () => openLink(u) }, 'Try again'), window.Native?.siteLogin ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { closeSheet(); signIn(); } }, 'Sign in to this site') : null); }
 }
