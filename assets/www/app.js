@@ -1401,14 +1401,22 @@ window.__explain = async (text, m = {}) => {
 };
 function chrome() {
   $('#listen').replaceChildren(ib(R.speak ? 'stop' : 'play', R.speak ? 'Stop listening' : 'Listen', listen, R.speak ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'), R.speak ? h('button', { class: 'chip', 'aria-label': 'Sleep timer', onclick: napNext }, nap === 'ch' ? 'Stops at chapter end' : nap ? `Stops in ${nap} min` : 'Sleep timer') : null); [...$('#listen').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
-  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('bulb', 'Understand this page', () => understandSheet()), ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
-  [...$('#top').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
+  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('bulb', 'Understand this page', () => understandSheet()), ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark, 'mk'), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
+  [...$('#top').childNodes].forEach((n) => n.nodeType === 3 && n.remove()); ribbon();
 }
-const here = () => S.marksOf(R.id, 'bm').filter((m) => { if (R.mode === 'page') return m.p === R.pos.p; const i = R.spans?.length ? key(R.pos.p, R.pos.o) : 0, k = key(m.p, m.o || 0); return k >= i && k < nextKey(); });
-function nextKey() { if (R.page + 1 >= R.pages) return key(R.sec.b + 1, 0); const L = book.getBoundingClientRect().left - book.scrollLeft + (R.page + 1) * R.W; const s = R.spans.find((q) => q.getClientRects()[0]?.left >= L); return s ? key(s._pos[0], s._pos[1]) : key(R.sec.b + 1, 0); }
-function ribbon() { if (R.x && (R.mode === 'page' || R.sec)) $('#ribbon').hidden = !here().length; }
+// the first word of page n of the section on screen (halving the search: pages follow each other in the text)
+function edge(n) {
+  if (n <= 0) return key(R.sec.a, 0); if (n >= R.pages) return key(R.sec.b + 1, 0);
+  const L = book.getBoundingClientRect().left - book.scrollLeft + n * R.W - 1, sp = R.spans; let a = 0, z = sp.length;
+  while (a < z) { const m = (a + z) >> 1; let q = m, r; while (q < z && !(r = sp[q].getClientRects()[0])) q++; if (q >= z || r.left >= L) z = m; else a = q + 1; }
+  return sp[a] ? key(sp[a]._pos[0], sp[a]._pos[1]) : key(R.sec.b + 1, 0);
+}
+const nextKey = () => edge(R.page + 1);
+// the bookmarks on the page you see
+function here() { const l = S.marksOf(R.id, 'bm'); if (R.mode === 'page') return l.filter((m) => m.p === R.pos.p); if (!l.length || !R.sec) return []; const i = edge(R.page), z = edge(R.page + 1), at = key(R.pos.p, R.pos.o || 0); return l.filter((m) => { const k = key(m.p, m.o || 0); return k === at || (k >= i && k < z); }); }
+function ribbon() { if (!R.x || !(R.mode === 'page' || R.sec)) return; const on = here().length > 0, b = $('#top .mk'); $('#ribbon').hidden = !on; b?.classList.toggle('kept', on); b?.setAttribute('aria-pressed', on); }
 function bookmark() {
-  const m = here(); if (m.length) m.forEach((x) => S.remove('marks', x.id)); else { const s = R.mode === 'book' && R.spans.find((q) => q._t && key(q._pos[0], q._pos[1] + q._pos[2]) > key(R.pos.p, R.pos.o)); S.save('marks', S.id(), { t: 'bm', book: R.id, p: R.pos.p, o: R.mode === 'book' ? R.pos.o : 0, q: s ? s.parentNode.textContent.slice(0, 90) : '', at: Date.now() }); }
+  const m = here(); if (m.length) { m.forEach((x) => S.remove('marks', x.id)); toast('Bookmark removed'); } else { toast('Bookmark set. All your bookmarks are in the list at the top.'); const s = R.mode === 'book' && R.spans.find((q) => q._t && key(q._pos[0], q._pos[1] + q._pos[2]) > key(R.pos.p, R.pos.o)); S.save('marks', S.id(), { t: 'bm', book: R.id, p: R.pos.p, o: R.mode === 'book' ? R.pos.o : 0, q: s ? s.parentNode.textContent.slice(0, 90) : '', at: Date.now() }); }
   ribbon();
 }
 
