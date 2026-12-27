@@ -83,7 +83,13 @@ W, H = [int(x) for x in re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1]]
 x, y = W * 3 // 10, H // 2 + (32 if W < 900 else 0) # on a word, not between two paragraphs; inside the left page on tablet or main column on phone
 for k in ('window_animation_scale', 'transition_animation_scale', 'animator_duration_scale'): sh(f'settings put global {k} 0') # nothing slides while it is being tapped; on again for the page turn
 sh('settings put secure immersive_mode_confirmations confirmed') # no "Viewing full screen" message over the app
-adb('logcat', '-c'); sh('am start -W -n ' + A); texts('Notes from every book', 90); shot('library')
+adb('logcat', '-c'); sh('am start -W -n ' + A)
+if 'Notes from every book' not in texts('Notes from every book', 90): # not in front: a crash of the app is a fault; closed by Android itself (Google Play Services restarts on a new device and takes others along) gets one more start
+    d = adb('logcat', '-d', '-b', 'main,system,crash,events'); open('shots/first-start.txt', 'w').write(d[-400000:]); why = [l for l in d.splitlines() if 'in.prateek.nightstand' in l and re.search(r'am_kill|am_crash|am_anr|am_proc_died|Killing|Force stopping|has died|FATAL|Fatal signal', l)]
+    print('NOT IN FRONT after the first start:', *(why[-8:] or ['no reason in the log']), sep='\n  '); shot('first-start')
+    check('the app did not crash at the start', not re.search(r'(am_crash|am_anr)[^\n]*in\.prateek|Process: in\.prateek\.nightstand|>>> in\.prateek\.nightstand[^\n]* <<<', d)); sh('am start -W -n ' + A)
+    check('the library opens', 'Notes from every book' in texts('Notes from every book', 90))
+shot('library')
 check('full screen on start (status and nav bars hidden)', wait(bars_hidden))
 
 found = steps('one.pdf', ('Open', True), ('This device or another app', False)); shot('picker')
