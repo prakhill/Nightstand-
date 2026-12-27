@@ -5,6 +5,10 @@ const modeOf = (pairs) => { const m = new Map(); let best, bn = -1; for (const [
 const ends = (t) => /[.!?:;…]["”’')\]]*$/.test(t);
 const bullet = (t) => /^([•●▪■◦‣⁃∙○*–—-]\s|\(?(\d{1,2}|[a-zA-Z]|[ivx]{1,4})[.)]\s)/.test(t);
 
+// where a letter stands inside a piece of text (0 to 1), and which letter stands at such a place: letters are not equally wide, so their widths are measured
+let pen = null; const wide = (t) => { pen ||= Object.assign(document.createElement('canvas').getContext('2d'), { font: '40px serif' }); return pen.measureText(t).width; };
+export const along = (t, k) => k <= 0 ? 0 : k >= t.length ? 1 : wide(t.slice(0, k)) / (wide(t) || 1);
+export const letterAt = (t, at) => { let a = 0, z = t.length; while (a < z) { const m = (a + z) >> 1; if (along(t, m + 1) <= at) a = m + 1; else z = m; } return a; };
 export class Extractor {
   constructor(pdf, lib) { this.pdf = pdf; this.lib = lib; this.rawC = new Map(); this.secC = new Map(); this.scans = new Map(); this.N = pdf.numPages; }
   secOf(p) { return Math.floor((p - 1) / SEC); }

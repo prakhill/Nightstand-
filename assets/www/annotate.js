@@ -1,5 +1,6 @@
 // Writes highlights, notes and pen strokes into a copy of the PDF as standard annotations other PDF apps can read.
 // Heavy pdf-lib load/save runs in pdfwrite.worker.js so saving a 100 MB PDF never blocks the main thread.
+import { along } from './extract.js';
 const UL = { y: [.85, .66, 0], b: [.18, .47, .77], g: [.3, .6, .19], r: [.82, .22, .17] }, HL = { y: [.95, .83, .36], b: [.56, .76, .93], g: [.65, .84, .54], r: [.95, .63, .6] }, INK = { ink: [.1, .1, .1], red: [.82, .22, .17], blue: [.18, .47, .77], yellow: [.94, .77, .1], green: [.35, .66, .24] };
 let W = null, wT = 0, wSeq = 0; const wWait = new Map();
 function workerCall(msg) {
@@ -20,7 +21,7 @@ const load = () => L ||= new Promise((ok, no) => { const s = document.createElem
 // boxes (in page points, top-left origin) that a highlight covers on page n
 export function rects(raw, m) {
   const n = raw.n, a = m.p < n ? 0 : m.o, z = m.p2 > n ? 1e9 : m.o2, out = [];
-  for (const r of raw.rows) { const xs = []; for (const [i, l, x, w] of r.map) { const s = Math.max(a, r.o + i), e = Math.min(z, r.o + i + l); if (e > s) xs.push(x + (s - r.o - i) / l * w, x + (e - r.o - i) / l * w); } if (xs.length) { const x0 = Math.min(...xs); out.push([x0, r.y - r.size * .85, Math.max(...xs) - x0, r.size * 1.15]); } }
+  for (const r of raw.rows) { const xs = []; for (const [i, l, x, w] of r.map) { const s = Math.max(a, r.o + i), e = Math.min(z, r.o + i + l); if (e > s) { const t = raw.text.slice(r.o + i, r.o + i + l); xs.push(x + along(t, s - r.o - i) * w, x + along(t, e - r.o - i) * w); } } if (xs.length) { const x0 = Math.min(...xs); out.push([x0, r.y - r.size * .85, Math.max(...xs) - x0, r.size * 1.15]); } }
   return out;
 }
 const mine = 'NightstandMarks';
@@ -47,7 +48,9 @@ export async function annotated(blob, pdf, x, marks, keep) {
         const q = []; let ops = '', all = []; const col = (m.u ? UL : HL)[m.c] || HL.y;
         for (const [a, b, w, h] of rects(await x.raw(n), m)) { const t = [P(a, b), P(a + w, b), P(a, b + h), P(a + w, b + h)]; q.push(...t.flat()); all.push(...t); ops += m.u ? `${t[2].join(' ')} m ${t[3].join(' ')} l S\n` : `${t[0].join(' ')} m ${t[1].join(' ')} l ${t[3].join(' ')} l ${t[2].join(' ')} l h f\n`; }
         if (!all.length) continue; const xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
-        annots.push({ n, dict: { Subtype: m.u ? 'Underline' : 'Highlight', QuadPoints: q, C: col }, contents: m.n && n === m.p ? m.n : undefined, ops: `/G gs ${col.join(' ')} rg ${col.join(' ')} RG 1.4 w\n${ops}`, box: [Math.min(...xs), Math.min(...ys) - 1, Math.max(...xs), Math.max(...ys)], gs: { BM: 'Multiply' } });
+        // Google Drive makes a comment of every annotation called Highlight and paints them all the same pale yellow. Called Squiggly, with the coloured bar as its picture, it shows as it should, there and everywhere else
+        annots.push({ n, dict: { Subtype: m.u ? 'Underline' : 'Squiggly', QuadPoints: q, C: col }, ops: `/G gs ${col.join(' ')} rg ${col.join(' ')} RG 1.4 w\n${ops}`, box: [Math.min(...xs), Math.min(...ys) - 1, Math.max(...xs), Math.max(...ys)], gs: { BM: 'Multiply' } });
+        if (m.n && n === m.p) annots.push({ ...annots.at(-1), dict: { Subtype: 'Highlight', QuadPoints: q, C: col }, contents: m.n, ops: '' }); // the words you wrote about it: here a comment is just right, without a second coat of colour
       } else if (m.t === 'note') {
         const [a, b] = P(vp.width - 30, 14), [d, e] = P(vp.width - 12, 32), box = [Math.min(a, d), Math.min(b, e), Math.max(a, d), Math.max(b, e)];
         annots.push({ n, dict: { Subtype: 'Text', Name: 'Note', C: HL.y }, contents: m.n || '', ops: `/G gs ${HL.y.join(' ')} rg .3 G ${box[0]} ${box[1]} 18 18 re B`, box, gs: { CA: 1 } });

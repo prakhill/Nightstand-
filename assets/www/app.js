@@ -1,5 +1,5 @@
 import { S } from './store.js';
-import { Extractor } from './extract.js';
+import { Extractor, letterAt } from './extract.js';
 import * as File from './device.js';
 import { kind, openEpub, openText, notesIn, withNotes, booksIn } from './epub.js';
 import * as Cloud from './cloud.js';
@@ -522,6 +522,9 @@ function bulkRenameSheet(items) {
 
 /* ---------- files on this device, Drive and OneDrive ---------- */
 const saving = new Set(), unsaved = (b) => !!b.drive && (b.chg || 0) > (b.drive.saved || 0);
+// highlights that an older version wrote: Google Drive shows those pale (see annotate.js), so such a PDF is written once more, one at a time, while nothing is being read
+const dull = (id, b) => b.drive?.saved && !b.drive.off && (b.drive.w || 1) < 2 && (b.size || 0) < 4e7 && /\.pdf$/i.test(b.drive.title || '') && S.marksOf(id).some((m) => m.t === 'hl' && !m.u), tried = new Set();
+async function brighten() { if (importing || pushJob || saving.size || R.id || document.hidden || navigator.onLine === false) return; for (const [id, b] of S.books) if (!tried.has(id) && dull(id, b) && (File.cloud.connected() || !File.isDrive(b.drive.uri)) && await S.getFile(id)) { tried.add(id); return saveDrive(id, null); } }
 const synced = () => File.cloud.connected() ? ' Your notes are kept in Nightstand and reach your other devices through your Drive.' : ' Your notes are kept in the app on this device only.';
 const driveNote = (b) => `From ${b.site || (b.drive.place === 'this phone' ? 'this device' : b.drive.place)}. ` + (b.missing ? 'It is no longer there; this is the last copy.' : b.drive.off ? File.why({ code: b.drive.off }) + synced() : unsaved(b) ? 'Your latest changes are not in the file yet.' : 'Your changes are saved inside this file.');
 const folders = () => S.marks.get('cfg-folders')?.folders || [], setFolders = (f) => S.save('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: f });
@@ -750,7 +753,7 @@ async function refresh(id, uri, quick) {
     if (b && !(File.isDrive(uri) && File.cloud.connected()) && (s.marks.at || 0) > since) for (const m of S.marksOf(id)) if (!inside.has(m.id) && (m.updated || 0) <= since) await S.purge('marks', m.id); // removed on another device
     for (const [k, m] of inside) { const o = S.marks.get(k); if ((S.gone.get('marks/' + k) || 0) >= (m.updated || 1)) continue; /* removed meanwhile */ if (!o || (o.updated || 0) < (m.updated || 0)) await S.save0('marks', k, m, true); }
   }
-  if (b) { if (b.drive.sha && b.drive.sha !== r.sha) { delete b.drive.copy; delete b.drive.sent; } /* another app changed it: its Drive copy is out of date */ b.drive.sha = r.sha; b.drive.mod = m0.mod; if ((s.marks?.at || 0) < (b.drive.saved || 0) && S.marksOf(id).length) b.chg = Date.now(); b.size = s.blob.size; await S.save0('books', id, b, true); }
+  if (b) { if (b.drive.sha && b.drive.sha !== r.sha) { delete b.drive.copy; delete b.drive.sent; } /* another app changed it: its Drive copy is out of date */ b.drive.sha = r.sha; b.drive.mod = m0.mod; b.drive.w = s.marks?.w || 1; if ((s.marks?.at || 0) < (b.drive.saved || 0) && S.marksOf(id).length) b.chg = Date.now(); b.size = s.blob.size; await S.save0('books', id, b, true); }
   return { ...r, ...s };
 }
 async function slides(pdf) { if (pdf.epub) return false; const v = (await pdf.getPage(Math.min(2, pdf.numPages))).getViewport({ scale: 1 }); return v.width > v.height * 1.05; }
@@ -877,7 +880,7 @@ async function openFile(f, quiet) {
     const pdf = await openPdf(r.blob, quiet === 'many'); await makeCover(id, pdf).catch(() => {}); const was = await Cloud.recall(id, r.sha).catch(() => null), old = was?.book || {}, isSlide = await slides(pdf);
     const sorted = old.shelf && old.kind ? { kind: old.kind, shelf: old.shelf, field: old.field, topic: old.topic } : await sortBook(pdf, `${pdf.title || ''} ${f.name}`, f.folder, f.web, { slides: isSlide, knownKind: old.kindBy === 'me' ? old.kind : undefined, knownShelf: old.shelf || undefined, knownField: old.field || undefined });
     const title = old.title || pdf.title || f.name.replace(/\.(pdf|epub|txt|md)$/i, '');
-    await S.save0('books', id, { title, pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, kind: old.kind || sorted.kind, shelf: old.shelf || sorted.shelf || undefined, field: old.field || sorted.field || undefined, topic: old.topic || sorted.topic || undefined, shelfBy: old.shelfBy, kindBy: old.kindBy, auto: SORT_VER, nameKeep: old.nameKeep, metaAt: old.metaAt || Date.now(), opened: old.opened, mode: isSlide ? 'page' : 'book', ...(f.web ? { web: f.web, site: f.site } : {}), drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: File.isLocal(f.uri) ? 'app' : 'readonly' }) } });
+    await S.save0('books', id, { title, pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, kind: old.kind || sorted.kind, shelf: old.shelf || sorted.shelf || undefined, field: old.field || sorted.field || undefined, topic: old.topic || sorted.topic || undefined, shelfBy: old.shelfBy, kindBy: old.kindBy, auto: SORT_VER, nameKeep: old.nameKeep, metaAt: old.metaAt || Date.now(), opened: old.opened, mode: isSlide ? 'page' : 'book', ...(f.web ? { web: f.web, site: f.site } : {}), drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), w: r.marks?.w || 1, ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: File.isLocal(f.uri) ? 'app' : 'readonly' }) } });
     let back = 0; for (const [k, x] of was?.marks || []) { const o = S.marks.get(k); if (!o || (o.updated || 0) < (x.updated || 0)) { await S.save0('marks', k, x, true); back++; } } if (back) { const b = S.books.get(id); b.chg = Date.now() + 1; await S.save0('books', id, b, true); }
     pdf.destroy(); if (twin) await adopt(twin[0], id); if (onPhone(S.books.get(id) || {}) && phoneSync() && File.cloud.connected() && navigator.onLine !== false && quiet !== 'many') copyToDrive(id, true); /* into Drive right away, while it is being read */
     if (Object.keys(Cloud.wish()).length) getDisc().then((D) => D.matchWishOnImport(S.books.get(id), Cloud)).then((hit) => { if (hit) { if (!R.id) library(true); syncSoon(); } }).catch(() => {});
@@ -954,15 +957,15 @@ async function saveDrive(id, loud, again) {
   const b = S.books.get(id); if (!b?.drive || (saving.has(id) && !again)) return; if (b.drive.off === 'text') return; if (b.drive.off === 'readonly') { if (loud) readOnlySheet(id); return; } saving.add(id); if (!R.id) library(true); const at = Date.now(); let pdf = null;
   try {
     const all = S.marksOf(id), base = await S.file(id); pdf = await openPdf(base);
-    const keep = { v: 1, at, pos: b.pos, pct: b.pct, list: all.map(({ book, ...m }) => ({ ...m, id: m.id.replace(id, '@') })) };
+    const keep = { v: 1, w: 2, at, pos: b.pos, pct: b.pct, list: all.map(({ book, ...m }) => ({ ...m, id: m.id.replace(id, '@') })) };
     await S.backup(id, snap(id)); let out; if (pdf.plain) throw { code: 'text' }; if (pdf.epub) out = await withNotes(base, keep); else { const x = extractor(pdf); await loadScans(id, x); out = await (await getAnn()).annotated(base, pdf, x, all.filter((m) => m.t === 'hl' || m.t === 'note' || (m.t === 'ink' && m.s?.length)), keep); }
-    const r = await File.write(b.drive.uri, out, b.drive.sha), n = S.books.get(id); if (n) { const { off, ...d } = n.drive; n.drive = { ...d, sha: r.sha, mod: r.mod, saved: at }; await S.save0('books', id, n, true); }
-    if (!document.hidden) toast(File.isDrive(b.drive.uri) ? 'Saved in Google Drive' : (b.drive.place === 'this phone' || b.drive.place === 'this device') ? 'Saved in the file' : `Handed to the ${b.drive.place} app, which uploads it`);
+    const r = await File.write(b.drive.uri, out, b.drive.sha), n = S.books.get(id); if (n) { const { off, ...d } = n.drive; n.drive = { ...d, sha: r.sha, mod: r.mod, saved: at, w: 2 }; await S.save0('books', id, n, true); }
+    if (!document.hidden && loud !== null) toast(File.isDrive(b.drive.uri) ? 'Saved in Google Drive' : (b.drive.place === 'this phone' || b.drive.place === 'this device') ? 'Saved in the file' : `Handed to the ${b.drive.place} app, which uploads it`);
   } catch (e) {
     pdf?.destroy(); pdf = null;
-    if (e?.code === 'changed' && !again) { try { await refresh(id, b.drive.uri); } catch { /* the retry reports it */ } return saveDrive(id, loud, true); }
+    if (e?.code === 'changed' && !again) { try { await refresh(id, b.drive.uri); } catch { /* the retry reports it */ } if (loud === null && S.books.get(id)?.drive.w > 1) { saving.delete(id); return; } /* another device did it meanwhile */ return saveDrive(id, loud, true); }
     console.warn(e); if (['readonly', 'signed', 'locked', 'text'].includes(e?.code)) { b.drive.off = e.code; S.save0('books', id, b, true); }
-    loud ? sheet('Not saved in the file', h('p', {}, File.why(e)), h('p', { class: 'dim' }, 'Your notes are safe in the app.')) : toast(['signed', 'locked'].includes(e?.code) ? File.why(e) + ' Your notes are kept in the app.' : 'Saved on this device. It will go into the file when it can be reached.');
+    loud === null ? null : loud ? sheet('Not saved in the file', h('p', {}, File.why(e)), h('p', { class: 'dim' }, 'Your notes are safe in the app.')) : toast(['signed', 'locked'].includes(e?.code) ? File.why(e) + ' Your notes are kept in the app.' : 'Saved on this device. It will go into the file when it can be reached.');
   }
   pdf?.destroy(); saving.delete(id); if (!R.id) library(true); const z = S.books.get(id);
   if (z && z.drive.saved === at && unsaved(z) && R.id !== id) return saveDrive(id); // marked again while it was saving
@@ -1077,26 +1080,40 @@ async function openBook(id, at, silentSnap, fromEl) {
   if (location.hash !== '#reading') location.hash = 'reading';
   chrome(); showBack(); pinned();
   try {
-    for (let i = 0; saving.has(id) && i < 300; i++) await sleep(100); if (R.id !== id) return;
-    if (File.cloud.connected() && navigator.onLine !== false && Date.now() - Cloud.state.at > 6e4) { await Promise.race([Cloud.sync(() => null), sleep(2500)]); if (R.id !== id) return; } // the place reached on another device
-    const u = b.drive?.uri, have = !!(u && await S.getFile(id)); if (u) await (have ? Promise.race([refresh(id, u, true), sleep(12000).then(() => { throw { code: 'read' }; })]) : refresh(id, u)).catch(async (e) => { if (!await S.getFile(id)) throw new Error(File.why(e)); toast('Showing the last copy. The original could not be reached.'); }); if (R.id !== id) return;
-    if (b.pos) R.pos = { ...b.pos }; if (at) R.pos = { p: at.p, o: at.o || 0 }; const f = await S.file(id), pdf = await openPdf(f); if (R.id !== id) return pdf.destroy();
+    // With a copy on the device the book opens at once and can be used; the internet is asked meanwhile, never waited for
+    const kept = !!await S.getFile(id), at0 = b.posAt || 0, news = File.cloud.connected() && navigator.onLine !== false && Date.now() - Cloud.state.at > 6e4 ? Cloud.sync(() => null).catch(() => {}) : null; if (R.id !== id) return;
+    if (!kept) { for (let i = 0; saving.has(id) && i < 300; i++) await sleep(100); if (news) await Promise.race([news, sleep(2500)]); if (R.id !== id) return; }
+    const u = b.drive?.uri; if (u && !kept) await refresh(id, u).catch((e) => { throw new Error(File.why(e)); }); if (R.id !== id) return;
+    R.still = !!news && !at; if (b.pos) R.pos = { ...b.pos }; if (at) R.pos = { p: at.p, o: at.o || 0 }; const f = await S.file(id), pdf = await openPdf(f); if (R.id !== id) return pdf.destroy();
     R.pdf = pdf; R.x = extractor(pdf); await loadScans(id, R.x); if (R.id !== id) return pdf.destroy(); if (pdf.epub) R.mode = 'book'; $('#mode').hidden = !!pdf.epub; R.N = pdf.numPages; R.pos.p = Math.min(R.pos.p, R.N); $('#scrub').max = R.N;
     if (!await S.getFile('cover:' + id)) makeCover(id, pdf).catch(() => {});
     if (pdf.plain && b.drive) b.drive.off = 'text'; b.opened = Date.now(); b.pages = R.N; S.save('books', id, b); outline(id);
     await setMode(R.mode); mem('ns-open', '1');
+    if (kept && u) lookLater(id, u); if (news) follow(id, news, at0, !!at);
     let seen; try { seen = localStorage.getItem('ns-tip'); localStorage.setItem('ns-tip', 1); } catch { seen = 1; }
     if (!seen) toast('Tap the right or left edge to turn the page, the middle for the menu');
   } catch (e) { if (R.id === id) { stopMorph(); wait(h('div', {}, h('p', {}, e?.name ? (e.name === 'Error' ? e.message : 'This PDF could not be opened.') : 'This PDF could not be opened.'), h('button', { class: 'btn', onclick: closeBook }, 'Back to library'))); console.error(e); } }
 }
+// a newer file in Drive is noticed while the book is open, and taken in as soon as it is closed
+const newer = new Set();
+function lookLater(id, uri) { File.info(uri).then((m) => { const b = S.books.get(id); if (b && !m.gone && m.mod && m.mod !== b.drive.mod && !saving.has(id)) newer.add(id); }).catch(() => { if (R.id === id && navigator.onLine !== false) toast('Showing the last copy. The original could not be reached.'); }); }
+// the place reached on another device: gone to if nothing was touched here yet, else a button leads there
+function follow(id, news, at0, sent) {
+  news.then(async () => {
+    const b = S.books.get(id), still = R.still; R.still = false; if (R.id !== id || !b?.pos || sent || (b.posAt || 0) <= at0) return; const to = { ...b.pos }; if (key(to.p, to.o || 0) === key(R.pos.p, R.pos.o || 0)) return;
+    if (still) { await go(to.p, to.o || 0); toast('Here is where you stopped on your other device'); } else { (R.hist ||= []).push(to); later.n = 0; showBack(); }
+  }).catch(() => { R.still = false; });
+}
+for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { R.still = false; }, true);
 function closeBook() {
-  if (!R.id) return; stopMorph(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; savePos(true); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  if (!R.id) return; stopMorph(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; if (!R.still) savePos(true); R.still = false; clearTimeout(pT); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   dropKept(); R.on = null; R.readySec?.clear(); cv.width = cv.height = 0;
   hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
   const backCv = document.querySelector(`#grid [data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
   if (backCv) morphBook(backCv, false);
   if (location.hash === '#reading') history.back();
   if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon(); if (phoneSync()) setTimeout(pushAll, 1500);
+  if (newer.delete(was)) setTimeout(() => { const b = S.books.get(was); if (b && R.id !== was && !saving.has(was)) refresh(was, b.drive.uri, true).catch(() => { /* next time */ }); }, 400);
 }
 addEventListener('hashchange', () => { if (location.hash !== '#reading' && R.id) closeBook(); });
 async function outline(id) {
@@ -1328,7 +1345,7 @@ function showBack() { const b = $('#goback'), l = R.hist?.at(-1); b.hidden = !l 
 $('#goback').onclick = () => { const l = R.hist.pop(); later.n = 0; go(l.p, l.o).then(showBack).catch(() => {}); };
 const jump = (p, o = 0) => { if (Math.abs(p - R.pos.p) > 2) { (R.hist ||= []).push({ ...R.pos }); if (R.hist.length > 10) R.hist.shift(); later.n = 0; } showBack(); return go(p, o).catch(() => { wait(''); toast('That page could not be opened'); }); };
 let pT; function savePos(now) {
-  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x) return; const n = frac(); const done = n >= 1 || (!!b.done && n > .9); if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); b.pos = { ...R.pos }; b.pct = n; b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
+  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 || (!!b.done && n > .9); if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); b.pos = { ...R.pos }; b.pct = n; b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
   now ? f() : pT = setTimeout(f, 2500);
 }
 addEventListener('visibilitychange', () => { if (document.hidden && R.id) { savePos(true); const b = S.books.get(R.id); if (b && unsaved(b) && !b.drive.off) saveDrive(R.id); } if (document.hidden) syncNow(); });
@@ -1567,6 +1584,7 @@ async function define(word, text, i, at) {
   const amt = scale(text, i, word.length), fin = term(word.trim()); if (!amt && !fin && !/\p{L}/u.test(word)) return;
   let res = null; try { res = await lookup(word, text.slice(0, i).match(/([\p{L}-]+)\s+$/u)?.[1], text.slice(i + word.length).match(/^\s+([\p{L}-]+)/u)?.[1]); } catch { /* files missing */ } if (run !== dRunW) return;
   const top = [amt && [h('b', {}, amt.said), h('p', {}, '= ' + amt.is)], fin && [h('b', {}, word.trim()), h('p', {}, fin)]].filter(Boolean).flat(); if (top.length) res = fin || !/\p{L}/u.test(word) || amt ? [] : res;
+  if (!top.length && res && !res.length && /\s/.test(w)) return hideDef(); // a few words together are seldom in a dictionary: nothing to say about them
   const say = top.length ? null : !res ? 'The dictionary could not load.' : !res.length ? 'No meaning found for this word.' : null;
   showPopup(at, ...top, ...(say ? [h('b', {}, w), h('p', {}, say)] : res.slice(0, 2).flatMap(([head, parts]) => [h('b', {}, head), ...parts.slice(0, 2).map(([p, ...ss]) => h('div', {}, h('i', { class: 'dim' }, POS[p]), h('ol', {}, ...ss.slice(0, 2).map(([d]) => h('li', {}, d)))))])));
 }
@@ -1580,7 +1598,7 @@ async function showPick() {
 function stretch(cx, cy) { // drag after holding: extend to the word under the finger
   if (!pick) return; const b = stage.getBoundingClientRect(), x = (cx - b.left) / b.width * R.pw, y = (cy - b.top) / b.height * R.ph, { raw } = pick; let r = null, best = 1e9;
   for (const q of raw.rows) { const d = Math.abs(y - (q.y - q.size * .35)) + Math.max(0, q.x0 - x, x - q.x1) * .5; if (d < best) { best = d; r = q; } } if (!r) return;
-  let i = 0; for (const [k, l, px, w] of r.map) if (x >= px) i = k + Math.min(l, Math.floor((x - px) / (w || 1) * l)); let u = i, v = i; while (u > 0 && r.t[u - 1] !== ' ') u--; while (v < r.t.length && r.t[v] !== ' ') v++;
+  let i = 0; for (const [k, l, px, w] of r.map) if (x >= px) i = k + letterAt(r.t.slice(k, k + l), (x - px) / (w || 1)); let u = i, v = i; while (u > 0 && r.t[u - 1] !== ' ') u--; while (v < r.t.length && r.t[v] !== ' ') v++;
   pick.a = Math.min(pick.from, r.o + u); pick.b = Math.max(pick.to, r.o + v); if (pick.b - pick.a > pick.to - pick.from) hideDef(); showPick();
 }
 async function defineAt(cx, cy) { // hold a word on the original page
@@ -1588,7 +1606,7 @@ async function defineAt(cx, cy) { // hold a word on the original page
   const off = (q) => Math.max(0, q.y - q.size - y, y - q.y - q.size * .35) * 1.6 + Math.max(0, q.x0 - x, x - q.x1); let r = null; for (const q of raw.rows) if (/[\p{L}\p{N}]/u.test(q.t) && (!r || off(q) < off(r))) r = q;
   if (!r || off(r) > Math.max(22, r.size * 2)) return raw.rows.reduce((n, q) => n + q.t.length, 0) < 300 ? scanSheet() : null; // a picture of a page, perhaps with a stamp on it
   const far = (q) => Math.max(0, q[2] - x, x - q[2] - q[3]), m = r.map.reduce((a, q) => far(q) < far(a) ? q : a);
-  let i = Math.max(0, Math.min(r.t.length - 1, m[0] + Math.max(0, Math.min(m[1] - 1, Math.floor((x - m[2]) / (m[3] || 1) * m[1]))))); const L = /[\p{L}\p{N}'’-]/u; for (let k = 0; k < r.t.length && !L.test(r.t[i] || ''); k++) i = L.test(r.t[i - k - 1] || '') ? i - k - 1 : L.test(r.t[i + k + 1] || '') ? i + k + 1 : i; if (!L.test(r.t[i] || '')) return; let j = i; while (i > 0 && L.test(r.t[i - 1])) i--; while (j < r.t.length && L.test(r.t[j])) j++;
+  let i = Math.max(0, Math.min(r.t.length - 1, m[0] + Math.min(m[1] - 1, letterAt(r.t.slice(m[0], m[0] + m[1]), (x - m[2]) / (m[3] || 1))))); const L = /[\p{L}\p{N}'’-]/u; for (let k = 0; k < r.t.length && !L.test(r.t[i] || ''); k++) i = L.test(r.t[i - k - 1] || '') ? i - k - 1 : L.test(r.t[i + k + 1] || '') ? i + k + 1 : i; if (!L.test(r.t[i] || '')) return; let j = i; while (i > 0 && L.test(r.t[i - 1])) i--; while (j < r.t.length && L.test(r.t[j])) j++;
   pick = { raw, a: r.o + i, b: r.o + j, from: r.o + i, to: r.o + j }; showPick(); define(r.t.slice(i, j), raw.text, r.o + i, { left: cx - 20, right: cx + 20, top: cy - 16, bottom: cy + 14 });
 }
 const copy = (t) => { Native.copy(t); toast('Copied'); };
@@ -1906,7 +1924,7 @@ S.boot().then(() => {
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { if ((R.id || window.__learnActive?.()) && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { const b = S.books.get(R.id), id = R.id || 'course'; Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(id, (e) => { e.m++; if (!R.id) { e.k = 'c'; e.t = 'Course'; e.shelf = 'Course'; } if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
-window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
+window.__ns = { brighten, R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
 window.__turnDone = () => Tmod?.finishNow();
 window.__back = () => { if (!$('#sheet').hidden) { if (sheetBack) { const f = sheetBack; sheetBack = null; f(); } else closeSheet(); } else if (!$('#def').hidden) clearSel(); else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
@@ -1925,7 +1943,7 @@ function pushAll() {
     } finally { pushJob = null; }
   })();
 }
-setTimeout(pushAll, 4000); setTimeout(sortOld, 6000); setTimeout(() => { if (!document.hidden && !R.id) getCov().then((C) => C.startIdleCovers(covCtx())).catch(() => {}); }, 9000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000); setInterval(() => { if (!document.hidden && !R.id) sortOnline(); }, 25000);
+setTimeout(pushAll, 4000); setTimeout(sortOld, 6000); setTimeout(() => { if (!document.hidden && !R.id) getCov().then((C) => C.startIdleCovers(covCtx())).catch(() => {}); }, 9000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000); setInterval(() => { if (!document.hidden && !R.id) { sortOnline(); brighten().catch(() => {}); } }, 25000);
 addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } });
 window.__resume = () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } };
 window.__online = () => { setTimeout(pushAll, 1500); syncNow(); };

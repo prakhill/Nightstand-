@@ -107,7 +107,7 @@ steps('Working capital', ('Continue reading', False)); time.sleep(5); sh('am for
 
 # home button straight after marking: saved without closing the book
 y2 = min(H - H // 8, y + H // 5)
-press(x, y2, lambda: 'Highlight Yellow' in texts(), 'hold'); tap('Highlight Yellow'); sh('input keyevent 3'); check('saved when leaving the app', wait(lambda: all(k in pdf() for k in (b'/Highlight', b'/Underline')), 60, 3))
+press(x, y2, lambda: 'Highlight Yellow' in texts(), 'hold'); tap('Highlight Yellow'); sh('input keyevent 3'); check('saved when leaving the app', wait(lambda: all(k in pdf() for k in (b'/Squiggly', b'/Underline')), 60, 3))
 sh('am start -W -n ' + A); texts('Working capital'); ok = press(x, y, lambda: find('Done', True, nodes())); shot('tap-mark'); check('tapping a mark opens it', ok and tap('Done', 3, exact=True)); wait(lambda: not find('Done', True, nodes()))
 ok = press(W // 2, H // 2, lambda: 'Original page' in texts()); shot('menu'); check('menu opens', ok and tap('Original page')); time.sleep(5); shot('original')
 sh(f'input stylus swipe {W // 2} {y} {min(W - 20, W // 2 + W // 5)} {min(H - 20, y + H // 15)} 600'); time.sleep(2); shot('s-pen'); print('S Pen bar', 'Eraser' in texts()); tap('Stop drawing', 1)
