@@ -443,7 +443,7 @@ export function goalState(goal, finDates, now) {
   return GOALS.map(([k, label]) => { const n = Math.floor(Number(goal?.[k]) || 0), [a, b] = span[k]; return { k, label, n, done: finDates.filter((x) => x >= +a && x < +b).length, days: Math.round((+b - +new Date(y, m, t)) / 864e5) }; }).filter((g) => g.n > 0);
 }
 function goalCard({ h, S }, d) {
-  const box = h('div', { class: 'st-goal' }), books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
+  const box = h('div', { class: 'st-goal', role: 'group', 'aria-label': 'Reading goal' }), books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
   const saved = () => S.marks.get('cfg-goal') || {};
   let wide = false;
   const show = () => {
