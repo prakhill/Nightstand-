@@ -1297,14 +1297,13 @@ function pinned() { const p = R.id && box('ns-pins'), b = $('#pin'); b.hidden = 
 $('#pin').onclick = async () => { const p = Math.min(R.N, box('ns-pins')), back = R.from && R.pos.p === p ? R.from : null; R.from = back ? null : { ...R.pos }; await go(back ? back.p : p, back ? back.o : 0).catch(() => {}); pinned(); };
 
 /* top bar */
-async function understandSheet(selectedText = '') {
+async function understandSheet(selectedText = '', sel = null) {
   if (!R.id || !R.x) return;
-  const U = await getUnd();
+  const [U, BM] = await Promise.all([getUnd(), import('./bookmind.js')]);
+  const selObj = sel || (selectedText && held?.q === selectedText ? held : null);
+  const cleanSelText = selectedText ? BM.cleanSel(selectedText) : '';
   const pageText = async () => {
-    if (R.mode === 'page') {
-      const raw = await R.x.raw(R.pos.p).catch(() => null);
-      return raw?.text || '';
-    }
+    if (R.mode === 'page') return BM.getPageText(R, R.pos.p, true);
     const L = book.getBoundingClientRect().left, Ri = L + R.W;
     let out = '';
     for (const s of R.spans || []) {
@@ -1312,13 +1311,10 @@ async function understandSheet(selectedText = '') {
       const rs = s.getClientRects();
       if (rs.length && rs[rs.length - 1].right > L + 1 && rs[0].left < Ri - 1) out += s._t + ' ';
     }
-    return out.trim();
+    const cleaned = BM.cleanText(out);
+    return cleaned.length >= 20 ? cleaned : BM.getPageText(R, R.pos.p, true);
   };
-  const prevText = async () => {
-    if (R.pos.p <= 1) return '';
-    const raw = await R.x.raw(R.pos.p - 1).catch(() => null);
-    return raw?.text || '';
-  };
+  const prevText = async () => R.pos.p <= 1 ? '' : BM.getPageText(R, R.pos.p - 1, true);
   const highlightQuote = (q) => {
     if (R.mode !== 'book' || !q) return;
     const needle = q.slice(0, 36).toLowerCase();
@@ -1330,11 +1326,13 @@ async function understandSheet(selectedText = '') {
       }
     }
   };
-  const savePageNote = (quote, noteBody) => {
-    S.save('marks', S.id(), { t: 'hl', book: R.id, p: R.pos.p, o: R.pos.o || 0, p2: R.pos.p, o2: (R.pos.o || 0) + Math.min(80, quote.length), q: quote.slice(0, 240), c: 'y', n: noteBody, at: Date.now() });
+  const savePageNote = (quote, noteBody, at = null) => {
+    const p = at?.p || R.pos.p, o = at?.o ?? (R.pos.o || 0);
+    const p2 = at?.p2 || p, o2 = at?.o2 ?? (o + Math.min(80, quote.length));
+    S.save('marks', S.id(), { t: 'hl', book: R.id, p, o, p2, o2, q: quote.slice(0, 240), c: 'y', n: noteBody, at: Date.now() });
     paintMarks();
   };
-  U.openUnderstand({ R, S, h, sheet, closeSheet, toast, copy, getDict, chapter, pageText, prevText, highlightQuote, savePageNote }, selectedText);
+  U.openUnderstand({ R, S, h, sheet, closeSheet, toast, copy, getDict, chapter, pageText, prevText, highlightQuote, savePageNote, onClose: (fn) => { onClose = fn; }, connectSheet, stopListen }, cleanSelText, selObj);
 }
 function chrome() {
   $('#listen').replaceChildren(ib(R.speak ? 'stop' : 'play', R.speak ? 'Stop listening' : 'Listen', listen, R.speak ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'), R.speak ? h('button', { class: 'chip', 'aria-label': 'Sleep timer', onclick: napNext }, nap === 'ch' ? 'Stops at chapter end' : nap ? `Stops in ${nap} min` : 'Sleep timer') : null); [...$('#listen').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
@@ -1429,7 +1427,7 @@ function selRange() {
 let held = null;
 function addHl(c, u) { const r = selRange() || held; if (!r) return; const id = S.id(); S.save('marks', id, { t: 'hl', book: R.id, ...r, c, ...(u ? { u: true } : {}), n: '', at: Date.now() }); clearSel(); paintMarks(); if (R.mode === 'page') drawInk(); return id; }
 const press = (e) => e.preventDefault(); // keep the selection while a button is pressed
-$('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'dot ' + c, 'aria-label': 'Highlight ' + l, onpointerdown: press, onmousedown: press, onclick: () => addHl(c) })), h('button', { class: 't', style: 'text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:#d1382c;text-underline-offset:4px;font-size:19px', 'aria-label': 'Underline', onpointerdown: press, onmousedown: press, onclick: () => addHl('r', true) }, 'U'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const id = addHl('y'); if (id) noteSheet(id, true); } }, 'Note'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (selRange() || held)?.q; clearSel(); if (q) understandSheet(q); } }, 'Explain'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (selRange() || held)?.q; clearSel(); if (q) copy(q); } }, 'Copy'));
+$('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'dot ' + c, 'aria-label': 'Highlight ' + l, onpointerdown: press, onmousedown: press, onclick: () => addHl(c) })), h('button', { class: 't', style: 'text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:#d1382c;text-underline-offset:4px;font-size:19px', 'aria-label': 'Underline', onpointerdown: press, onmousedown: press, onclick: () => addHl('r', true) }, 'U'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const id = addHl('y'); if (id) noteSheet(id, true); } }, 'Note'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const r = selRange() || held; clearSel(); if (r?.q) understandSheet(r.q, r); } }, 'Explain'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (selRange() || held)?.q; clearSel(); if (q) copy(q); } }, 'Copy'));
 let selT; document.addEventListener('selectionchange', () => { clearTimeout(selT); selT = setTimeout(() => { if (R.mode === 'page') return; const r = R.id && R.mode === 'book' ? selRange() : null; if (r) held = r; $('#sel').hidden = !r; if (r) { $('#rd').classList.add('clean'); defineSel(r); } else if (R.mode === 'book') hideDef(); }, 180); });
 
 /* dictionary: hold a word to see its meaning */
