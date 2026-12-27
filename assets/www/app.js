@@ -62,7 +62,7 @@ function sheet(title, ...kids) {
 }
 // Android keeps the button positions it read while the sheet was sliding up; a change nobody sees makes it read them again (screen readers point at the right button)
 $('#sheet').addEventListener('animationend', (e) => { const s = e.currentTarget; if (e.target === s) s.style.outline = s.style.outline ? '' : '0 solid transparent'; });
-function closeSheet() { const f = onClose; onClose = null; sheetBack = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; $('#lib').inert = !!window.__learnActive?.(); /* the course still lies over the library */ sh.classList.remove('full'); f?.(); }
+function closeSheet() { const f = onClose; onClose = null; sheetBack = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; $('#lib').inert = !$('#learn').hidden; /* the course still lies over the library */ sh.classList.remove('full'); f?.(); }
 // Pull down to close bottom sheet
 let shDrag = null;
 $('#sheet').addEventListener('pointerdown', (e) => {
@@ -1772,12 +1772,14 @@ const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].
 orig.addEventListener('touchstart', (e) => { if (e.touches.length === 2 && !R.penOn) { if (R.stroke) { R.stroke = null; R.sEl?.remove(); } const r = stage.getBoundingClientRect(), mx = (box('ns-zoom') && (box('ns-zoom', null), orig.classList.remove('lock'), chrome()), (e.touches[0].clientX + e.touches[1].clientX) / 2), my = (e.touches[0].clientY + e.touches[1].clientY) / 2; pinch = { d: dist(e.touches), z: R.z, fx: (mx - r.left) / r.width, fy: (my - r.top) / r.height }; tp?.ctrl?.cancel(); tp = null; } }, { passive: true });
 const dropSwipe = () => { const c = tp?.ctrl; tp = null; c?.abort(150); }; // Android took the finger away: the page goes back
 orig.addEventListener('touchcancel', dropSwipe); orig.addEventListener('pointercancel', (e) => { if (e.pointerType !== 'touch') dropSwipe(); });
-orig.addEventListener('touchmove', (e) => { if (hold) return e.preventDefault(); if (!pinch || e.touches.length !== 2) return; e.preventDefault(); zoomTo(pinch.z * dist(e.touches) / pinch.d, pinch.fx, pinch.fy, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
+orig.addEventListener('touchmove', (e) => { if (hold) { if (pick) stretch(e.touches[0].clientX, e.touches[0].clientY); return e.preventDefault(); } if (!pinch || e.touches.length !== 2) return; e.preventDefault(); zoomTo(pinch.z * dist(e.touches) / pinch.d, pinch.fx, pinch.fy, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
 orig.addEventListener('touchend', (e) => { if (pinch && !e.touches.length) { setTimeout(() => pinch = null, 50); showPage(); } });
 function zoomTo(z, fx, fy, cx, cy) { R.z = Math.max(1, Math.min(5, z)); size(); const r = stage.getBoundingClientRect(); orig.scrollLeft += r.left + fx * r.width - cx; orig.scrollTop += r.top + fy * r.height - cy; }
 orig.addEventListener('pointerdown', (e) => { if (!e.isPrimary || drawing() || (e.pointerType === 'pen' ? R.tool : R.penOn)) return; const d = tp = { x: e.clientX, y: e.clientY, t: Date.now() };
-  setTimeout(async () => { if (tp !== d || pinch || d.scrolled || (d.far || 0) > 24) return; tp = null; clearSel(); hold = true; await d.ctrl?.cancel(); defineAt(d.x, d.y); }, 520); });
-let hold = false; for (const t of ['pointerup', 'pointercancel']) orig.addEventListener(t, () => { setTimeout(() => hold = false, 0); });
+  setTimeout(async () => { if (tp !== d || pinch || d.scrolled || (d.far || 0) > 24) return; tp = null; clearSel(); hold = true; await d.ctrl?.cancel(); if (hold) defineAt(d.x, d.y); }, 520); });
+let hold = false; for (const t of ['pointerup', 'pointercancel']) orig.addEventListener(t, (e) => { if (t === 'pointerup' || e.pointerType !== 'touch') setTimeout(() => hold = false, 0); });
+// Android may stop telling where the finger is (pointercancel) while it still rests on the glass: only touchend says that it left
+for (const t of ['touchend', 'touchcancel']) orig.addEventListener(t, (e) => { if (!e.touches.length) setTimeout(() => { hold = false; tp = null; }, 0); });
 orig.addEventListener('pointermove', (e) => { if (hold && pick) stretch(e.clientX, e.clientY); });
 orig.addEventListener('pointermove', (e) => {
   if (!tp || drawing() || pinch || hold) return;

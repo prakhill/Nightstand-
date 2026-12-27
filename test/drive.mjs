@@ -1664,6 +1664,7 @@ async course() {
   await a.evaluate(() => { __ns.Cloud.addMinute('2026-12-27'); __ns.Cloud.noteRead('course', (e) => { e.m += 5; e.t = 'Course'; e.k = 'c'; }); });
   await a.evaluate(() => { __ns.statsSheet(); }); await a.waitForSelector('#sheet .st-line'); await a.evaluate(() => __back()); check('a closed sheet leaves the library out of reach behind a lesson', await a.evaluate(() => window.__learnActive() && document.querySelector('#lib').inert));
   await a.evaluate(() => __back()); // course home
+  await a.evaluate(() => { __ns.statsSheet(); }); await a.waitForSelector('#sheet .st-line'); await a.evaluate(() => __back()); check('nor behind the course list', await a.evaluate(() => document.querySelector('#lib').inert));
   await a.evaluate(() => __back()); // library
   check('and it is back in reach after the course', await a.evaluate(() => !document.querySelector('#lib').inert));
   await a.click('#libStats');

@@ -115,7 +115,7 @@ button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px soli
 #end{position:absolute;top:0;width:1px;height:1px}
 mark{color:inherit;background:var(--h);border-radius:2px;padding:.08em 0;-webkit-box-decoration-break:clone}mark.n{border-bottom:2px solid var(--ink)}mark.u{background:none;box-shadow:inset 0 -.14em var(--l)}.y{--l:#d9a800}.b{--l:#2f78c4}.g{--l:#4c9a30}.r{--l:#d1382c}mark.find{outline:2px solid var(--acc)}
 .y{--h:#f3d35b99}.b{--h:#8fc3ee99}.g{--h:#a5d68a99}.r{--h:#f2a19a99}[data-paper=night],[data-paper=black]{& .y{--h:#8a701a}& .b{--h:#275a80}& .g{--h:#3b6a2a}& .r{--h:#843c36}}
-#orig{position:absolute;inset:0;overflow:auto;touch-action:pan-x pan-y;display:flex}
+#orig{position:absolute;inset:0;overflow:auto;touch-action:pan-x pan-y;-webkit-user-select:none;user-select:none;display:flex}
 #stage{position:relative;margin:auto;flex:none}#stage canvas{display:block;width:100%;height:100%;mix-blend-mode:multiply}[data-paper=night] #stage canvas,[data-paper=black] #stage canvas{filter:invert(.9) hue-rotate(180deg);mix-blend-mode:screen}
 #stage svg{position:absolute;inset:0;width:100%;height:100%}#stage svg .pick{fill:var(--acc);opacity:.32}#stage svg.draw{touch-action:none;cursor:crosshair}
 #foot{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:4px var(--m,22px) 12px;font-size:13px;color:var(--dim);font-variant-numeric:tabular-nums;flex:none;min-height:36px}
