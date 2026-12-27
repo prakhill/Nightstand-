@@ -208,7 +208,7 @@ export function computeStats(ctx, now = new Date()) {
 
   // Live books + removed entries
   const all = [], split = { book: { n: 0, m: 0 }, article: { n: 0, m: 0 }, paper: { n: 0, m: 0 }, document: { n: 0, m: 0 } };
-  const topicsMap = new Map(), finByMonth = new Map();
+  const topicsMap = new Map(), finByMonth = new Map(), finDates = [];
   let finNoDate = 0, currentBook = null, finKnownTotal = 0;
 
   for (const [id, b] of S.books) {
@@ -223,7 +223,7 @@ export function computeStats(ctx, now = new Date()) {
       if (ent?.d > 100000000000) { // real epoch ms, not placeholder 1
         const fd = new Date(ent.d), mk = monthKey(fd);
         finByMonth.set(mk, (finByMonth.get(mk) || 0) + 1);
-        finKnownTotal++;
+        finKnownTotal++; finDates.push(+fd);
       } else finNoDate++;
     }
     if (!fin && pct > 0 && pct < 100) {
@@ -246,7 +246,7 @@ export function computeStats(ctx, now = new Date()) {
       if (x.d > 100000000000) {
         const fd = new Date(x.d), mk = monthKey(fd);
         finByMonth.set(mk, (finByMonth.get(mk) || 0) + 1);
-        finKnownTotal++;
+        finKnownTotal++; finDates.push(+fd);
       } else finNoDate++;
     }
   }
@@ -281,7 +281,7 @@ export function computeStats(ctx, now = new Date()) {
     hourSum, hourTotal, bestHour, bestHourTies, periods,
     sessN, sessM, avgSitting, paceP, paceM, pagesPerHour,
     all, past, counts: [count(false), count(true)],
-    split, topics, finishedMonths, finKnownTotal, finNoDate,
+    split, topics, finishedMonths, finKnownTotal, finNoDate, finDates,
     currentBook, leftEst, sinceLabel,
   };
 }
@@ -439,6 +439,35 @@ export function numbersText(d, span) {
     d.topics.length ? 'Topics: ' + d.topics.map((t) => `${t.name} ${span(t.m)}`).join(', ') + '.' : '', `Finished: ${d.counts[0][0]} books, ${d.counts[1][0]} articles. Started, not finished: ${d.counts[0][2]} books.`,
     top.length ? 'Most read: ' + top.map((x) => `"${clip(x.b.title || '', 80)}" ${span(x.m)}, ${x.pct}% done`).join('; ') + '.' : ''];
   return clip(l.filter(Boolean).join('\n'), 5000);
+}
+// Reading goal: how many books to finish in a week (from Monday), a month and a year. Kept in cfg-goal and shared with the other devices.
+const GOALS = [['week', 'This week', 'A week', 50], ['month', 'This month', 'A month', 100], ['year', 'This year', 'A year', 500]];
+export function goalState(goal, finDates, now) {
+  const y = now.getFullYear(), m = now.getMonth(), t = now.getDate(), mon = t - monIdx(now);
+  const span = { week: [new Date(y, m, mon), new Date(y, m, mon + 7)], month: [new Date(y, m, 1), new Date(y, m + 1, 1)], year: [new Date(y, 0, 1), new Date(y + 1, 0, 1)] };
+  return GOALS.map(([k, label]) => { const n = Math.floor(Number(goal?.[k]) || 0), [a, b] = span[k]; return { k, label, n, done: finDates.filter((x) => x >= +a && x < +b).length, days: Math.round((+b - +new Date(y, m, t)) / 864e5) }; }).filter((g) => g.n > 0);
+}
+function goalCard({ h, S }, d) {
+  const box = h('div', { class: 'st-card st-goal' }), books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
+  const saved = () => S.marks.get('cfg-goal') || {};
+  const head = (btn) => h('div', { class: 'st-ch' }, h('b', {}, 'Reading goal'), btn);
+  const show = () => {
+    const l = goalState(saved(), d.finDates, new Date());
+    if (!l.length) return box.replaceChildren(head(null), h('p', { class: 'dim', style: 'margin:0 0 10px' }, 'How many books do you want to finish in a week, a month or a year?'), h('button', { class: 'btn q', style: 'width:100%', onclick: edit }, 'Set a goal'));
+    box.replaceChildren(head(h('button', { class: 'chip', onclick: edit }, 'Change')), ...l.map((g) => {
+      const bar = h('i', { class: 'anim' }), left = g.n - g.done, every = g.days / left; bar.style.width = Math.min(100, Math.round(g.done / g.n * 100)) + '%';
+      const note = left <= 0 ? (left < 0 ? `Goal reached, and ${books(-left)} more` : 'Goal reached') : `${books(left)} to go, ${g.days === 1 ? 'last day' : g.days + ' days left'}` + (left > 1 && every >= 2 ? `: about one every ${Math.floor(every)} days` : '');
+      return h('div', { class: 'st-sp' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, g.label), h('b', {}, `${g.done} of ${books(g.n)}`)), h('div', { class: 'bar' }, bar), h('small', { class: 'dim' }, note));
+    }), h('p', { class: 'dim', style: 'font-size:13px;margin:10px 0 0' }, 'A book counts on the day you reach its end. Articles do not count.'));
+  };
+  const edit = () => {
+    const g = Object.fromEntries(GOALS.map(([k]) => [k, Math.floor(Number(saved()[k]) || 0)]));
+    box.replaceChildren(head(null), ...GOALS.map(([k, , label, max]) => {
+      const out = h('b', { 'aria-live': 'polite', style: 'min-width:86px;text-align:center' }), step = (n) => { g[k] = Math.max(0, Math.min(max, g[k] + n)); out.textContent = g[k] ? books(g[k]) : 'No goal'; }; step(0);
+      return h('div', { class: 'row', style: 'gap:6px;margin:6px 0' }, h('span', { class: 'grow' }, label), h('button', { class: 'chip st-step', 'aria-label': `${label}: fewer`, onclick: () => step(-1) }, '\u2212'), out, h('button', { class: 'chip st-step', 'aria-label': `${label}: more`, onclick: () => step(1) }, '+'));
+    }), h('button', { class: 'btn', style: 'width:100%;margin-top:10px', onclick: async (e) => { e.currentTarget.disabled = true; await S.save('marks', 'cfg-goal', { t: 'cfg', book: '-', ...g }); show(); } }, 'Save'));
+  };
+  show(); return box;
 }
 // "What does it say about me?": asked only on a tap, kept for the day, the same numbers are never sent twice
 let said = null;
@@ -642,6 +671,7 @@ export function renderStats(ctx, cached = null) {
   sheet('Your reading',
     h('p', { class: 'st-lead' }, buildLead(d, span)),
     kpis,
+    goalCard(ctx, d),
     d.total ? geminiCard(ctx, d) : null,
     h('div', { class: 'st-grid' }, hoursCard, dowCard, weekCard, monthCard, calCard),
     moreBtn,

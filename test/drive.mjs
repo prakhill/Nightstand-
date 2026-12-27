@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course', 'goal'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -1697,6 +1697,25 @@ async course() {
   await t.evaluate(async () => { const S = __ns.S; await S.save('books', 'side', { title: 'Side', pages: 1, size: 90, added: Date.now(), pct: 0, pos: { p: 1, o: 0 }, drive: { off: 'text' } }); await S.putFile('side', new Blob(['A short text about tides, long enough to be a page of a book.'], { type: 'text/plain' })); __ns.openBook('side'); });
   await t.waitForTimeout(1200);
   check('a book opened from outside is not hidden behind the course', await t.evaluate(() => document.querySelector('#learn').hidden && __ns.R.id === 'side'));
+},
+async goal() { // how many books in a week, month, year: counted from real finish days, shared between devices
+  const a = await device('A', { width: 390, height: 800 }), b = await device('B', { width: 800, height: 1340 });
+  const st = await a.evaluate(async () => { const { goalState } = await import('./stats.js'), D = (...x) => +new Date(...x), f = [D(2027, 0, 1, 0, 0), D(2026, 11, 31, 23, 59), D(2026, 11, 28, 0, 0), D(2026, 11, 27, 23, 59), D(2026, 0, 1, 0, 0), D(2025, 11, 31, 23, 59)], g = { week: 2, month: 3, year: 12 }, r = (...x) => goalState(g, f, new Date(...x)).map((q) => q.done + '/' + q.n + ':' + q.days).join(' '); return { sun: r(2026, 11, 27, 22), mon: r(2026, 11, 28, 0, 1), last: r(2026, 11, 31, 23, 59), none: goalState({ week: 0 }, f, new Date()).length, bad: goalState({ year: 'x' }, f, new Date()).length }; });
+  // the week of 28 Dec 2026 runs into January 2027, the month and the year do not
+  check('weeks start on Monday, months and years end at midnight', st.sun === '1/2:1 3/3:5 4/12:5' && st.mon === '3/2:7 3/3:4 4/12:4' && st.last === '3/2:4 3/3:1 4/12:1' && st.none === 0 && st.bad === 0, JSON.stringify(st));
+  const open = (p) => p.evaluate(() => __ns.statsSheet()).then(() => p.waitForSelector('#sheet .st-goal')), txt = (p) => p.locator('#sheet .st-goal').innerText();
+  await open(a); check('no goal yet: it asks', (await txt(a)).includes('How many books'));
+  await btn(a, 'Set a goal').click(); const plus = (n) => a.locator(`#sheet [aria-label="${n}: more"]`);
+  for (let i = 0; i < 3; i++) await plus('A month').click(); for (let i = 0; i < 12; i++) await plus('A year').click(); await plus('A week').click(); await a.locator('#sheet [aria-label="A week: fewer"]').click(); await a.locator('#sheet [aria-label="A week: fewer"]').click();
+  await shot(a, 'goal-edit-390'); await btn(a, 'Save').click(); await a.waitForTimeout(200);
+  let t = await txt(a); check('the goal is shown', t.includes('0 of 3 books') && t.includes('0 of 12 books') && !t.includes('This week'), t);
+  await a.evaluate(() => { __ns.Cloud.noteRead('gone1', (e) => { e.m = 60; e.d = Date.now(); e.t = 'A finished book'; e.k = 'b'; }); __ns.Cloud.noteRead('gone2', (e) => { e.d = Date.now(); e.t = 'An article'; e.k = 'a'; }); __back(); });
+  await open(a); t = await txt(a); check('a finished book counts, an article does not', t.includes('1 of 3 books') && t.includes('1 of 12 books') && t.includes('2 books to go'), t); await shot(a, 'goal-390');
+  const wide = await a.evaluate(() => document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1); check('nothing sticks out', wide);
+  await sync(a); await sync(b); await open(b); t = await txt(b); check('the other device has the goal and the count', t.includes('1 of 3 books') && t.includes('1 of 12 books'), t); await shot(b, 'goal-800');
+  await btn(b, 'Change').click(); for (let i = 0; i < 3; i++) await b.locator('#sheet [aria-label="A month: fewer"]').click(); await btn(b, 'Save').click(); await b.waitForTimeout(200); await sync(b); await sync(a); await a.evaluate(() => __back()); await open(a); t = await txt(a);
+  check('the newest goal wins, also when one is taken away', !t.includes('This month') && t.includes('1 of 12 books'), t);
+  await sync(b); const w = log.filter((x) => /^(PATCH|POST|PUT)/.test(x)).length; await sync(a); await sync(b); check('then nothing more is written', log.filter((x) => /^(PATCH|POST|PUT)/.test(x)).length === w);
 },
 async explain() {
   const aiCalls = [], sessCalls = [];
