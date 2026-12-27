@@ -132,6 +132,20 @@ if tap('Discover', 4):
 else:
     check('Discover button found', False)
 
+# Course: opens with no internet, a lesson with its chart, Explain on a selection says what it sends before sending
+sh('cmd connectivity airplane-mode enable'); time.sleep(2)
+if tap('Course', 4, exact=True):
+    check('the course opens with no internet', '280' in texts('of 280')); shot('course')
+    check('a lesson opens', tap('Open lesson', 4)); time.sleep(3); shot('lesson'); check('the lesson has its words', 'Mark as done' in texts('Mark as done'))
+    sh(f'input swipe {W // 2} {H * 8 // 10} {W // 2} {H * 3 // 10} 500'); time.sleep(2); shot('lesson-chart')
+    sh(f'input swipe {W // 3} {H // 2} {W // 3} {H // 2} 1000'); time.sleep(2); shot('lesson-select'); t = texts(); print('LESSON BAR', 'Explain' in t, 'Android bar', 'Select all' in t)
+    if tap('Explain', 2, exact=True): time.sleep(2); shot('lesson-explain'); check('Explain asks before sending', 'Gemini. OK?' in texts('OK?')); sh('input keyevent 4'); time.sleep(1)
+    for _ in range(4):
+        if 'Your reading' in texts(): break
+        sh('input keyevent 4'); time.sleep(1)
+else: check('Course button found', False)
+sh('cmd connectivity airplane-mode disable'); time.sleep(4)
+
 # Look: Shelf view, paper page turn swipe (mid-turn shot), and Understand this page sheet
 if not tap('Shelf', 3, exact=True): check('Shelf view is there', False)
 else:
