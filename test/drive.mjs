@@ -1584,7 +1584,7 @@ async course() {
   });
   const s1 = await selCheck();
   check('Explain and Copy are offered in a lesson', s1.open && !s1.explainHidden && s1.copyShown, JSON.stringify(s1));
-  await a.evaluate(() => { localStorage.setItem('ns-ai-sess', 'lesson-sess'); localStorage.setItem('ns-ai-ok', '1'); const f = window.fetch; window.__f = f; window.fetch = async (u, o) => { if (!String(u).includes('/api/explain')) return f(u, o); window.__lessonAsk = JSON.parse(o.body); return new Response('data: {"t":"## Main idea\\n\\nMoney **earned**."}\n\ndata: {"done":true,"left":9}\n\n', { headers: { 'content-type': 'text/event-stream' } }); }; });
+  await a.evaluate(() => { localStorage.setItem('ns-ai-sess', JSON.stringify({ s: 'lesson-sess', at: Date.now() })); localStorage.setItem('ns-ai-ok', '1'); const f = window.fetch; window.__f = f; window.fetch = async (u, o) => { if (!String(u).includes('/api/explain')) return f(u, o); window.__lessonAsk = JSON.parse(o.body); return new Response('data: {"t":"## Main idea\\n\\nMoney **earned**."}\n\ndata: {"done":true,"left":9}\n\n', { headers: { 'content-type': 'text/event-stream' } }); }; });
   await a.evaluate(() => __learn.shadow().querySelector('.sel-bar button').click());
   await a.waitForSelector('#sheet .ai-ans strong');
   const la = await a.evaluate(() => ({ b: window.__lessonAsk, save: [...document.querySelectorAll('#sheet button')].some((x) => /Save/.test(x.textContent)) }));
