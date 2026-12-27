@@ -125,7 +125,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
   const state = active = { runId, key: dedupKey, ac, busy: true, view: null, stopSpeak: null };
   const alive = () => active === state && state.runId === runId && !ac.signal.aborted;
 
-  const b = S.books.get(R.id);
+  const b = ctx.book || S.books.get(R.id);
   const title = b?.title || 'This page';
   const author = b?.author || '';
   const ch = chapter?.();
@@ -169,7 +169,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
   const copyBtn = h('button', { class: 'chip', onclick: () => copy(lastAnswer || convoText()) }, 'Copy');
   const simplerBtn = h('button', { class: 'chip', onclick: () => askTurn('simpler', '') }, 'Simpler');
   const hindiBtn = h('button', { class: 'chip', onclick: () => askTurn('hindi', '') }, 'In Hindi');
-  const actions = h('div', { class: 'wrap ai-acts', hidden: true }, simplerBtn, hindiBtn, readBtn, saveBtn, copyBtn);
+  const actions = h('div', { class: 'wrap ai-acts', hidden: true }, simplerBtn, hindiBtn, readBtn, savePageNote ? saveBtn : null, copyBtn);
 
   const askInput = h('input', { type: 'text', placeholder: 'Ask something about this…', maxLength: 400, 'aria-label': 'Ask something' });
   const askSend = h('button', { class: 'btn ai-send', type: 'submit' }, 'Send');
@@ -292,6 +292,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
   }
 
   async function ensureBookCtx() {
+    if (ctx.context) return ctx.context;
     if (bookCtx) return bookCtx;
     if (!ctxPromise) {
       ctxPromise = buildContext(R, S, {
@@ -520,7 +521,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
       if (ch?.t) kids.push(h('p', { style: 'margin:4px 0' }, h('b', {}, 'Chapter: '), ch.t));
       if (prevKey) kids.push(h('p', { class: 'dim', style: 'margin:4px 0;font-size:14px' }, 'Just before: “' + prevKey + '”'));
     }
-    kids.push(h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', onclick: () => {
+    if (savePageNote) kids.push(h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', onclick: () => {
       const noteBody = [
         'Key sentences:',
         ...keySents.map((x) => '• ' + x.s),

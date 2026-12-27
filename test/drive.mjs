@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -1463,6 +1463,238 @@ async match() { // JOB D (match.js + namer.js + covers.js) & JOB B (parallel App
   await a.waitForTimeout(750);
   const finalTxt = await a.locator('#sheet').innerText();
   check('second search cancels first cleanly', finalTxt.includes('Arrakis') && !finalTxt.includes('Browser Ecstasy') && !finalTxt.includes('Browser Hacker'), finalTxt.slice(0, 250));
+},
+async course() {
+  const lum = (rgb) => { const m = rgb.match(/\d+/g).map(Number).map((v) => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * m[0] + .7152 * m[1] + .0722 * m[2]; };
+  const cr = (a, b) => { const l1 = lum(a), l2 = lum(b); return (Math.max(l1, l2) + .05) / (Math.min(l1, l2) + .05); };
+  const noSide = (p) => p.evaluate(() => { const h = document.querySelector('#learn'), sc = h.shadowRoot.querySelector('.scroll'); return { doc: document.documentElement.scrollWidth <= window.innerWidth + 1, sc: sc.scrollWidth <= sc.clientWidth + 1, sw: sc.scrollWidth, cw: sc.clientWidth }; });
+  const a = await device('A', { width: 390, height: 800 });
+  const b = await device('B', { width: 390, height: 800 });
+  await shot(a, 'course-lib-390');
+  // 1. Opens offline with no external requests
+  down = true;
+  const ext = [];
+  a.on('request', (r) => { if (!r.url().startsWith(HOME) && !/^(blob|data):/.test(r.url())) ext.push(r.url()); });
+  await a.evaluate(() => { window.__origNow = Date.now; const base = new Date(2026, 11, 27, 10, 0).getTime(); Date.now = () => base; });
+  await a.click('#libLearn');
+  await a.waitForFunction(() => window.__learn?.ids().length === 280);
+  check('course opens offline with 280 lessons', await a.evaluate(() => __learn.ids().length === 280 && !document.querySelector('#learn').hidden));
+  check('no external requests when opening course offline', !ext.length, ext.join(', '));
+  await a.waitForTimeout(250);
+  await shot(a, 'course-home-390');
+  const h390 = await noSide(a);
+  check('course home 390x800 no sideways scroll', h390.doc && h390.sc, JSON.stringify(h390));
+
+  // Search filters titles
+  await a.evaluate(() => { const i = __learn.shadow().querySelector('.find'); i.value = 'profit and loss'; i.dispatchEvent(new Event('input')); });
+  const hits = await a.evaluate(() => __learn.shadow().querySelectorAll('.parts .li').length);
+  check('course search finds lessons', hits >= 1 && hits < 20, String(hits));
+  await a.evaluate(() => { const i = __learn.shadow().querySelector('.find'); i.value = ''; i.dispatchEvent(new Event('input')); });
+
+  // 2. Today rule: 05:59, 06:01, two days pause
+  check('initial today is ac1', await a.evaluate(() => __learn.today()) === 'ac1');
+  await a.evaluate(() => __learn.openLesson('ac1'));
+  await a.waitForFunction(() => __learn.shadow().querySelector('.ln-tick'));
+  await a.evaluate(() => __learn.shadow().querySelector('.ln-tick').click());
+  await a.waitForFunction(() => 'ac1' in __learn.state().done);
+  check('ticking ac1 keeps today as ac1 before next morning', await a.evaluate(() => __learn.today()) === 'ac1');
+  await a.evaluate(() => { Date.now = () => new Date(2026, 11, 28, 5, 59).getTime(); });
+  check('at 05:59 next day today is still ac1', await a.evaluate(() => __learn.today()) === 'ac1');
+  await a.evaluate(() => { Date.now = () => new Date(2026, 11, 28, 6, 1).getTime(); });
+  check('at 06:01 next day today advances to ac2', await a.evaluate(() => __learn.today()) === 'ac2');
+  await a.evaluate(() => { Date.now = () => new Date(2026, 11, 30, 10, 0).getTime(); });
+  check('after two days pause today advances to ac4', await a.evaluate(() => __learn.today()) === 'ac4');
+  await a.evaluate(() => { Date.now = window.__origNow; });
+
+  // Back order: lesson -> course -> library
+  check('Back from lesson goes to course home', await a.evaluate(() => __back() && !document.querySelector('#learn').hidden && !!__learn.shadow().querySelector('.hero')));
+  check('Back from course home goes to library', await a.evaluate(() => __back() && document.querySelector('#learn').hidden));
+  check('Back from library returns false', await a.evaluate(() => !__back()));
+
+  // 3. Sync ticks, unticks, concurrent ticks, and older app version in between
+  down = false;
+  await sync(a); await sync(b);
+  await b.click('#libLearn');
+  await b.waitForFunction(() => window.__learn?.ids().length === 280);
+  check('tick on A shows on B', await b.evaluate(() => 'ac1' in __learn.state().done));
+  // Untick ac1 on B
+  await b.evaluate(() => __learn.openLesson('ac1'));
+  await b.waitForFunction(() => __learn.shadow().querySelector('.ln-tick')?.getAttribute('aria-pressed') === 'true');
+  await b.evaluate(() => __learn.shadow().querySelector('.ln-tick').click());
+  await b.waitForFunction(() => !('ac1' in __learn.state().done));
+  await sync(b); await sync(a);
+  check('untick on B removes tick on A', await a.evaluate(() => !('ac1' in __learn.state().done)));
+  // Concurrent ticks on different lessons
+  await a.evaluate(async () => { await __learn.open({ S: __ns.S, File: __ns.File, Cloud: __ns.Cloud, syncSoon: () => {}, aaSheet: () => {}, copy: () => {}, getDisplay: () => ({}) }); await __learn.openLesson('ac3'); });
+  await a.waitForFunction(() => __learn.shadow().querySelector('.ln-tick'));
+  await a.evaluate(() => __learn.shadow().querySelector('.ln-tick').click());
+  await a.waitForFunction(() => 'ac3' in __learn.state().done);
+  await b.evaluate(() => __learn.openLesson('ac5'));
+  await b.waitForFunction(() => __learn.shadow().querySelector('.ln-tick'));
+  await b.evaluate(() => __learn.shadow().querySelector('.ln-tick').click());
+  await b.waitForFunction(() => 'ac5' in __learn.state().done);
+  await sync(a); await sync(b); await sync(a);
+  const bothA = await a.evaluate(() => Object.keys(__learn.state().done).sort().join(','));
+  const bothB = await b.evaluate(() => Object.keys(__learn.state().done).sort().join(','));
+  check('concurrent ticks on A and B are both kept', bothA === 'ac3,ac5' && bothB === 'ac3,ac5', `${bothA} vs ${bothB}`);
+  // Older app version rewrites library.json without "learn"
+  const lf = [...D.values()].find((f) => f.name === 'library.json');
+  const oldBody = JSON.parse(lf.body.toString()); delete oldBody.learn; lf.body = Buffer.from(JSON.stringify(oldBody)); lf.mod = clock += 1000;
+  await sync(a);
+  check('older app version syncing in between does not wipe learn', await a.evaluate(() => Object.keys(__learn.state().done).sort().join(',')) === 'ac3,ac5' && !!lib().learn?.done?.ac3 && !!lib().learn?.done?.ac5);
+
+  // Sync settles with no extra writes
+  const writes = () => log.filter((l) => /^(PATCH|PUT|POST)/.test(l)).length;
+  await sync(a); await sync(b); const w0 = writes(); await sync(a); await sync(b);
+  check('course sync settles without extra writes', writes() === w0, `${writes() - w0}`);
+
+  // 4. Open ac8 (formula, table, interactive chart) — screenshot, slider, selection menu, themes
+  await a.evaluate(() => __learn.openLesson('ac8'));
+  await a.waitForFunction(() => __learn.shadow().querySelector('article[data-id="ac8"] .ln-f'));
+  await a.evaluate(() => __learn.mountChartsNow());
+  await a.waitForTimeout(250);
+  await shot(a, 'course-lesson-390');
+  await a.evaluate(() => { const c = __learn.shadow().querySelector('ln-chart'); c?.scrollIntoView({ block: 'center' }); });
+  await a.waitForTimeout(150);
+  await shot(a, 'course-chart-390');
+  const l390 = await noSide(a);
+  check('lesson 390x800 no sideways scroll', l390.doc && l390.sc, JSON.stringify(l390));
+
+  // Slider moves chart and its sentence
+  const moved = await a.evaluate(async () => {
+    const c = __learn.shadow().querySelector('ln-chart'), r = c.shadowRoot.querySelector('input[type=range]');
+    const s0 = c.shadowRoot.querySelector('.say').textContent, g0 = c.shadowRoot.querySelector('svg').innerHTML;
+    r.value = String(Math.min(+r.max, +r.value + (+r.step || 1) * 5));
+    r.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((k) => requestAnimationFrame(() => requestAnimationFrame(k)));
+    return { sayChanged: c.shadowRoot.querySelector('.say').textContent !== s0, svgChanged: c.shadowRoot.querySelector('svg').innerHTML !== g0 };
+  });
+  check('slider moves chart and its sentence', moved.sayChanged && moved.svgChanged, JSON.stringify(moved));
+
+  // Selection menu: Explain hidden without window.__explain, shown when present
+  const selCheck = async () => a.evaluate(async () => {
+    const sr = __learn.shadow(), p = sr.querySelector('article p'), t = document.createTreeWalker(p, 4).nextNode();
+    const r = document.createRange(); r.setStart(t, 0); r.setEnd(t, Math.min(12, t.data.length));
+    const sel = sr.getSelection ? sr.getSelection() : document.getSelection();
+    sel.removeAllRanges(); sel.addRange(r);
+    document.dispatchEvent(new Event('selectionchange'));
+    await new Promise((k) => setTimeout(k, 50));
+    const bar = sr.querySelector('.sel-bar'), ex = bar.querySelector('button'), cp = bar.querySelectorAll('button')[1];
+    return { open: !bar.hidden, explainHidden: ex.hidden, copyShown: !cp.hidden };
+  });
+  const s1 = await selCheck();
+  check('Explain and Copy are offered in a lesson', s1.open && !s1.explainHidden && s1.copyShown, JSON.stringify(s1));
+  await a.evaluate(() => { localStorage.setItem('ns-ai-sess', 'lesson-sess'); localStorage.setItem('ns-ai-ok', '1'); const f = window.fetch; window.__f = f; window.fetch = async (u, o) => { if (!String(u).includes('/api/explain')) return f(u, o); window.__lessonAsk = JSON.parse(o.body); return new Response('data: {"t":"## Main idea\\n\\nMoney **earned**."}\n\ndata: {"done":true,"left":9}\n\n', { headers: { 'content-type': 'text/event-stream' } }); }; });
+  await a.evaluate(() => __learn.shadow().querySelector('.sel-bar button').click());
+  await a.waitForSelector('#sheet .ai-ans strong');
+  const la = await a.evaluate(() => ({ b: window.__lessonAsk, save: [...document.querySelectorAll('#sheet button')].some((x) => /Save/.test(x.textContent)) }));
+  check('Gemini gets the lesson as the book', la.b.title.includes('profit and loss') && la.b.chapter === 'Accounting, very slowly' && la.b.about.includes('course') && la.b.after.length > 0 && !la.save, JSON.stringify(la).slice(0, 600));
+  await shot(a, 'course-explain-390');
+  await a.evaluate(() => { window.fetch = window.__f; __back(); });
+  check('closing Explain stays in the lesson', await a.evaluate(() => __learnActive()));
+  await a.evaluate(() => { window.__explained = null; window.__explain = (text, meta) => { window.__explained = { text, meta }; }; });
+  const s2 = await selCheck();
+  check('Explain shown when window.__explain exists', s2.open && !s2.explainHidden, JSON.stringify(s2));
+  await a.evaluate(() => __learn.shadow().querySelector('.sel-bar button').click());
+  const ex = await a.evaluate(() => window.__explained);
+  check('Explain passes lesson metadata and context', !!ex?.text && ex.meta?.title?.includes('profit and loss') && ex.meta?.chapter === 'Accounting, very slowly' && typeof ex.meta?.before === 'string' && typeof ex.meta?.after === 'string', JSON.stringify(ex));
+
+  // Dark and e-ink colours readable
+  const themeCheck = async (paper) => a.evaluate(async (p) => {
+    localStorage.setItem('ns-display', JSON.stringify({ ...JSON.parse(localStorage.getItem('ns-display') || '{}'), paper: p }));
+    document.documentElement.setAttribute('style', document.documentElement.getAttribute('style') + ' ');
+    await new Promise((k) => setTimeout(k, 30));
+    const h = document.querySelector('#learn'), sr = h.shadowRoot, c = sr.querySelector('ln-chart'), art = sr.querySelector('article');
+    return {
+      paper: h.dataset.paper,
+      bg: getComputedStyle(sr.querySelector('.shell')).backgroundColor,
+      ink: getComputedStyle(art).color,
+      mute: getComputedStyle(sr.querySelector('.ln-meta')).color,
+      dk: c?.hasAttribute('dk'),
+      cBg: getComputedStyle(c.shadowRoot.querySelector('.say')).color,
+      ca: getComputedStyle(c).getPropertyValue('--ca').trim(),
+    };
+  }, paper);
+  const dk = await themeCheck('night');
+  await a.waitForTimeout(200);
+  await shot(a, 'course-chart-dark-390');
+  check('dark theme readable and charts switch to dk', dk.paper === 'night' && dk.dk && cr(dk.ink, dk.bg) >= 7 && cr(dk.mute, dk.bg) >= 4.5, JSON.stringify(dk));
+  const ik = await themeCheck('ink');
+  await a.waitForTimeout(200);
+  await shot(a, 'course-chart-ink-390');
+  check('e-ink theme readable', ik.paper === 'ink' && !ik.dk && cr(ik.ink, ik.bg) >= 15 && cr(ik.mute, ik.bg) >= 7, JSON.stringify(ik));
+  await themeCheck('paper');
+
+  // Payoff picture lesson screenshot
+  const picTest = await a.evaluate(async () => {
+    for (const id of __learn.ids()) {
+      await __learn.openLesson(id);
+      for (let i = 0; i < 40 && !__learn.shadow().querySelector(`article[data-id="${id}"] h1`); i++) await new Promise((k) => setTimeout(k, 10));
+      const pic = __learn.shadow().querySelector('.ln-pic');
+      if (pic) {
+        const r = pic.querySelector('input'), o = pic.querySelector('output'), before = o.textContent;
+        r.value = r.max; r.dispatchEvent(new Event('input', { bubbles: true }));
+        pic.scrollIntoView({ block: 'center' });
+        return { id, changed: o.textContent !== before, hasSvg: pic.querySelectorAll('svg path').length >= 2 };
+      }
+    }
+    return null;
+  });
+  check('payoff picture slider updates sentence', !!picTest?.changed && picTest.hasSvg, JSON.stringify(picTest));
+  await a.waitForTimeout(250);
+  await shot(a, 'course-pic-390');
+
+  // 5. ALL 280 lessons render with no error and no empty chart
+  const scanAll = await a.evaluate(async () => {
+    const ids = __learn.ids(), bad = []; let charts = 0, pics = 0;
+    for (const id of ids) {
+      await __learn.openLesson(id);
+      for (let i = 0; i < 40 && !__learn.shadow().querySelector(`article[data-id="${id}"] h1`); i++) await new Promise((k) => setTimeout(k, 10));
+      const art = __learn.shadow().querySelector(`article[data-id="${id}"]`);
+      if (!art || !art.querySelector('h1')?.textContent.trim()) { bad.push(id + ':empty'); continue; }
+      await __learn.mountChartsNow();
+      const cs = [...art.querySelectorAll('ln-chart')];
+      charts += cs.length;
+      for (const c of cs) {
+        const svg = c.shadowRoot?.querySelector('svg');
+        if (!svg || !svg.querySelector('path,rect,line,circle,text')) bad.push(`${id}:${c.getAttribute('k')}:empty-chart`);
+      }
+      const ps = [...art.querySelectorAll('.ln-pic')];
+      pics += ps.length;
+      for (const p of ps) if (!p.querySelector('svg path')) bad.push(`${id}:empty-pic`);
+    }
+    return { count: ids.length, charts, pics, bad };
+  });
+  check('all 280 lessons render with non-empty charts and payoff pictures', scanAll.count === 280 && scanAll.charts === 440 && scanAll.pics === 15 && !scanAll.bad.length, JSON.stringify(scanAll).slice(0, 500));
+
+  // Reading minutes recorded for 'course' with k:'c' without breaking statsSheet
+  await a.evaluate(() => { __ns.Cloud.addMinute('2026-12-27'); __ns.Cloud.noteRead('course', (e) => { e.m += 5; e.t = 'Course'; e.k = 'c'; }); });
+  await a.evaluate(() => __back()); // course home
+  await a.evaluate(() => __back()); // library
+  await a.click('#libStats');
+  await a.waitForSelector('#sheet .tiles');
+  const stTxt = await a.locator('#sheet').innerText();
+  check('statsSheet works cleanly with course reading minutes', stTxt.includes('Your reading') && !stTxt.includes('undefined'));
+  await a.evaluate(() => __back());
+
+  // 6. Tablet 800x1340 screenshots and no sideways scroll
+  const t = await device('T', { width: 800, height: 1340 });
+  await t.click('#libLearn');
+  await t.waitForFunction(() => window.__learn?.ids().length === 280);
+  await t.waitForTimeout(250);
+  await shot(t, 'course-home-800');
+  const th = await noSide(t);
+  check('course home 800x1340 no sideways scroll', th.doc && th.sc, JSON.stringify(th));
+  await t.evaluate(() => __learn.openLesson('ac8'));
+  await t.waitForFunction(() => __learn.shadow().querySelector('article[data-id="ac8"] .ln-f'));
+  await t.evaluate(() => __learn.mountChartsNow());
+  await t.waitForTimeout(250);
+  await shot(t, 'course-lesson-800');
+  const tl = await noSide(t);
+  check('lesson 800x1340 no sideways scroll', tl.doc && tl.sc, JSON.stringify(tl));
+  await t.evaluate(() => { localStorage.setItem('ns-display', JSON.stringify({ ...JSON.parse(localStorage.getItem('ns-display') || '{}'), paper: 'sepia' })); document.documentElement.setAttribute('style', document.documentElement.getAttribute('style') + ' '); });
+  await t.waitForTimeout(150);
+  await shot(t, 'course-lesson-sepia-800');
 },
 async explain() {
   const aiCalls = [], sessCalls = [];

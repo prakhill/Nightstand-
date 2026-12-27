@@ -719,7 +719,7 @@ window.__signedIn = (bad) => { if (bad) return sheet('Google Drive', h('p', {}, 
 /* syncing: the library file, notes waiting to be saved, and what changed in Drive meanwhile */
 let sT2, looked = 0;
 const syncSoon = () => { clearTimeout(sT2); sT2 = setTimeout(() => syncNow(), 6000); }; S.ontouch = syncSoon;
-async function syncNow(all, quietBg) { clearTimeout(sT2); if (!File.cloud.connected() || navigator.onLine === false) return false; let gotNews = 0; const job = Cloud.sync(() => R.id, (n) => { gotNews = n; if (!R.id) { if (n) library(true); else syncBar(); } else if (n) S.onchange('marks'); }); if (!R.id && !quietBg) $('#sync').textContent = 'Syncing…'; const ok = await job; if (ok && (!quietBg || gotNews > 0)) look(all); return ok; }
+async function syncNow(all, quietBg) { clearTimeout(sT2); if (!File.cloud.connected() || navigator.onLine === false) return false; let gotNews = 0; const job = Cloud.sync(() => R.id, (n) => { gotNews = n; if (n) window.__learnRefresh?.(); if (!R.id) { if (n) library(true); else syncBar(); } else if (n) S.onchange('marks'); }); if (!R.id && !quietBg) $('#sync').textContent = 'Syncing…'; const ok = await job; if (ok && (!quietBg || gotNews > 0)) look(all); return ok; }
 async function look(now) { // changed and new files in Drive, at most every ten minutes
   if (!File.cloud.connected() || (!now && Date.now() - looked < 6e5)) return; looked = Date.now(); let changed = false;
   for (const [id, b] of [...S.books].filter(([, x]) => File.isDrive(x.drive?.uri)).sort((x, y) => (y[1].opened || 0) - (x[1].opened || 0)).slice(0, 15)) {
@@ -1358,6 +1358,12 @@ async function understandSheet(selectedText = '', sel = null) {
   };
   U.openUnderstand({ R, S, h, sheet, closeSheet, toast, copy, getDict, chapter, pageText, prevText, highlightQuote, savePageNote, onClose: (fn) => { onClose = fn; }, connectSheet, stopListen }, cleanSelText, selObj);
 }
+// Explain inside a lesson: the lesson is the book, and its own words around the selection are the context
+window.__explain = async (text, m = {}) => {
+  const [U, BM] = await Promise.all([getUnd(), import('./bookmind.js')]), t = BM.cleanSel(text); if (!t) return;
+  const c = { before: BM.clip(m.before || '', 1500), after: BM.clip(m.after || '', 800), about: BM.clip([m.chapter ? `A lesson from a course in simple words, part "${m.chapter}".` : '', m.about || ''].filter(Boolean).join(' '), 1500), toc: '', where: '', related: [], curText: [m.before, t, m.after].filter(Boolean).join(' ') };
+  U.openUnderstand({ R: { id: '', N: 1, pos: { p: 1 } }, S, h, sheet, closeSheet, toast, copy, getDict, chapter: () => m.chapter ? { t: m.chapter } : null, pageText: async () => c.curText, prevText: async () => '', book: { title: m.title || 'Course', author: m.author || '' }, context: c, onClose: (fn) => { onClose = fn; }, connectSheet, stopListen }, t, null);
+};
 function chrome() {
   $('#listen').replaceChildren(ib(R.speak ? 'stop' : 'play', R.speak ? 'Stop listening' : 'Listen', listen, R.speak ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'), R.speak ? h('button', { class: 'chip', 'aria-label': 'Sleep timer', onclick: napNext }, nap === 'ch' ? 'Stops at chapter end' : nap ? `Stops in ${nap} min` : 'Sleep timer') : null); [...$('#listen').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
   $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('bulb', 'Understand this page', () => understandSheet()), ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
@@ -1789,6 +1795,7 @@ orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e)
 
 /* start: paint instant snapshot on frame 1 before IndexedDB opens, then hydrate seamlessly */
 $('#libDiscover').append(icon('discover')); $('#libDiscover').onclick = () => openDiscoverSheet();
+$('#libLearn').onclick = () => import('./learn.js').then((m) => m.open({ S, File, Cloud, syncSoon, aaSheet, copy, getDisplay: () => ({ ...P }) }));
 $('#libAa').append(icon('aa')); $('#libAa').onclick = aaSheet; display(false);
 $('#libStats').append(icon('chart')); $('#libStats').onclick = () => statsSheet(); $('#libNotes').append(icon('quote')); $('#libNotes').onclick = () => notesSheet();
 if (File.web) { $('#empty p').textContent = 'PDF, EPUB and more, from your Google Drive or this device. Your highlights and notes are saved inside the file in Drive.'; navigator.storage?.persist?.().catch(() => {}); if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); }
@@ -1808,11 +1815,11 @@ S.boot().then(() => {
   typeof requestIdleCallback === 'function' ? requestIdleCallback(warm, { timeout: 1500 }) : setTimeout(warm, 700);
 });
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
-setInterval(() => { if (R.id && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { const b = S.books.get(R.id); Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(R.id, (e) => { e.m++; if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
+setInterval(() => { if ((R.id || window.__learnActive?.()) && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { const b = S.books.get(R.id), id = R.id || 'course'; Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(id, (e) => { e.m++; if (!R.id) { e.k = 'c'; e.t = 'Course'; e.shelf = 'Course'; } if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
 window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
 window.__turnDone = () => Tmod?.finishNow();
-window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
+window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushJob = null, pushAgain = false;
 addEventListener('offline', () => { if (!R.id) syncBar(); }); addEventListener('online', () => { if (!R.id) syncBar(); syncNow(); setTimeout(pushAll, 1500); });

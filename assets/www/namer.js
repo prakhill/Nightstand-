@@ -255,7 +255,7 @@ export function guessCoverPdf(rowsPages) {
 export function oneOf(title, ...called) {
   const parts = String(title || '').split(/\s*(?:\/|;|,\s*(?:and\s+)?(?=[\p{Lu}\d])|\band\s+(?:other|selections)\b)\s*/u).map((s) => s.trim()).filter((s) => titleWords(s).length);
   if (parts.length < 2) return '';
-  for (const c of called) { const cw = titleWords(String(c || '').replace(/[_+]+/g, ' ')).join(' '); if (!cw) continue; const hit = parts.find((p) => { const pw = titleWords(p).join(' '); return pw.split(' ').length > 1 && (' ' + cw + ' ').includes(' ' + pw + ' '); }); if (hit) return hit; }
+  for (const c of called) { const cw = titleWords(String(c || '').replace(/[_+]+/g, ' ')).join(' '); if (!cw) continue; if ((' ' + cw + ' ').includes(' ' + titleWords(title).join(' ') + ' ')) return ''; const hit = parts.find((p) => { const pw = titleWords(p).join(' '); return pw.split(' ').length > 1 && (' ' + cw + ' ').includes(' ' + pw + ' '); }); if (hit) return hit; }
   return '';
 }
 
@@ -349,6 +349,7 @@ export async function findName(book, pdf, x) {
   const bestAuthor = hit?.author || localAuthor;
   // If we have no online match AND no solid metadata (and cover/head might be weak), only suggest if localTitle is clean
   if (!bestTitle) return null;
+  if (!hit && isCollection(bestTitle) && !isCollection(book.title)) return null; // a set of books is no name for one book
   const label = formatLabel(bestTitle, bestAuthor);
   if (!label) return null;
   // Already right (same words + author, clean filename)? Suggest nothing.
