@@ -59,6 +59,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .hero h2{font:650 24px/1.2 var(--serif);margin:0 0 8px;overflow-wrap:anywhere}
 .hero p{margin:0 0 14px;color:var(--mute);font-size:15px;line-height:1.45}
 .hero .cta{display:inline-flex;align-items:center;gap:6px;min-height:42px;padding:0 18px;border-radius:21px;background:var(--acc);color:var(--on);font:600 14.5px/1 var(--sans)}
+.hero .dn{margin-top:12px;font-size:13px;line-height:1.4;color:var(--mute);overflow-wrap:anywhere}
 .prog-row{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:14px;color:var(--mute);margin-bottom:6px}
 .prog-row b{color:var(--ink)}
 .bar{height:5px;border-radius:3px;background:var(--line);overflow:hidden;margin-bottom:6px}
@@ -223,6 +224,20 @@ function todayIdx(s) {
   const base = s.at ? idMap.get(s.at.id)?.idx ?? 0 : 0;
   const diff = dayNum(learnDay()) - dayNum(s.at ? s.at.day : learnDay());
   return Math.min(flat.length - 1, Math.max(0, base + diff));
+}
+
+// What to offer now: today's lesson until it is done, then the next one not done (after today's first, then any left behind); null = all done
+function offered(s) {
+  const t = todayIdx(s), left = (it) => !(it.id in s.done);
+  return left(flat[t]) ? flat[t] : flat.slice(t + 1).find(left) || flat.find(left) || null;
+}
+
+function paintGo(b, it, s) {
+  const o = offered(s), t = flat[todayIdx(s)];
+  b.hidden = !o || o === it || t === it;
+  if (b.hidden) return;
+  b.textContent = `${o === t ? "Go to today's lesson" : 'Next lesson'}: ${o.title}`;
+  b.onclick = () => openLesson(o.id);
 }
 
 function goOn(s, idx) {
@@ -518,7 +533,7 @@ function openHome(dir = 'enter') {
   topBack.setAttribute('aria-label', 'Library');
   const s = readState();
   const tIdx = todayIdx(s);
-  const td = flat[tIdx];
+  const it = offered(s), isToday = it === flat[tIdx];
   const doneCount = flat.filter((it) => it.id in s.done).length;
   const pct = flat.length ? Math.round(doneCount / flat.length * 100) : 0;
   const connected = ctx.File?.cloud?.connected?.() || false;
@@ -526,13 +541,19 @@ function openHome(dir = 'enter') {
   const hero = document.createElement('button');
   hero.type = 'button';
   hero.className = 'hero';
-  hero.onclick = () => openLesson(td.id);
-  const savedPos = s.pos[td.id]?.[0] || 0;
-  const cta = savedPos > 0.05 && savedPos < 0.95 ? 'Continue lesson' : (td.id in s.done ? 'Read again' : 'Open lesson');
-  hero.innerHTML = `<div class="ey">Today's lesson · ${tIdx + 1} of ${flat.length}</div>`
-    + `<h2>${esc(td.title)}</h2>`
-    + `<p>${esc(td.idea)}</p>`
-    + `<span class="cta">${cta} · ~${td.mins} min</span>`;
+  hero.onclick = () => openLesson((it || flat[0]).id);
+  const savedPos = it && s.pos[it.id]?.[0] || 0;
+  const cta = savedPos > 0.05 && savedPos < 0.95 ? 'Continue lesson' : 'Open lesson';
+  hero.innerHTML = it
+    ? `<div class="ey">${isToday ? "Today's lesson" : 'Next lesson'} · ${it.idx + 1} of ${flat.length}</div>`
+      + `<h2>${esc(it.title)}</h2>`
+      + `<p>${esc(it.idea)}</p>`
+      + `<span class="cta">${cta} · ~${it.mins} min</span>`
+      + (isToday ? '' : `<div class="dn">✓ Today's lesson is done: ${esc(flat[tIdx].title)}</div>`)
+    : `<div class="ey">All ${flat.length} lessons done</div>`
+      + '<h2>You finished the course</h2>'
+      + '<p>Well done. Every lesson stays here, to read again whenever you like.</p>'
+      + '<span class="cta">Start again at lesson 1</span>';
 
   const progRow = document.createElement('div');
   progRow.className = 'prog-row';
@@ -542,7 +563,7 @@ function openHome(dir = 'enter') {
   const fill = document.createElement('i'); fill.style.width = pct + '%'; bar.append(fill);
   const note = document.createElement('p');
   note.className = 'sync-note';
-  note.textContent = 'A new lesson every morning at 6:00, and you can open any lesson at any time.'
+  note.textContent = (it ? 'A new lesson every morning at 6:00, and you can open any lesson at any time.' : 'You can open any lesson at any time.')
     + (connected ? ' Synced with your other devices.' : '');
 
   const search = document.createElement('input');
@@ -588,22 +609,16 @@ async function openLesson(id) {
   if (view !== 'lesson' || lessonId !== id) return;
 
   const s = readState();
-  const tIdx = todayIdx(s);
-  const td = flat[tIdx];
   const isDone = id in s.done;
 
   const topMeta = document.createElement('p');
   topMeta.className = 'ln-meta';
   topMeta.textContent = `Lesson ${it.idx + 1} of ${flat.length} · ${it.part} · about ${it.mins} min`;
 
-  const goToday = tIdx !== it.idx ? (() => {
-    const b = document.createElement('button');
-    b.type = 'button';
-    b.className = 'ln-back';
-    b.textContent = `Go to today's lesson: ${td.title}`;
-    b.onclick = () => openLesson(td.id);
-    return b;
-  })() : null;
+  const goToday = document.createElement('button');
+  goToday.type = 'button';
+  goToday.className = 'ln-back';
+  paintGo(goToday, it, s);
 
   const h1 = document.createElement('h1'); h1.textContent = it.title;
   const idea = document.createElement('p'); idea.className = 'ln-i'; idea.textContent = it.idea;
@@ -622,7 +637,7 @@ async function openLesson(id) {
     tick.setAttribute('aria-pressed', String(nowOn));
     tick.lastElementChild.textContent = nowOn ? 'Done, I got it' : 'Mark as done, I got it';
     await saveState(cur, true);
-    if (goToday) goToday.hidden = todayIdx(cur) === it.idx;
+    paintGo(goToday, it, cur);
   };
 
   const body = document.createElement('div');
@@ -657,7 +672,7 @@ async function openLesson(id) {
   foot.className = 'ln-foot';
   foot.textContent = 'For learning only, not advice. The numbers in the examples are made up or rounded.';
 
-  wrap.replaceChildren(...[topMeta, goToday, h1, idea, tick, body, nav, foot].filter(Boolean));
+  wrap.replaceChildren(...[topMeta, goToday, h1, idea, tick, body, nav, foot]);
   applyTheme();
   setupCharts(body); paint();
 
@@ -723,11 +738,7 @@ export function refresh() {
       tick.lastElementChild.textContent = on ? 'Done, I got it' : 'Mark as done, I got it';
     }
     const backBtn = host.querySelector('.ln-back');
-    if (backBtn && it) {
-      const tIdx = todayIdx(s);
-      backBtn.hidden = tIdx === it.idx;
-      backBtn.textContent = `Go to today's lesson: ${flat[tIdx].title}`;
-    }
+    if (backBtn && it) paintGo(backBtn, it, s);
   }
 }
 

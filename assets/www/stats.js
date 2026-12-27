@@ -214,8 +214,8 @@ export function computeStats(ctx, now = new Date()) {
 
   for (const [id, b] of S.books) {
     const pct = pctOf(b), art = !!b.web, ent = log[id], m = ent?.m || 0, fin = !!(b.done || ent?.d);
-    all.push({ id, b, pct, art, m, fin });
     const kd = kindOf ? kindOf(b) : (art ? 'article' : 'book');
+    all.push({ id, b, pct, art, m, fin, kd });
     const sp = split[kd] || split.book;
     sp.n++; sp.m += m;
     const tp = (categoryOf ? categoryOf(b) : '') || b.topic || '';
@@ -236,9 +236,9 @@ export function computeStats(ctx, now = new Date()) {
   const past = [];
   for (const [id, x] of Object.entries(log)) {
     if (S.books.has(id)) continue;
-    if (x.d) past.push(x);
     const kd = x.kind || (x.k === 'a' ? 'article' : 'book');
-    if (x.k !== 'c' && (x.d || x.m > 0)) { // the course is no book: it has its own bar under the topics
+    if (x.d) past.push({ ...x, kd });
+    if (x.k !== 'c' && (x.d || x.m > 0)) { // the course is no book: it has its own line, see course
       const sp = split[kd] || split.book;
       sp.n++; sp.m += x.m || 0;
     }
@@ -280,10 +280,10 @@ export function computeStats(ctx, now = new Date()) {
     }
   }
 
-  // Legacy counts (kept exact for existing tiles & tests)
-  const count = (art) => {
-    const l = all.filter((x) => x.art === art), gone = past.filter((x) => (x.k === 'a') === art).length;
-    const ext = art ? 0 : extRead; return [l.filter((x) => x.fin).length + gone + ext, l.length + gone + ext, l.filter((x) => !x.fin && x.pct > 0).length];
+  // Finished, all, started: each kind on its own, so "books" here are the same books the goal counts
+  const count = (k) => {
+    const l = all.filter((x) => x.kd === k), gone = past.filter((x) => x.kd === k).length + (k === 'book' ? extRead : 0);
+    return [l.filter((x) => x.fin).length + gone, l.length + gone, l.filter((x) => !x.fin && x.pct > 0).length];
   };
 
   return {
@@ -295,7 +295,7 @@ export function computeStats(ctx, now = new Date()) {
     last12Months, calCells, calMax,
     hourSum, hourTotal, bestHour, bestHourTies, periods,
     sessN, sessM, avgSitting, paceP, paceM, pagesPerHour,
-    all, past, counts: [count(false), count(true)],
+    all, past, counts: KIND_NAMES.map(([k]) => count(k)), // books, articles, papers, documents
     split, topics, course, finishedMonths, finKnownTotal, finNoDate, finDates,
     currentBook, leftEst, sinceLabel,
   };
@@ -427,6 +427,11 @@ const card = (h, cls, title, sub, ...kids) => h('div', { class: 'st-card' + (cls
   ...kids.filter(Boolean));
 
 // The numbers in words, for Gemini: counted here, since an AI is not to be trusted with sums. No file names, no notes.
+// "1 book and 1 paper", without the articles; three kinds would not fit on a phone: "1 book and 2 others". Empty when nothing is finished
+function finishedText({ counts: [b, , p, o] }) {
+  const l = [[b[0], 'book'], [p[0], 'paper'], [o[0], 'document']].filter(([n]) => n), say = ([n, w]) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  return (l.length > 2 ? [l[0], [p[0] + o[0], 'other']] : l).map(say).join(' and ');
+}
 export function numbersText(d, span) {
   const top = d.all.filter((x) => x.m > 0).sort((a, b) => b.m - a.m).slice(0, 8), l = [
     `Today is ${DAY_FULL[monIdx(d.todayDt)]}, ${fmtDay(d.todayDt, 0)}. In all ${span(d.total)} on ${d.activeDays} days, since ${d.firstDt ? fmtDay(d.firstDt, 0) : 'today'}.`,
@@ -435,7 +440,7 @@ export function numbersText(d, span) {
     d.total ? 'Average per weekday: ' + DAY_FULL.map((n, i) => `${n} ${span(d.dowAvg[i])}`).join(', ') + '.' : '',
     d.hourTotal >= MIN_HONEST ? `Minutes by hour of the day since ${d.sinceLabel}: ` + d.hourSum.map((m, i) => m ? `${fmtHour(i)} ${m}` : '').filter(Boolean).join(', ') + '.' : 'Hours of the day: not enough counted yet.',
     d.sessM >= MIN_HONEST && d.sessN ? `Average sitting ${span(d.avgSitting)}.` : '', d.paceM >= MIN_HONEST && d.paceP ? `About ${Math.round(d.pagesPerHour)} pages an hour.` : '',
-    d.topics.length ? 'Topics: ' + d.topics.map((t) => `${t.name} ${span(t.m)}`).join(', ') + '.' : '', `Finished: ${d.counts[0][0]} books, ${d.counts[1][0]} articles. Started, not finished: ${d.counts[0][2]} books.`,
+    d.topics.length ? 'Topics: ' + d.topics.map((t) => `${t.name} ${span(t.m)}`).join(', ') + '.' : '', `Finished: ${finishedText(d) || '0 books'}, ${d.counts[1][0]} articles. Started, not finished: ${d.counts[0][2]} books.`,
     d.course.n || d.course.m ? `Finance course: ${d.course.n} of ${d.course.all} lessons finished, ${d.course.week} this week, ${span(d.course.m)} in all.` : '',
     top.length ? 'Most read: ' + top.map((x) => `"${clip(x.b.title || '', 80)}" ${span(x.m)}, ${x.pct}% done`).join('; ') + '.' : ''];
   return clip(l.filter(Boolean).join('\n'), 5000);
@@ -458,7 +463,7 @@ function goalCard({ h, S }, d) {
       const bar = h('i'), left = g.n - g.done, every = g.days / left; bar.style.width = Math.min(100, Math.round(g.done / g.n * 100)) + '%';
       const note = left <= 0 ? (left < 0 ? `Goal reached, and ${books(-left)} more` : 'Goal reached') : `${books(left)} to go, ${g.days === 1 ? 'last day' : g.days + ' days left'}` + (left > 1 && every >= 2 ? `: about one every ${Math.floor(every)} days` : '');
       return h('span', { class: 'st-sp' }, h('span', { class: 'row' }, h('span', { class: 'grow' }, g.label), h('span', { class: 'dim' }, `${g.done} of ${books(g.n)}`)), h('span', { class: 'bar' }, bar), wide ? h('small', { class: 'dim' }, note) : null);
-    })), ...(wide ? [h('p', { class: 'dim', style: 'font-size:13px;margin:8px 0' }, 'Books count on the day you finish them. Articles do not count.'), h('button', { class: 'chip', onclick: edit }, 'Change')] : []));
+    })), ...(wide ? [h('p', { class: 'dim', style: 'font-size:13px;margin:8px 0' }, 'Books count on the day you finish them. Articles and papers do not count.'), h('button', { class: 'chip', onclick: edit }, 'Change')] : []));
   };
   const edit = () => {
     const g = Object.fromEntries(GOALS.map(([k]) => [k, Math.floor(Number(saved()[k]) || 0)]));
@@ -610,13 +615,15 @@ export function renderStats(ctx, cached = null) {
       habitRow(`Present book: ${curTitle}`, curVal, curNote),
     );
 
-    // Split: books / articles / papers (plus documents if present)
+    // Split: books / articles / papers (plus documents and the finance course if present); the minutes add up to the total
     const splitItems = KIND_NAMES.filter(([k]) => k !== 'document' || d.split.document.n > 0);
-    const totalItems = splitItems.reduce((a, [k]) => a + d.split[k].n, 0) || 1;
-    const splitCard = card(h, '', 'What you read', 'Includes removed books',
-      ...splitItems.map(([k, lbl]) => {
-        const s = d.split[k], bar = h('i', { class: 'anim' }); bar.style.width = Math.round((s.n / totalItems) * 100) + '%';
-        return h('div', { class: 'st-sp' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, lbl), h('small', { class: 'dim' }, `${s.n} · ${span(s.m)}`)), h('div', { class: 'bar' }, bar));
+    const parts = splitItems.map(([k, lbl]) => [lbl, String(d.split[k].n), d.split[k].m]);
+    if (d.course.m > 0) parts.push(['Finance course', d.course.n ? `${d.course.n} ${d.course.n === 1 ? 'lesson' : 'lessons'}` : '', d.course.m]);
+    const totalM = parts.reduce((a, x) => a + x[2], 0) || 1;
+    const splitCard = card(h, '', 'What you read', 'By time, removed books too',
+      ...parts.map(([lbl, n, m]) => {
+        const bar = h('i', { class: 'anim' }); bar.style.width = Math.round((m / totalM) * 100) + '%';
+        return h('div', { class: 'st-sp' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, lbl), h('small', { class: 'dim' }, [n, span(m)].filter(Boolean).join(' · '))), h('div', { class: 'bar' }, bar));
       }));
 
     // Books finished per month (known dates only!)
@@ -649,26 +656,26 @@ export function renderStats(ctx, cached = null) {
   };
   const everything = () => {
     const again = (o, a) => { only = o; showAll = a; const box = document.querySelector('#sheet'), top = box?.scrollTop || 0; put('all'); if (box) box.scrollTop = top; };
-    const l = d.all.filter((x) => !only || x.art === (only === 'a')).sort((x, y) => (y.b.opened || y.b.added) - (x.b.opened || x.b.added)), lim = showAll ? 9999 : 40;
+    const l = d.all.filter((x) => !only || x.kd === only).sort((x, y) => (y.b.opened || y.b.added) - (x.b.opened || x.b.added)), lim = showAll ? 9999 : 40;
     const part = (name, k) => k.length ? [
       h('div', { class: 'lab' }, `${name} (${k.length})`),
       h('div', { class: 'cols' }, ...k.slice(0, lim).map(row)),
       k.length > lim ? h('button', { class: 'chip', style: 'margin-top:10px', onclick: () => again(only, true) }, `Show all ${k.length}`) : null,
     ] : [];
-    const old = d.past.filter((x) => !only || x.k === only), { others, stateOf } = deviceRows(false);
+    const old = d.past.filter((x) => !only || x.kd === only), { others, stateOf } = deviceRows(false);
     return [
       h('div', { class: 'tiles' },
         tile(c[0][0], c[0][0] === 1 ? 'book finished' : 'books finished', `of ${c[0][1]}, ${c[0][2]} started`),
         tile(c[1][0], c[1][0] === 1 ? 'article finished' : 'articles finished', `of ${c[1][1]}, ${c[1][2]} started`),
         tile(span(d.today), 'today', d.curStreak > 1 ? `${d.curStreak} days in a row` : `${span(d.last7)} in 7 days`),
         tile(span(d.total), 'in all', d.curStreak > 1 ? `${span(d.last7)} in 7 days` : 'since you started')),
-      h('div', { class: 'seg', style: 'margin-top:16px' }, ...[['', 'All'], ['b', 'Books'], ['a', 'Articles']].map(([k, n]) => h('button', { class: k === only ? 'on' : '', onclick: () => again(k, false) }, n))),
+      h('div', { class: 'seg', style: 'margin-top:16px' }, ...[['', 'All'], ['book', 'Books'], ['article', 'Articles']].map(([k, n]) => h('button', { class: k === only ? 'on' : '', onclick: () => again(k, false) }, n))),
       ...part('Reading now', l.filter((x) => x.pct > 0 && x.pct < 100)),
       ...part('Finished', l.filter((x) => x.pct >= 100)),
       ...part('Not started', l.filter((x) => !x.pct)),
       old.length ? h('div', { class: 'lab' }, `Finished and removed (${old.length})`) : null,
       ...old.map((x) => h('div', { class: 'it' }, x.t || 'Book')),
-      l.length || old.length ? null : h('p', { class: 'dim' }, only === 'a' ? 'No articles yet. In your browser, tap Share and choose Nightstand.' : 'Nothing here yet.'),
+      l.length || old.length ? null : h('p', { class: 'dim' }, only === 'article' ? 'No articles yet. In your browser, tap Share and choose Nightstand.' : 'Nothing here yet.'),
       connected || others.length ? h('p', { class: 'dim', style: 'margin:14px 0 0;font-size:14px' }, 'Devices: ', ['This device', ...others.map(([, x]) => `${x.name || x.model || 'Device'} (${stateOf(x)})`)].join(' · ')) : null,
     ];
   };
@@ -682,7 +689,7 @@ export function renderStats(ctx, cached = null) {
     ['what', 'What you read', d.topics.length ? `mostly ${d.topics[0].name}` : '', what],
     ['course', 'Finance course', d.course.n ? `${d.course.n} of ${d.course.all} lessons` : d.course.m ? span(d.course.m) : 'not started', () => { const x = d.course, bar = h('i', { class: 'anim' }); bar.style.width = x.n / x.all * 100 + '%'; return [h('div', { class: 'tiles' }, tile(x.n, x.n === 1 ? 'lesson finished' : 'lessons finished', `of ${x.all}`), tile(span(x.m), 'spent on it', 'also in your reading time'), tile(x.week, 'this week', x.week === 1 ? 'lesson' : 'lessons'), tile(x.month, 'this month', x.month === 1 ? 'lesson' : 'lessons')), h('div', { class: 'bar', style: 'margin-top:14px' }, bar)]; }],
     ...(d.total ? [['ai', 'What Gemini sees', 'ask it', () => [geminiCard({ ...ctx, onClose: (f) => { shut = f; ctx.onClose?.(f); } }, d)]]] : []),
-    ['all', 'All books and articles', c[0][0] ? `${c[0][0]} ${c[0][0] === 1 ? 'book' : 'books'} finished` : '', everything],
+    ['all', 'All books and articles', finishedText(d) && finishedText(d) + ' finished', everything],
   ];
   const els = new Map(), put = (k) => els.get(k).body.replaceChildren(...els.get(k).make().filter(Boolean));
   const toggle = (k) => {

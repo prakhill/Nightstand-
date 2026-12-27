@@ -431,9 +431,9 @@ function bookSheet(id) {
     b.web ? h('button', { class: 'btn q', style: wide, onclick: () => openExternal(b.web) }, 'Open the web page') : null,
     b.web ? h('button', { class: 'btn q', style: wide, onclick: async (e) => { const x = e.target; x.disabled = true; x.textContent = 'Looking for the blog…'; try { x.textContent = 'Following ' + await More.follow(more, new URL(b.web).origin); More.checkFeeds(more, true); } catch { x.textContent = 'This site has no list of posts to follow'; } } }, 'Follow this writer') : null,
     window.Native?.pin ? h('button', { class: 'btn q', style: wide, onclick: () => pinHome(id) }, 'Put on the home screen') : null,
-    isRealBook && !b.done ? (() => { const x = h('button', { class: 'btn q', style: wide, onclick: () => {
+    !b.done ? (() => { const x = h('button', { class: 'btn q', style: wide, onclick: () => {
       if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Tap again to mark it as read'; return; }
-      leaveQueue(id); Cloud.noteRead(id, (e) => { e.d = Date.now(); e.t = b.title; e.k = 'b'; }); Object.assign(b, { done: true, doneAt: Date.now(), pct: 1, posAt: Date.now() }); S.save('books', id, b); closeSheet(); library(true); toast('Marked as read');
+      leaveQueue(id); Cloud.noteRead(id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); }); Object.assign(b, { done: true, doneAt: Date.now(), pct: 1, posAt: Date.now() }); S.save('books', id, b); closeSheet(); library(true); toast('Marked as read');
     } }, 'Mark as read'); return x; })() : null,
     b.done ? h('button', { class: 'btn q', style: wide, onclick: () => { Object.assign(b, { pos: { p: 1, o: 0 }, pct: 0, done: false, doneAt: Date.now(), posAt: Date.now() }); S.save('books', id, b); closeSheet(); openBook(id); } }, 'Read again') : null,
     h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); backupSheet(id); } }, 'Earlier notes'), del);
@@ -1088,7 +1088,7 @@ async function openBook(id, at, silentSnap, fromEl) {
   if (fromEl) morphBook(fromEl, true);
   if (!bookSnapShown && !at && (b.mode || 'book') === 'book' && !saving.has(id)) paintBookSnap(id, b.pos);
   const keepSnap = (silentSnap || bookSnapShown === id) && bookSnapShown === id && !at && (b.mode || 'book') === 'book';
-  Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, kept: [], on: null, readySec: new Map() });
+  Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, kept: [], on: null, look: null, readySec: new Map() });
   $('#rd').hidden = false; $('#lib').hidden = true; tint(); $('#rd').classList.add('clean');
   getTurn().catch(() => {});
   if (!keepSnap) { wait(saving.has(id) ? 'Finishing the last save…' : 'Opening…'); flow.replaceChildren(); $('#fl').textContent = $('#fr').textContent = ''; }
@@ -1105,7 +1105,7 @@ async function openBook(id, at, silentSnap, fromEl) {
     R.pdf = pdf; R.x = extractor(pdf); await loadScans(id, R.x); if (R.id !== id) return pdf.destroy(); if (pdf.epub) R.mode = 'book'; $('#mode').hidden = !!pdf.epub; R.N = pdf.numPages; R.pos.p = Math.min(R.pos.p, R.N); $('#scrub').max = R.N;
     if (!await S.getFile('cover:' + id)) makeCover(id, pdf).catch(() => {});
     if (pdf.plain && b.drive) b.drive.off = 'text'; b.opened = Date.now(); b.pages = R.N; S.save('books', id, b); outline(id);
-    await setMode(R.mode); mem('ns-open', '1');
+    await setMode(R.mode); if (at && R.id === id) lookedUp(); mem('ns-open', '1');
     if (kept && u) lookLater(id, u); if (news) follow(id, news, at0, !!at);
     let seen; try { seen = localStorage.getItem('ns-tip'); localStorage.setItem('ns-tip', 1); } catch { seen = 1; }
     if (!seen) toast('Swipe to turn the page, tap for the menu');
@@ -1281,7 +1281,7 @@ function finishBook() {
   const b = S.books.get(R.id); if (!b) return;
   const firstFinish = !b.done;
   if (firstFinish) leaveQueue(R.id);
-  if (firstFinish) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); // R5: log the finish
+  if (firstFinish) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); }); // R5: log the finish
   if (firstFinish) b.doneAt = Date.now(); b.done = true; b.pct = 1; b.posAt = Date.now(); S.save('books', R.id, b); toast('You have reached the end');
   if (firstFinish) celebrateFinish();
 }
@@ -1358,13 +1358,15 @@ function status() {
   $('#fl').textContent = l; $('#fr').textContent = Math.round(f * 100) + '%';
   $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon(); pinned(); plainSync(); More.watchChapter(more);
 }
-$('#scrub').oninput = (e) => { $('#bl').textContent = `Page ${e.target.value} of ${R.N}`; }; $('#scrub').onchange = (e) => jump(+e.target.value);
+$('#scrub').oninput = (e) => { $('#bl').textContent = `Page ${e.target.value} of ${R.N}`; }; $('#scrub').onchange = async (e) => { const v = +e.target.value, id = R.id; if (v >= R.N) R.slid = id; await jump(v); if (R.id === id) R.look = null; if (v > 1 && v >= R.N && R.id === id && R.x && R.mode !== 'page' && R.k === R.x.count - 1 && R.page < R.pages - 1) turnTo(R.pages - 1, false); }; // the end of the slider is the end of the book, not the top of its last page
 const later = { n: 0 }; // the way back after a jump, gone again after a few page turns
 function showBack() { const b = $('#goback'), l = R.hist?.at(-1); b.hidden = !l || !$('#sel').hidden || !$('#pens').hidden; if (l) b.textContent = `← Back to page ${l.p}`; }
 $('#goback').onclick = () => { const l = R.hist.pop(); later.n = 0; go(l.p, l.o).then(showBack).catch(() => {}); };
-const jump = (p, o = 0) => { if (Math.abs(p - R.pos.p) > 2) { (R.hist ||= []).push({ ...R.pos }); if (R.hist.length > 10) R.hist.shift(); later.n = 0; } showBack(); return go(p, o).catch(() => { wait(''); toast('That page could not be opened'); }); };
+const lookedUp = () => { if (R.x && frac() >= 1) R.look = R.id; }; // sent to the last page by a note, a search or the contents: looked up, not read to the end
+const jump = (p, o = 0) => { const far = Math.abs(p - R.pos.p) > 2; if (far) { (R.hist ||= []).push({ ...R.pos }); if (R.hist.length > 10) R.hist.shift(); later.n = 0; } showBack(); return go(p, o).then(() => { if (far) lookedUp(); }).catch(() => { wait(''); toast('That page could not be opened'); }); };
 let pT; function savePos(now) {
-  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 || !!b.done; /* stays finished until Read again, also when a page is looked up in it */ if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) leaveQueue(R.id), Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); b.pos = { ...R.pos }; b.pct = n; if (done) b.doneAt = b.done ? b.doneAt || b.posAt : Date.now(); b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
+  if (R.x && frac() < 1) R.look = null;
+  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 && R.look !== R.id && (now || R.slid !== R.id) || !!b.done; /* stays finished until Read again, also when a page is looked up in it; slid to the end only to look: finished when the book is closed there */ if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) leaveQueue(R.id), Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); }); b.pos = { ...R.pos }; b.pct = n; if (done) b.doneAt = b.done ? b.doneAt || b.posAt : Date.now(); b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
   now ? f() : pT = setTimeout(f, 2500);
 }
 addEventListener('visibilitychange', () => { if (document.hidden && R.id) { savePos(true); const b = S.books.get(R.id); if (b && unsaved(b) && !b.drive.off) saveDrive(R.id); } if (document.hidden) syncNow(); });
@@ -1386,31 +1388,71 @@ function plainSync(page) {
 }
 function drawPlain(el, p) {
   el.className = 'plain flowc' + (flow.classList.contains('just') ? ' just' : '') + (p.tight && p.at === plainAt() ? ' tight' : ''); if (R.mode === 'book') { el.style.cssText = flow.style.cssText; } else { el.style.cssText = ''; const w = $('#view').clientWidth; el.style.setProperty('--cw', (twoUp() || (w > 900 && w > innerHeight) ? (w - 4 * P.m) / 2 : Math.max(200, w - 2 * P.m)) + 'px'); }
-  if (p.fs && p.at === plainAt()) el.style.fontSize = p.fs; el.replaceChildren(...p.blocks.map((b) => b.fig ? R.spans.find((f) => f.tagName === 'FIGURE' && f._pos[0] === b.fig[0] && f._pos[1] === b.fig[1])?.cloneNode(true) || '' : h(b.head ? 'h3' : 'p', {}, b.t))); return el;
+  if (p.fs && p.at === plainAt()) el.style.fontSize = p.fs; if (p.fig && p.at === plainAt()) el.style.setProperty('--fig', p.fig); el.replaceChildren(...p.blocks.map((b) => b.fig ? plainFig(b.fig) : b.rows ? plainTable(b, p.at === plainAt()) : h(b.head ? 'h' + b.head : b.li ? 'div' : 'p', { class: b.li ? 'li' : b.sm ? 'sm' : b.first ? 'first' : '' }, b.t))); return el;
+}
+function plainTable(b, same) { // the rows of the page as they stood, in their columns
+  const t = h('table', {}, ...b.rows.map((r) => { const tr = h('tr'); let at = 0; for (const c of r) { if (c.a > at) tr.append(h('td', { colspan: c.a - at })); tr.append(h('td', { colspan: c.z - c.a + 1, class: [c.z > c.a ? 'c' : b.right[c.a] ? 'r' : '', isNum(c.t) ? 'n' : ''].join(' ').trim() }, c.t)); at = c.z + 1; } return tr; })); t._b = b; if (same && b.fs) t.style.fontSize = b.fs; return h('div', { class: 'tb' }, t);
+}
+function plainFig(at) { // the picture of the page itself, as large as there; --fig makes it smaller when the words need the room, never cut
+  const f = R.spans.find((f) => f.tagName === 'FIGURE' && f._pos[0] === at[0] && f._pos[1] === at[1]); if (!f) return ''; const c = f.cloneNode(true), a = f.firstElementChild, z = c.firstElementChild;
+  if (a?.offsetHeight) Object.assign(z.style, { width: `calc(var(--fig,1)*${a.offsetWidth}px)`, height: `calc(var(--fig,1)*${a.offsetHeight}px)`, maxHeight: 'none', maxWidth: 'none' }); return c;
 }
 function fitPlain(el, p) { // never longer than the page itself: the letters shrink a little if they must
-  const base = parseFloat(getComputedStyle(el).fontSize), fits = () => el.scrollWidth <= el.clientWidth + 2 && el.scrollHeight <= el.clientHeight + 2; const at = plainAt(); if (p.fs && p.at === at) return; p.fs = ''; p.at = at; el.classList.remove('tight'); for (let k = 1; k > .3 && !fits(); k -= .03) { if (k < .85) el.classList.add('tight'); p.fs = (base * k).toFixed(1) + 'px'; el.style.fontSize = p.fs; } p.tight = el.classList.contains('tight');
+  const base = parseFloat(getComputedStyle(el).fontSize), fits = () => el.scrollWidth <= el.clientWidth + 2 && el.scrollHeight <= el.clientHeight + 2; const at = plainAt(); if (p.fs && p.at === at) return; p.fs = ''; p.at = at; p.fig = 1; el.classList.remove('tight');
+  for (const t of el.querySelectorAll('.tb > table')) { t.style.fontSize = t._b.fs = ''; for (let k = .84; k > .2 && t.offsetWidth > t.parentNode.clientWidth + 1; k -= .05) t.style.fontSize = t._b.fs = k.toFixed(2) + 'em'; } // a wide table gets smaller letters
+  const fig = (v) => { p.fig = v; el.style.setProperty('--fig', v); }, pics = !!el.querySelector('figure'); if (pics) for (const v of [1, .88, .76, .64, .52, .42]) { fig(v); if (fits()) break; } for (let k = 1; k > .3 && !fits(); k -= .03) { if (k < .85) { el.classList.add('tight'); if (pics) fig(.3); } p.fs = (base * k).toFixed(1) + 'px'; el.style.fontSize = p.fs; } p.tight = el.classList.contains('tight');
+}
+const isNum = (t) => /\d/.test(t) && /^[-+−–~<>≈(]*[$€£¥₹]?\s?[-+−–(]?[\d.,'’:/]+\s?(%|x|bn|m|k|[a-z]{1,2}\d?)?[)*†]*$/i.test(t) || /^([-–—]|n\/?a)$/i.test(t), BUL = /^[•·▪◦‣●■○\uf0b7\uf0a7]\s*/, MARK = /^([-*–—]|\(?\d{1,2}[.)]|\(?[a-z]\))\s+\S/i;
+function rowCells(q) { // the cells of one printed row: a clear gap parts them; numbers at its end stand each for themselves
+  let l = q.segs; if (!l?.[0]?.map) { l = []; for (const m of q.map || []) { const p = l.at(-1), e = m[2] + m[3], t = q.t.slice(m[0], m[0] + m[1]); if (p && m[2] - p.x1 < 1.6 * q.size) { p.map.push([m[0] - p.i, ...m.slice(1)]); p.t = q.t.slice(p.i, m[0] + m[1]); p.x1 = e; } else l.push({ i: m[0], t, x0: m[2], x1: e, map: [[0, ...m.slice(1)]] }); } if (!l.length) l = [q]; } // a scanned row is a string of words
+  const o = []; for (const g of l) {
+    const t = g.t.trimEnd(), w = [...t.matchAll(/([$€£¥₹(]\s)?\S+/g)], xs = (i) => { const m = g.map?.findLast((m) => m[0] <= i); return m ? m[2] + m[3] * Math.min(1, (i - m[0]) / (m[1] || 1)) : g.x0 + (g.x1 - g.x0) * i / (t.length || 1); }; let k = w.length; while (k && isNum(w[k - 1][0])) k--;
+    const cut = w.length - k > 1 ? w.slice(k).map((m) => m.index) : []; if (!cut.length || cut[0] > 0) cut.unshift(0); cut.forEach((i, n) => { const raw = t.slice(i, cut[n + 1]), c = raw.trim(), a = i + raw.length - raw.trimStart().length; if (c) o.push({ t: c, one: l.length === 1, x0: xs(a), x1: Math.max(xs(a) + 1, a + c.length >= t.length ? g.x1 : xs(a + c.length - 1)) }); });
+  } return o;
+}
+function tableOf(rows) { // columns come from the narrow cells first; a cell over several of them spans them
+  const n = rows[0].length, mid = (c) => (c.x0 + c.x1) / 2, m = rows[0].map((_, i) => rows.map((r) => r[i] ? mid(r[i]) : 0).sort((a, b) => a - b)[rows.length >> 1]);
+  if (rows.every((r) => r.length === n && r.every((c, i) => c.one || m.every((x, j) => j === i || Math.abs(mid(c) - m[i]) < Math.abs(mid(c) - x))))) return { right: m.map((_, i) => rows.filter((r) => isNum(r[i].t)).length > rows.length / 2), rows: rows.map((r) => r.map((c, i) => ({ t: c.t, a: i, z: i }))) }; // every row is full
+  const cols = [], all = rows.flat().sort((a, b) => a.x1 - a.x0 - b.x1 + b.x0), hit = (c) => cols.filter((k) => Math.min(k.x1, c.x1) - Math.max(k.x0, c.x0) > 0);
+  for (const c of all) { const k = hit(c); if (!k.length) cols.push({ x0: c.x0, x1: c.x1, l: [c] }); else if (k.length === 1) { k[0].x0 = Math.min(k[0].x0, c.x0); k[0].x1 = Math.max(k[0].x1, c.x1); k[0].l.push(c); } } cols.sort((a, b) => a.x0 - b.x0);
+  const wide = (l, k) => Math.max(...l.map((c) => c[k])) - Math.min(...l.map((c) => c[k]));
+  return { right: cols.map((k) => k.l.length > 1 && wide(k.l, 'x1') < wide(k.l, 'x0') - 1 || k.l.filter((c) => isNum(c.t)).length > k.l.length / 2), rows: rows.map((r) => { const o = []; for (const c of r) { const k = hit(c), a = cols.indexOf(k[0]), z = cols.indexOf(k.at(-1)), p = o.at(-1); if (p && a <= p.z) { p.t += ' ' + c.t; p.z = Math.max(p.z, z); } else o.push({ t: c.t, a, z }); } return o; }) };
+}
+function rowBlocks(all) { // Original page: titles, paragraphs, list lines, and tables, which stay as they are
+  const rows = all.filter((q) => q.t.trim()), s = rows.map((q) => q.size).sort((a, b) => a - b)[rows.length >> 1] || 11, cells = rows.map(rowCells), edge = Math.max(...rows.map((q) => q.x1)), T = new Map(), far = (a, b) => a.g !== b.g || b.y < a.y || b.y - a.y > 3.5 * Math.max(a.size, s);
+  const strong = rows.map((q, i) => { const c = cells[i], w = q.t.split(/\s+/); if (c.length === 2 && (BUL.test(c[0].t) || MARK.test(c[0].t + ' x'))) return false; return c.length > 1 && q.t.length / c.length <= 45 || w.filter(isNum).length >= w.length * .6; });
+  for (let i = 0; i < rows.length; i++) { if (!strong[i]) continue; let z = i, n = 1; for (let j = i + 1; j < rows.length && j - z < 4 && !far(rows[j - 1], rows[j]); j++) if (strong[j]) { z = j; n++; } else if (rows[j].t.length > 45) break; // a label or the second line of a cell may stand between
+    if (n < 3) continue; const x = Math.min(...rows.slice(i, z + 1).map((q) => q.x0)); while (rows[z + 1] && !far(rows[z], rows[z + 1]) && rows[z + 1].y - rows[z].y < 1.6 * s && rows[z + 1].x0 > x + 2 * s && rows[z + 1].t.length < 45) z++; T.set(i, z); i = z; }
+  const o = []; let was = null; for (let i = 0; i < rows.length; i++) {
+    if (T.has(i)) { const z = T.get(i); o.push(tableOf(cells.slice(i, z + 1))); i = z; was = null; continue; }
+    const q = rows[i], t = q.t.trim(), b = o.at(-1), head = q.size > s * 1.18 && t.length < 90, gap = was && (q.y - was.y > was.size * 1.9 || q.y < was.y - 20), end = !was || gap || b.head || /[.:;!?]$/.test(was.t.trim()), li = !head && (BUL.test(t) || MARK.test(t) && (end || b.li && Math.abs(q.x0 - b.x) < s * .6));
+    if (!was || gap || li || head !== !!b.head || b.li && (end || was.x1 < edge - (edge - b.x) * .25) && q.x0 < b.x + s * .5) o.push({ head: head ? 3 : 0, li, x: q.x0, t: '' }); o.at(-1).t += (li ? t.replace(BUL, '• ') : t) + ' '; was = q; }
+  return o.map((b) => b.rows ? b : { head: b.head, li: b.li, t: b.t.replace(/([a-z])- (?=[a-z])/g, '$1').replace(/\s+/g, ' ').trim() }).filter((b) => b.rows || b.t);
 }
 async function plainBlocks() { // what stands on the screen, piece by piece; pictures and tables stay as they are
-  if (R.mode === 'page') { const { rows, text } = await R.x.raw(R.pos.p), s = rows.map((q) => q.size).sort((a, b) => a - b)[rows.length >> 1] || 11, o = []; let was = null; for (const q of rows) { if (!q.t.trim()) continue; const head = q.size > s * 1.18 && q.t.length < 90, gap = was && (q.y - was.y > was.size * 1.9 || q.y < was.y - 20); if (!was || gap || head !== o.at(-1).head) o.push({ head, t: '' }); o.at(-1).t += q.t.trim() + ' '; was = q; } return { blocks: o.map((b) => ({ ...b, t: b.t.replace(/([a-z])- (?=[a-z])/g, '$1').replace(/\s+/g, ' ').trim() })).filter((b) => b.t), text }; }
+  if (R.mode === 'page') { const { rows, text } = await R.x.raw(R.pos.p); return { blocks: rowBlocks(rows), text }; }
   const by = new Map(), lines = linesNow(), seen = new Map(); for (const q of lines) seen.set(q.n, (seen.get(q.n) || 0) + 1);
   const L = book.getBoundingClientRect(), all = [...seen.keys()].sort((a, b) => a - b), cut = (n, side) => { const t = R.spans[n]._t; let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1, [x, i] = nodeAt(R.spans[n], m), l = charLeft(x, i); l != null && l >= side ? hi = m : lo = m + 1; } return lo; };
-  all.forEach((n, i) => { const s = R.spans[n]; let el = s; while (el.parentNode && el.parentNode !== flow) el = el.parentNode; const fig = s.closest('figure'); if (fig) { by.set(fig, { fig: fig._pos }); return; } const from = i ? 0 : cut(n, L.left), to = i === all.length - 1 ? cut(n, L.right) : undefined; if (!by.has(el)) by.set(el, { head: /^H\d$/.test(el.tagName), t: '', el }); by.get(el).t += s._t.slice(from, to); });
+  const two = /[\p{L}\p{N}]{2}/u, whole = (n, c) => { const t = R.spans[n]._t; while (c > 0 && c < t.length && two.test(t.slice(c - 1, c + 1))) c++; return c; }; // a word cut by the turn of the page stays whole, on the page where it begins
+  const joined = (n, el) => { const a = R.spans[n], b = R.spans[n + 1]; return a && b && el.contains(a) && el.contains(b) && two.test(a._t.slice(-1) + b._t[0]) ? b._t.match(/^[\p{L}\p{N}]+/u)[0] : ''; }; // also where that word runs over two pieces
+  all.forEach((n, i) => { const s = R.spans[n]; let el = s; while (el.parentNode && el.parentNode !== flow) el = el.parentNode; const fig = s.closest('figure'); if (fig) { by.set(fig, { fig: fig._pos }); return; } const at = i ? 0 : cut(n, L.left), from = i ? 0 : at ? whole(n, at) : joined(n - 1, el).length, end = i === all.length - 1, to = end ? whole(n, cut(n, L.right)) : undefined; if (!by.has(el)) by.set(el, { head: /^H\d$/.test(el.tagName) ? +el.tagName[1] : 0, li: el.classList.contains('li'), sm: el.classList.contains('sm'), cont: at > 0 || (!i && el.contains(R.spans[n - 1] || null)) || /^(H\d|FIGURE)$/.test(el.previousElementSibling?.tagName), t: '', el }); by.get(el).t += s._t.slice(from, to) + (end && to === s._t.length ? joined(n, el) : ''); });
   for (const f of flow.querySelectorAll('figure')) { const q = f.getBoundingClientRect(); if (q.width && q.left < L.right - 1 && q.right > L.left + 1 && !by.has(f)) by.set(f, { fig: f._pos }); }
   const o = [...by].sort(([a], [b]) => a.compareDocumentPosition(b) & 4 ? -1 : 1).map(([, v]) => v).filter((b) => b.fig || (b.t = b.t.replace(/\s+/g, ' ').trim())); return { blocks: o };
 }
 async function plainTap() {
   const k = plainKey(); if (!R.x || !k) return; if (plains.delete(k)) { plainSync(); readySoon(); return; } if (plainWork.has(k)) return; plainWork.set(k, 1); plainSync();
   const id = R.id, done = () => { plainWork.delete(k); if (R.id) plainSync(); }, AI = await import('./ai.js').catch(() => null); if (!AI || R.id !== id || plainKey() !== k) return done(); if (AI.hasConsent() !== true) return done(), sheet('This page in simple words', h('p', {}, 'The words of the page are sent to Google Gemini, which writes them again in simple words. You are asked this only once.'), h('button', { class: 'btn', style: 'width:100%', onclick: () => { AI.setConsent(true); closeSheet(); plainTap(); } }, 'Allow'));
-  clearSel(); const got = await plainBlocks().catch(() => null); if (!got || R.id !== id || plainKey() !== k) return done(); const { blocks } = got, words = blocks.filter((b) => !b.fig); if (words.reduce((n, b) => n + b.t.length, 0) < 60) return done(), toast('There are too few words on this page');
+  clearSel(); const got = await plainBlocks().catch(() => null); if (!got || R.id !== id || plainKey() !== k) return done(); const { blocks } = got, words = blocks.filter((b) => !b.fig && !b.rows); if (words.reduce((n, b) => n + b.t.length, 0) < 60) return done(), toast('There are too few words on this page');
   try {
     const b = S.books.get(id), parts = [[]]; let n = 0; for (const w of words) { const s = (w.head ? '# ' : '') + w.t; for (let i = 0; i < s.length; i += 5400) { const c = s.slice(i, i + 5400); if (n + c.length > 5600) { parts.push([]); n = 0; } parts.at(-1).push(c); n += c.length + 2; } }
     const said = (await Promise.all(parts.map(async (l) => { const text = l.join('\n\n'), old = await AI.getCached(S, 'rewrite', '', b?.title, text); if (old) return old.text; const r = await AI.streamExplain({ mode: 'rewrite', text, title: b?.title, author: b?.author }); if (r.text.length < text.length * .4) throw { code: 'busy' }; /* broken off half way: never half a page */ await AI.putCached(S, 'rewrite', '', b?.title, text, r.text, r.left); return r.text; }))).join('\n\n');
-    const l = said.replace(/\*\*/g, '').split(/\n\s*\n|\n(?=# )/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).map((t) => ({ head: /^#+ /.test(t), t: t.replace(/^#+ /, '') })); if (!l.length) throw { code: 'busy' };
+    const lists = words.some((w) => w.li), l = said.replace(/\*\*/g, '').split(lists ? /\n\s*\n|\n(?=# |[-*•–] |\d+[.)] )/ : /\n\s*\n|\n(?=# )/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).map((t) => { const head = /^#+ /.test(t), li = lists && !head && /^([-*•–]|\d+[.)]) /.test(t); return { head: head ? 3 : 0, li, t: li ? t.replace(/^[-*–] /, '• ') : t.replace(/^#+ /, '') }; }); if (!l.length) throw { code: 'busy' };
+    if (l.length === words.length) l.forEach((x, i) => { const w = words[i]; x.sm = w.sm && !x.head; if (w.li && !x.li && !x.head) { x.li = true; const m = w.t.match(/^([•·▪◦‣*–-]|\(?[\da-z]{1,2}[.)])\s/i); if (m) x.t = m[1] + ' ' + x.t; } }); // a list stays a list, a title keeps its size
+    const big = words.filter((w) => w.head), now3 = l.filter((x) => x.head); if (big.length === now3.length) now3.forEach((x, i) => x.head = big[i].head); if (words[0].cont && !words[0].li && !l[0].head && !l[0].li) l[0].first = true;
     let out = l; if (blocks.length !== words.length) { // pictures keep their place, also when the paragraphs are cut differently
       out = []; const len = (x) => x.t.length + 1, all = words.reduce((n, x) => n + len(x), 0), now = l.reduce((n, x) => n + len(x), 0), same = l.length === words.length; let at = 0, was = 0, n = 0;
       const upTo = (share) => { while (at < l.length && (same ? at < share : (n + len(l[at]) / 2) / now <= share)) { n += len(l[at]); out.push(l[at++]); } }; let seen = 0;
-      for (const x of blocks) if (x.fig) { upTo(same ? seen : was / all); out.push({ fig: x.fig }); } else { was += len(x); seen++; } out.push(...l.slice(at)); }
+      for (const x of blocks) if (x.fig || x.rows) { upTo(same ? seen : was / all); out.push(x.rows ? x : { fig: x.fig }); } else { was += len(x); seen++; } out.push(...l.slice(at)); }
     plains.set(k, { blocks: out }); if (plains.size > 60) plains.delete(plains.keys().next().value);
   } catch (e) { toast({ offline: 'There is no internet right now.', auth: 'Connect Google Drive first: it is also the key to Gemini.', limit: 'The free limit for today is used up. It works again tomorrow.' }[e?.code] || 'The page could not be rewritten just now. Tap the bulb again.'); }
   plainWork.delete(k); if (R.id) { plainSync(); dropReady(); readySoon(); }
@@ -1496,7 +1538,7 @@ const carried = (dir, dx, W) => Math.max(0, Math.min(1, ((dir > 0 ? -dx : dx) - 
 const pace = (d, e) => { const t = e.timeStamp || performance.now(); (d.way ||= []).push([t, e.clientX]); while (d.way.length > 2 && t - d.way[0][0] > 90) d.way.shift(); };
 function letGo(d, ctrl, dx, dt, W) {
   const w = d.way || [], a = w[0], z = w.at(-1), span = a && z ? z[0] - a[0] : 0, speed = (span > 8 ? (z[1] - a[1]) / span : dx / dt) * (d.dir > 0 ? -1 : 1), p = ctrl.progress; // px a millisecond, on the way of the turn
-  const on = speed > .3 ? Math.abs(dx) > 20 : speed < -.25 ? false : p > .3, left = on ? 1 - p : p, ms = Math.max(170, Math.min(420, 460 * Math.sqrt(left))), v = Math.max(0, on ? speed : -speed) / reach(W) * ms / Math.max(.05, left);
+  const on = speed > .3 ? Math.abs(dx) > 20 : speed < -.1 ? false : (d.dir > 0 ? -dx : dx) > Math.min(60, W * .15), /* a short, calm swipe is a swipe too; pulling back takes it back */ left = on ? 1 - p : p, ms = Math.max(170, Math.min(420, 460 * Math.sqrt(left))), v = Math.max(0, on ? speed : -speed) / reach(W) * ms / Math.max(.05, left);
   on ? ctrl.commit(ms, v) : ctrl.abort(ms, v);
 }
 let drag = null;
@@ -1509,7 +1551,9 @@ book.addEventListener('pointerdown', (e) => { if (!e.isPrimary || e.button) retu
     if (R.grow || hasSel()) clearSel(); const pic = e.target.closest?.('figure')?._b; if (pic?.whole && !pic.rows?.some((r) => r.t.length > 1)) { drag = null; R.pos = { p: pic.p, o: 0 }; return scanSheet(); }
     d.lines = linesNow(); d.base = wordNear(d.x, d.y, d.lines); if (d.base) { choose(d.base, d.base); if (P.haptic) try { navigator.vibrate?.(8); } catch { /* fine */ } } }, 430); });
 // Android's own selecting stays out of the page: it differs from phone to phone, moves the page and drops words. The app chooses the words itself.
-book.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+book.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault();
+  if (e.touches.length > 1 && drag && !drag.word) { const d = drag; drag = null; if (d.ctrl) d.ctrl.abort(150, 0); else if (d.on) turnTo(R.page, true); } // two fingers never turn a page
+}, { passive: false });
 book.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id || drag.mouse) return;
   if (drag.word) { if (drag.base && (drag.slid ||= Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 10)) choose(drag.base, wordNear(e.clientX, e.clientY, drag.lines)); return; }
@@ -1578,14 +1622,18 @@ const nodeEnd = (span, off) => { const [n, i] = nodeAt(span, off - 1); return [n
 // Letters of scripts that put spaces between words: a passage always takes in whole words of these
 const LETTER = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Devanagari}\p{Script=Arabic}\p{M}\p{N}'’]/u;
 const textSpan = (n, d) => { for (n += d; R.spans[n]; n += d) if (R.spans[n]._t) return n; return -1; };
+// does a word, a number or an amount go on from the left piece into the right one? well-known, don't, 1,250, 12%, ₹500; a dash (—, –) or a slash parts two words
+const inWord = (a, b) => { const l = a.slice(-3), r = b.slice(0, 3), x = l.at(-1) || '', y = r[0] || '';
+  return (LETTER.test(x) && LETTER.test(y)) || (/\d[.,:]$/.test(l) && /\d/.test(y)) || (/\d$/.test(l) && /^([.,:]\d|%|\p{Sc}(?!\d))/u.test(r)) || (/[\p{L}\p{M}\p{N}'’][-‐‑]$/u.test(l) && /^[\p{L}\p{N}]/u.test(r)) || (/[\p{L}\p{M}\p{N}'’]$/u.test(l) && /^[-‐‑][\p{L}\p{N}]/u.test(r)) || (/\p{Sc}$/u.test(l) && /^[.,]?\d/.test(r)); };
+const midWord = (t, i) => inWord(t.slice(0, i), t.slice(i)) || inWord(t.slice(0, i + 1), t.slice(i + 1)); // a sign that belongs to the word beside it
 function wordEnds(a, i, z, j) { // span and letter where it begins, span and letter where it ends
   const T = R.spans, t = (n) => T[n]._t;
   while (a < z || i < j) { if (i >= t(a).length) { const n = textSpan(a, 1); if (n < 0 || n > z) break; a = n; i = 0; } else if (/\s/.test(t(a)[i])) i++; else break; }
   while (z > a || j > i) { if (j <= 0) { const n = textSpan(z, -1); if (n < a) break; z = n; j = t(z).length; } else if (/\s/.test(t(z)[j - 1])) j--; else break; }
   // the letters around an end, also over the seam of a line, tell whether it stands inside a word or a number
-  const kin = (n, m) => m >= 0 && T[n].parentNode === T[m].parentNode, inside = (l, r) => { const x = l.at(-1) || '', y = r[0] || ''; return (LETTER.test(x) && LETTER.test(y)) || (/\d[.,:]$/.test(l) && /\d/.test(y)) || (/\d$/.test(l) && /^([.,:]\d|%)/.test(r)); };
-  for (let k = 0; k < 40; k++) { if (i > 0) { if (!inside(t(a).slice(0, i), t(a).slice(i))) break; i--; } else { const n = textSpan(a, -1); if (!kin(a, n) || !inside(t(n), t(a))) break; a = n; i = t(n).length - 1; } }
-  for (let k = 0; k < 40; k++) { if (j < t(z).length) { if (!inside(t(z).slice(0, j), t(z).slice(j))) break; j++; } else { const n = textSpan(z, 1); if (!kin(z, n) || !inside(t(z), t(n))) break; z = n; j = 1; } }
+  const kin = (n, m) => m >= 0 && T[n].parentNode === T[m].parentNode;
+  for (let k = 0; k < 40; k++) { if (i > 0) { if (!inWord(t(a).slice(0, i), t(a).slice(i))) break; i--; } else { const n = textSpan(a, -1); if (!kin(a, n) || !inWord(t(n), t(a))) break; a = n; i = t(n).length - 1; } }
+  for (let k = 0; k < 40; k++) { if (j < t(z).length) { if (!inWord(t(z).slice(0, j), t(z).slice(j))) break; j++; } else { const n = textSpan(z, 1); if (!kin(z, n) || !inWord(t(z), t(n))) break; z = n; j = 1; } }
   return [a, i, z, j];
 }
 function wholeWords(...e) {
@@ -1646,7 +1694,7 @@ function letterIn(n, x, y) { // the letter of this span under (or nearest to) a 
 function wordNear(x, y, lines) { // [span, letter, span, letter]: first and last letter of the word nearest to the finger
   const b = book.getBoundingClientRect(), mid = b.left + b.width / 2, side = twoUp() ? lines.filter((q) => (q.l + q.r) / 2 < mid === x < mid) : lines; let r = null, far = 1e9;
   for (const q of side.length ? side : lines) { const d = Math.max(0, q.t - y, y - q.b) * 40 + Math.max(0, q.l - x, x - q.r); if (d < far) { far = d; r = q; } } if (!r) return null;
-  const t = R.spans[r.n]._t; let i = Math.min(t.length - 1, letterIn(r.n, Math.max(r.l + .5, Math.min(r.r - .5, x)), (r.t + r.b) / 2)), k = i; while (k >= 0 && !SIGN.test(t[k])) k--; if (k < 0) { k = i; while (k < t.length && !SIGN.test(t[k])) k++; } if (k >= t.length) k = i; if (/\s/.test(t[k])) return null;
+  const t = R.spans[r.n]._t; let i = Math.min(t.length - 1, letterIn(r.n, Math.max(r.l + .5, Math.min(r.r - .5, x)), (r.t + r.b) / 2)), k = i; while (k >= 0 && !SIGN.test(t[k]) && !(k === i && midWord(t, i))) k--; if (k < 0) { k = i; while (k < t.length && !SIGN.test(t[k])) k++; } if (k >= t.length) k = i; if (/\s/.test(t[k])) return null;
   return wordEnds(r.n, k, r.n, k + 1);
 }
 function choose(p, q) { // from one word to another, whichever comes first
@@ -1664,7 +1712,7 @@ ends.forEach((el, side) => {
   el.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
   el.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation(); if (pulling) return; const r = el.getBoundingClientRect(), tip = { x: r.left + (side ? 10 : 34), y: r.top - 9 }, o = { id: e.pointerId, side, dx: tip.x + (side ? -2 : 2) - e.clientX, dy: tip.y - e.clientY };
-    if (R.mode === 'page') { if (!pick) return; const t = pick.raw.text; let u = side ? pick.a : pick.b, v = u; if (side) while (v < pick.b && !/\s/.test(t[v])) v++; else while (u > pick.a && !/\s/.test(t[u - 1])) u--; o.fix = [u, v]; } else { const g = selEnds(); if (!g) return; o.lines = linesNow(); o.fix = side ? wordEnds(g[0], g[1], g[0], g[1] + 1) : wordEnds(g[2], g[3] - 1, g[2], g[3]); }
+    if (R.mode === 'page') { if (!pick) return; const { raw } = pick, k = side ? pick.a : pick.b - 1, r = raw.rows.find((q) => k >= q.o && k <= q.o + q.t.length); if (!r) return; o.fix = wordOn(raw, r, k - r.o) || [k, k + 1]; } else { const g = selEnds(); if (!g) return; o.lines = linesNow(); o.fix = side ? wordEnds(g[0], g[1], g[0], g[1] + 1) : wordEnds(g[2], g[3] - 1, g[2], g[3]); }
     pulling = o; try { el.setPointerCapture(e.pointerId); } catch { /* fine */ } $('#rd').classList.add('choosing'); hideDef();
   });
   el.addEventListener('pointermove', (e) => {
@@ -1722,12 +1770,24 @@ async function showPick() {
   svg.querySelectorAll('.pick').forEach((x) => x.remove()); if (!pick) return; const { raw, a, b } = pick, m = { p: raw.n, o: a, p2: raw.n, o2: b };
   const { rects } = await getAnn();
   for (const [x, y, w, ht] of rects(raw, m)) { const e = document.createElementNS(ns, 'rect'); e.setAttribute('x', x); e.setAttribute('y', y); e.setAttribute('width', w); e.setAttribute('height', ht); e.setAttribute('class', 'pick'); svg.append(e); }
-  held = { ...m, q: raw.text.slice(a, b) }; $('#sel').hidden = false; $('#rd').classList.add('clean'); seat();
+  held = { ...m, q: pageText(pick) }; $('#sel').hidden = false; $('#rd').classList.add('clean'); seat();
+}
+const cutWord = (a, b) => a && b && /\p{L}[-‐‑]\s*$/u.test(a.t) && /^\s*\p{Ll}/u.test(b.t) && b.y > a.y && b.y - a.y < 3 * a.size; // a word that a hyphen parts over two lines
+function wordOn(raw, r, i) { // the word at this letter of a printed line, with its other half on the line above or below
+  const t = r.t; if (!SIGN.test(t[i] || '') && !midWord(t, i)) { let k = 1; while (k <= t.length && !SIGN.test(t[i - k] || '') && !SIGN.test(t[i + k] || '')) k++; if (k > t.length) return null; i = SIGN.test(t[i - k] || '') ? i - k : i + k; }
+  const left = (t, u) => { while (u > 0 && inWord(t.slice(0, u), t.slice(u))) u--; return u; }, right = (t, v) => { while (v < t.length && inWord(t.slice(0, v), t.slice(v))) v++; return v; };
+  const n = raw.rows.indexOf(r), up = raw.rows[n - 1], dn = raw.rows[n + 1], u = left(t, i), v = right(t, i + 1); let a = r.o + u, b = r.o + v;
+  if (!t.slice(0, u).trim() && cutWord(up, r)) a = up.o + left(up.t, up.t.trimEnd().length - 2);
+  if (/^[-‐‑]\s*$/.test(t.slice(v)) && cutWord(r, dn)) b = dn.o + right(dn.t, dn.t.search(/\S/) + 1);
+  return [a, b];
+}
+function pageText({ raw, a, b }) { // the chosen words; a word parted by the end of a line is whole again
+  let q = ''; raw.rows.forEach((r, n) => { const s = raw.text.slice(Math.max(a, r.o), Math.min(b, r.o + r.t.length)); if (b <= r.o || a >= r.o + r.t.length) return; q += b > r.o + r.t.length && cutWord(r, raw.rows[n + 1]) ? s.trimEnd().slice(0, -1) : s + ' '; }); return q.trim();
 }
 function pageWord(cx, cy) { // the word of the original page nearest to the finger: where it begins and ends in the text
   const b = stage.getBoundingClientRect(), x = (cx - b.left) / b.width * R.pw, y = (cy - b.top) / b.height * R.ph, { raw } = pick; let r = null, best = 1e9;
   for (const q of raw.rows) { if (!q.t.trim()) continue; const d = Math.max(0, q.y - q.size - y, y - q.y - q.size * .35) * 12 + Math.max(0, q.x0 - x, x - q.x1); if (d < best) { best = d; r = q; } } if (!r) return;
-  let i = 0; for (const [k, l, px, w] of r.map) if (x >= px) i = k + letterAt(r.t.slice(k, k + l), (x - px) / (w || 1)); let u = i, v = i; while (u > 0 && r.t[u - 1] !== ' ') u--; while (v < r.t.length && r.t[v] !== ' ') v++;
+  let i = 0; for (const [k, l, px, w] of r.map) if (x >= px) i = k + letterAt(r.t.slice(k, k + l), (x - px) / (w || 1)); const w = wordOn(raw, r, Math.min(i, r.t.length - 1)); if (w) return w; let u = i, v = i; while (u > 0 && r.t[u - 1] !== ' ') u--; while (v < r.t.length && r.t[v] !== ' ') v++;
   return [r.o + u, r.o + v];
 }
 function stretch(cx, cy) { // drag after holding: extend to the word under the finger
@@ -1739,8 +1799,8 @@ async function defineAt(cx, cy) { // hold a word on the original page
   const off = (q) => Math.max(0, q.y - q.size - y, y - q.y - q.size * .35) * 1.6 + Math.max(0, q.x0 - x, x - q.x1); let r = null; for (const q of raw.rows) if (/[\p{L}\p{N}]/u.test(q.t) && (!r || off(q) < off(r))) r = q;
   if (!r || off(r) > Math.max(22, r.size * 2)) return raw.rows.reduce((n, q) => n + q.t.length, 0) < 300 ? scanSheet() : null; // a picture of a page, perhaps with a stamp on it
   const far = (q) => Math.max(0, q[2] - x, x - q[2] - q[3]), m = r.map.reduce((a, q) => far(q) < far(a) ? q : a);
-  let i = Math.max(0, Math.min(r.t.length - 1, m[0] + Math.min(m[1] - 1, letterAt(r.t.slice(m[0], m[0] + m[1]), (x - m[2]) / (m[3] || 1))))); const L = /[\p{L}\p{N}'’-]/u; for (let k = 0; k < r.t.length && !L.test(r.t[i] || ''); k++) i = L.test(r.t[i - k - 1] || '') ? i - k - 1 : L.test(r.t[i + k + 1] || '') ? i + k + 1 : i; if (!L.test(r.t[i] || '')) return; let j = i; while (i > 0 && L.test(r.t[i - 1])) i--; while (j < r.t.length && L.test(r.t[j])) j++;
-  pick = { raw, a: r.o + i, b: r.o + j, from: r.o + i, to: r.o + j }; showPick(); define(r.t.slice(i, j), raw.text, r.o + i, { left: cx - 20, right: cx + 20, top: cy - 16, bottom: cy + 14 });
+  const i = Math.max(0, Math.min(r.t.length - 1, m[0] + Math.min(m[1] - 1, letterAt(r.t.slice(m[0], m[0] + m[1]), (x - m[2]) / (m[3] || 1))))); const w = wordOn(raw, r, i); if (!w) return;
+  pick = { raw, a: w[0], b: w[1], from: w[0], to: w[1] }; showPick(); const q = pageText(pick); define(q, raw.text.slice(0, w[0]) + q + raw.text.slice(w[1]), w[0], { left: cx - 20, right: cx + 20, top: cy - 16, bottom: cy + 14 });
 }
 const copy = (t) => { Native.copy(t); toast('Copied'); };
 function wrapFootnotes(text, links) {
@@ -1961,12 +2021,14 @@ const flat = () => R.z < 1.05 || orig.classList.contains('lock');
 const ns = 'http://www.w3.org/2000/svg', INK = { ink: 'var(--ink)', red: '#d1382c', blue: '#2f78c4', yellow: '#f0c419', green: '#58a83c' };
 const inkId = () => `ink-${R.id}-${R.pos.p}`;
 function pathEl(s) { const p = document.createElementNS(ns, 'path'); let d = ''; for (let i = 0; i < s.d.length; i += 2) d += (i ? 'L' : 'M') + s.d[i] / 10 + ' ' + s.d[i + 1] / 10; if (s.d.length === 2) d += 'l.1 0'; p.setAttribute('d', d); p.setAttribute('fill', 'none'); p.setAttribute('stroke', INK[s.c] || INK.ink); p.setAttribute('stroke-width', s.w); p.setAttribute('stroke-linecap', 'round'); p.setAttribute('stroke-linejoin', 'round'); if (s.t === 'mk') p.setAttribute('opacity', .38); return p; }
+// Kindle and E-ink looks have no colour: a thin line of its own kind under each grey (hidden in the other looks)
+function underGrey(c, x, y, w) { const p = document.createElementNS(ns, 'path'); p.setAttribute('d', `M${x} ${y}h${w}` + (c === 'r' ? `m0 -2h${-w}` : '')); p.setAttribute('class', 'hln'); p.style.cssText = 'fill:none;stroke:#222;stroke-width:1px;vector-effect:non-scaling-stroke;pointer-events:none;stroke-dasharray:' + ({ g: '6 3', b: '1.5 2.5' }[c] || 'none'); return p; }
 async function drawInk() {
-  if (!R.x || R.stroke) return; const n = R.pos.p, raw = await R.x.raw(n).catch(() => null); if (!R.x || n !== R.pos.p || R.stroke) return; svg.replaceChildren();
+  if (!R.x || R.stroke) return; const n = R.pos.p, raw = await R.x.raw(n).catch(() => null); if (!R.x || n !== R.pos.p || R.stroke) return; const under = tp?.el !== svg && svg.contains(tp?.el || null) ? tp.el : null; for (const c of [...svg.childNodes]) if (c !== under) c.remove(); if (under) under.style.display = 'none'; // a finger still lies on this mark: taken out, it would take the end of the swipe with it
   const hls = raw ? S.marksOf(R.id, 'hl').filter((m) => m.p <= n && m.p2 >= n) : [];
   if (hls.length) {
     const { rects } = await getAnn();
-    for (const m of hls) for (const [x0, y0, w, ht] of rects(raw, m)) { const b = document.createElementNS(ns, 'rect'); b.setAttribute('x', x0); b.setAttribute('y', m.u ? y0 + ht * .86 : y0); b.setAttribute('width', w); b.setAttribute('height', m.u ? Math.max(1.8, ht * .13) : ht); b.setAttribute('class', m.c); const big = document.createElementNS(ns, 'rect'); for (const [k, v] of [['x', x0], ['y', y0 - 3], ['width', w], ['height', ht + 6], ['fill', 'transparent']]) big.setAttribute(k, v); big.dataset.id = m.id; svg.append(big); b.style.pointerEvents = 'none'; b.style.fill = m.u ? 'var(--l)' : 'var(--h)'; b.style.opacity = m.u ? 1 : .6; svg.append(b); }
+    for (const m of hls) for (const [x0, y0, w, ht] of rects(raw, m)) { const b = document.createElementNS(ns, 'rect'); b.setAttribute('x', x0); b.setAttribute('y', m.u ? y0 + ht * .86 : y0); b.setAttribute('width', w); b.setAttribute('height', m.u ? Math.max(2.5 * R.pw / stage.clientWidth, ht * .13) : ht); b.setAttribute('class', m.c); const big = document.createElementNS(ns, 'rect'); for (const [k, v] of [['x', x0], ['y', y0 - 3], ['width', w], ['height', ht + 6], ['fill', 'transparent']]) big.setAttribute(k, v); big.dataset.id = m.id; svg.append(big); b.style.pointerEvents = 'none'; b.style.fill = m.u ? 'var(--l)' : 'var(--hp,var(--h))'; b.style.mixBlendMode = 'var(--mb)'; svg.append(b); if (!m.u) svg.append(underGrey(m.c, x0, y0 + ht, w)); }
   }
   for (const s of S.marks.get(inkId())?.s || []) svg.append(pathEl(s));
 }
@@ -1995,10 +2057,10 @@ const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].
 orig.addEventListener('touchstart', (e) => { if (e.touches.length === 2 && !R.penOn) { if (R.stroke) { R.stroke = null; R.sEl?.remove(); } const r = stage.getBoundingClientRect(), mx = (box('ns-zoom') && (box('ns-zoom', null), orig.classList.remove('lock'), chrome()), (e.touches[0].clientX + e.touches[1].clientX) / 2), my = (e.touches[0].clientY + e.touches[1].clientY) / 2; pinch = { d: dist(e.touches), z: R.z, fx: (mx - r.left) / r.width, fy: (my - r.top) / r.height }; tp?.ctrl?.cancel(); tp = null; } }, { passive: true });
 const dropSwipe = () => { const c = tp?.ctrl; tp = null; c?.abort(150); }; // Android took the finger away: the page goes back
 orig.addEventListener('touchcancel', dropSwipe); orig.addEventListener('pointercancel', (e) => { if (e.pointerType !== 'touch') dropSwipe(); });
-orig.addEventListener('touchmove', (e) => { if (hold) { if (pick) stretch(e.touches[0].clientX, e.touches[0].clientY); return e.preventDefault(); } if (!pinch || e.touches.length !== 2) return; e.preventDefault(); zoomTo(pinch.z * dist(e.touches) / pinch.d, pinch.fx, pinch.fy, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
+orig.addEventListener('touchmove', (e) => { if (hold) { if (pick) stretch(e.touches[0].clientX, e.touches[0].clientY); if (e.cancelable) e.preventDefault(); return; } if (!pinch || e.touches.length !== 2) return; if (e.cancelable) e.preventDefault(); zoomTo(pinch.z * dist(e.touches) / pinch.d, pinch.fx, pinch.fy, (e.touches[0].clientX + e.touches[1].clientX) / 2, (e.touches[0].clientY + e.touches[1].clientY) / 2); }, { passive: false });
 orig.addEventListener('touchend', (e) => { if (pinch && !e.touches.length) { setTimeout(() => pinch = null, 50); showPage(); } });
 function zoomTo(z, fx, fy, cx, cy) { R.z = Math.max(1, Math.min(5, z)); size(); const r = stage.getBoundingClientRect(); orig.scrollLeft += r.left + fx * r.width - cx; orig.scrollTop += r.top + fy * r.height - cy; }
-orig.addEventListener('pointerdown', (e) => { if (!e.isPrimary || drawing() || (e.pointerType === 'pen' ? R.tool : R.penOn)) return; const d = tp = { x: e.clientX, y: e.clientY, t: Date.now() };
+orig.addEventListener('pointerdown', (e) => { if (!e.isPrimary || drawing() || (e.pointerType === 'pen' ? R.tool : R.penOn)) return; const d = tp = { x: e.clientX, y: e.clientY, t: Date.now(), el: e.target };
   setTimeout(async () => { if (tp !== d || pinch || d.scrolled || (d.far || 0) > 24) return; tp = null; if (plainOn()) return toast('To mark words, tap the bulb and get the original page back'); clearSel(); hold = true; await d.ctrl?.cancel(); if (hold) defineAt(d.x, d.y); }, 520); });
 let hold = false; for (const t of ['pointerup', 'pointercancel']) orig.addEventListener(t, (e) => { if (t === 'pointerup' || e.pointerType !== 'touch') setTimeout(() => hold = false, 0); });
 // Android may stop telling where the finger is (pointercancel) while it still rests on the glass: only touchend says that it left
