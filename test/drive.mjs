@@ -1242,7 +1242,7 @@ async explain() {
   const aiCalls = [], sessCalls = [];
   let aiMode = 'stream', authCount = 0, tokenCalls = [], lastBody = null, aiOffline = false;
   let holdStream = null, streamGate = null;
-  const gdriveSrc = readFileSync(root + '/gdrive.js', 'utf8') + `
+  const gdriveSrc = readFileSync(root + '/gdrive.js', 'utf8').replace('export async function aiToken(', 'async function realAiToken(') + `
 export async function aiToken(fresh) {
   window.__aiTokenCalls = (window.__aiTokenCalls || []);
   window.__aiTokenCalls.push(!!fresh);
@@ -1371,7 +1371,7 @@ export async function aiToken(fresh) {
   check('normal explanation renders heading, paragraphs, list, bold', ansTxt.includes('Main idea') && ansTxt.includes('different things') && ansTxt.includes('Example'), ansTxt);
   check('offline fold closes and Ask Gemini fallback hidden when answer exists',
     !(await a.locator('#sheet .ai-fold').evaluate((d) => d.open)) && await a.locator('#sheet .ai-fb').isHidden());
-  check('disclaimer line shown', (await a.locator('#sheet .ai-disc').innerText()).includes('Explained by Gemini. The passage is sent to Google. It can be wrong.'));
+  check('disclaimer line shown', /Explained by Gemini.*little of the book around it.*can be wrong/s.test(await a.locator('#sheet .ai-disc').innerText()), await a.locator('#sheet .ai-disc').innerText());
   await shot(a, 'explain-answer-390');
 
   // Follow-ups: Simpler, In Hindi (with split UTF-8 + split JSON line!), Ask something — all send prev!
@@ -1461,6 +1461,21 @@ export async function aiToken(fresh) {
   await a.waitForSelector('#sheet .ai-msg:not([hidden])');
   check('offline shows exact message and opens offline fold + Ask Gemini', (await a.locator('#sheet .ai-msg').innerText()).includes('No internet, so here is what the app can do by itself.') && await a.locator('#sheet .ai-fold').evaluate((d) => d.open) && await a.locator('#sheet .ai-fb').isVisible());
   await a.evaluate(() => { window.__aiTokenErr = null; __back(); });
+
+  // the same Gemini, for the reading numbers: counted by the app, asked only on a tap, kept for the day
+  await a.evaluate(() => { const [id, b] = [...__ns.S.books][0]; __ns.Cloud.noteRead(id, (e) => { e.m = 40; e.t = b.title; e.k = 'b'; }); for (let i = 0; i < 40; i++) __ns.Cloud.addMinute(new Date().toLocaleDateString('en-CA')); });
+  await a.evaluate(() => __ns.statsSheet());
+  const nCalls = aiCalls.length, sb = btn(a, 'What does my reading say about me?');
+  await sb.waitFor(); await a.waitForTimeout(150);
+  check('opening the stats sends nothing to Gemini', aiCalls.length === nCalls);
+  await sb.click(); await a.waitForSelector('#sheet .st-ai .ai-ans strong');
+  const stB = aiCalls.at(-1).body;
+  check('a tap sends the counted numbers only', stB.mode === 'stats' && stB.text.includes('In all ') && !stB.about && !stB.before, JSON.stringify(stB).slice(0, 500));
+  await shot(a, 'stats-gemini-390');
+  await a.evaluate(() => { __back(); }); await a.evaluate(() => __ns.statsSheet());
+  await a.waitForSelector('#sheet .st-ai .ai-ans strong');
+  check('the answer is kept, not asked again', aiCalls.length === nCalls + 1);
+  await a.evaluate(() => __back());
 
   // Closing in the middle stops request; late answer never writes into another sheet
   let releaseSlow;

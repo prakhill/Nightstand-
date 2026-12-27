@@ -704,7 +704,7 @@ function statsSheet(only = '', showAll = false) {
   const req = ++statsReq;
   (_stats ||= import('./stats.js')).then((M) => {
     if (req !== statsReq) return;
-    M.renderStats({ S, Cloud, h, sheet, closeSheet, openBook, pctOf, span, day, kindOf, categoryOf, deviceRows, connected: File.cloud.connected(), only, showAll, more: statsMore, setMore: (v) => { statsMore = v; }, reopen: (o, a) => statsSheet(o, a) });
+    M.renderStats({ S, Cloud, h, sheet, closeSheet, openBook, pctOf, span, day, kindOf, categoryOf, deviceRows, connectSheet, onClose: (f) => { onClose = f; }, connected: File.cloud.connected(), only, showAll, more: statsMore, setMore: (v) => { statsMore = v; }, reopen: (o, a) => statsSheet(o, a) });
     sheetKind = 'stats';
   }).catch((e) => { console.warn(e); toast('Could not load reading stats'); });
 }

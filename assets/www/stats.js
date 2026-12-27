@@ -427,6 +427,41 @@ const card = (h, cls, title, sub, ...kids) => h('div', { class: 'st-card' + (cls
   h('div', { class: 'st-ch' }, h('b', {}, title), sub ? (typeof sub === 'string' ? h('span', { class: 'dim st-sub' }, sub) : sub) : null),
   ...kids.filter(Boolean));
 
+// The numbers in words, for Gemini: counted here, since an AI is not to be trusted with sums. No file names, no notes.
+export function numbersText(d, span) {
+  const top = d.all.filter((x) => x.m > 0).sort((a, b) => b.m - a.m).slice(0, 8), l = [
+    `Today is ${DAY_FULL[monIdx(d.todayDt)]}, ${fmtDay(d.todayDt, 0)}. In all ${span(d.total)} on ${d.activeDays} days, since ${d.firstDt ? fmtDay(d.firstDt, 0) : 'today'}.`,
+    `This week (from Monday, not over yet) ${span(d.thisWeek)}, last week ${span(d.lastWeek)}. Days in a row now: ${d.curStreak}, longest: ${d.longest}. On a reading day ${span(d.avgDay)} on average.`,
+    d.bestWeek ? `Best week: ${fmtWeekRange(d.bestWeek.mon, 0)}, ${span(d.bestWeek.m)}. Best day: ${fmtDayLong(d.bestDay.dt, 0)}, ${span(d.bestDay.m)}.` : '',
+    d.total ? 'Average per weekday: ' + DAY_FULL.map((n, i) => `${n} ${span(d.dowAvg[i])}`).join(', ') + '.' : '',
+    d.hourTotal >= MIN_HONEST ? `Minutes by hour of the day since ${d.sinceLabel}: ` + d.hourSum.map((m, i) => m ? `${fmtHour(i)} ${m}` : '').filter(Boolean).join(', ') + '.' : 'Hours of the day: not enough counted yet.',
+    d.sessM >= MIN_HONEST && d.sessN ? `Average sitting ${span(d.avgSitting)}.` : '', d.paceM >= MIN_HONEST && d.paceP ? `About ${Math.round(d.pagesPerHour)} pages an hour.` : '',
+    d.topics.length ? 'Topics: ' + d.topics.map((t) => `${t.name} ${span(t.m)}`).join(', ') + '.' : '', `Finished: ${d.counts[0][0]} books, ${d.counts[1][0]} articles. Started, not finished: ${d.counts[0][2]} books.`,
+    top.length ? 'Most read: ' + top.map((x) => `"${clip(x.b.title || '', 80)}" ${span(x.m)}, ${x.pct}% done`).join('; ') + '.' : ''];
+  return clip(l.filter(Boolean).join('\n'), 5000);
+}
+// "What does it say about me?": asked only on a tap, kept for the day, the same numbers are never sent twice
+let said = null;
+function geminiCard(ctx, d) {
+  const { h, S, span, closeSheet, connectSheet, onClose } = ctx, box = h('div', { class: 'ai-ans', role: 'status' }), note = h('p', { class: 'ai-disc', hidden: true }, 'Written by Gemini from the numbers on this page. It can be wrong.'), text = numbersText(d, span);
+  const btn = h('button', { class: 'btn q', style: 'width:100%' }, 'What does my reading say about me?'), info = h('p', { class: 'dim', style: 'font-size:13px;margin:8px 0 0' }, 'Sends these numbers and the names of your most read books to Google\u2019s Gemini.');
+  const show = (A, t) => { const v = A.createStreamView(box); v.push(t); v.finish(); btn.hidden = info.hidden = true; note.hidden = false; };
+  btn.onclick = async () => {
+    if (btn.disabled) return; btn.disabled = true; btn.textContent = 'Thinking\u2026'; const ac = new AbortController(); onClose?.(() => ac.abort()); let A, v;
+    try {
+      A = await import('./ai.js'); const had = await A.getCached(S, 'stats', '', d.todayKey, text); if (had) { said = { text, t: had.text, A }; return show(A, had.text); }
+      const r = await A.streamExplain({ mode: 'stats', text }, { signal: ac.signal, onDelta: (t) => { if (!v) { box.replaceChildren(); v = A.createStreamView(box); } v.push(t); } });
+      v?.finish(); if (!r.text.trim()) throw { code: 'busy' }; btn.hidden = info.hidden = true; note.hidden = false; said = { text, t: r.text, A }; A.putCached(S, 'stats', '', d.todayKey, text, r.text, r.left);
+    } catch (e) {
+      if (ac.signal.aborted) return; v?.finish(); btn.disabled = false; btn.textContent = 'Try again';
+      info.textContent = { offline: 'No internet right now.', limit: 'Today\u2019s free questions to Gemini are used up. They come back tomorrow.', auth: 'Connect Google Drive once, so Gemini knows it is you.', play: 'Gemini needs Google Play services on this device.' }[e?.code] || 'Gemini is busy. Try again in a minute.';
+      if (e?.code === 'auth') { btn.textContent = 'Connect Drive'; btn.onclick = () => { closeSheet(); connectSheet(); }; }
+    }
+  };
+  if (said?.text === text) show(said.A, said.t);
+  return h('div', { class: 'st-card st-ai' }, box, note, btn, info);
+}
+
 function weekDiffText(cur, prev, span) {
   if (!prev) return cur ? 'none last week' : 'no reading yet';
   const diff = cur - prev;
@@ -607,6 +642,7 @@ export function renderStats(ctx, cached = null) {
   sheet('Your reading',
     h('p', { class: 'st-lead' }, buildLead(d, span)),
     kpis,
+    d.total ? geminiCard(ctx, d) : null,
     h('div', { class: 'st-grid' }, hoursCard, dowCard, weekCard, monthCard, calCard),
     moreBtn,
     moreGrid,
