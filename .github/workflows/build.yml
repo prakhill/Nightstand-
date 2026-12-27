@@ -70,6 +70,15 @@ jobs:
         run: |
           mkdir -p shots && cd shots && git init -q -b test-results-poco && git add -A && git -c user.name=ci -c user.email=ci@localhost commit -qm "POCO Run ${{ github.run_number }}" --allow-empty
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" test-results-poco
+  early: # the same file as soon as the reader's own checks pass, marked as a trial: the app's Update button and the newest link never offer it
+    needs: [drive, apk]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: apk, path: out }
+      - run: gh release create "trial-1.${{ github.run_number }}" out/Nightstand.apk --prerelease --title "Trial 1.${{ github.run_number }}" --notes "The checks on the virtual devices are still running."
+        env: { GH_TOKEN: '${{ github.token }}' }
   release: # only what passed every test reaches your device
     needs: [drive, tab, poco]
     runs-on: ubuntu-latest
@@ -78,6 +87,8 @@ jobs:
       - uses: actions/download-artifact@v4
         with: { name: apk, path: out }
       - run: gh release create "v1.${{ github.run_number }}" out/Nightstand.apk --title "Nightstand 1.${{ github.run_number }}" --notes "Download Nightstand.apk on your device and open it to install."
+        env: { GH_TOKEN: '${{ github.token }}' }
+      - run: gh release delete "trial-1.${{ github.run_number }}" --cleanup-tag --yes || true # the tested one takes its place
         env: { GH_TOKEN: '${{ github.token }}' }
   site: # only the privacy page (Google sign-in needs it), never the app; GitHub Pages, with its source set to "GitHub Actions"
     needs: [drive, tab, poco]

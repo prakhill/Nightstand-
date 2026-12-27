@@ -101,15 +101,20 @@ async function googleToken(fresh = false) {
 async function fetchSession(freshGoogle, signal) {
   const gt = await googleToken(freshGoogle);
   let r;
+  const ac = new AbortController(), stop = () => ac.abort(), timer = setTimeout(stop, FIRST_WORD_MS); // a silent server must not keep the reader waiting for ever
+  signal?.addEventListener('abort', stop, { once: true });
   try {
     r = await fetch(BASE + '/api/session', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + gt },
-      signal,
+      signal: ac.signal,
     });
   } catch (e) {
-    if (signal?.aborted || e?.name === 'AbortError') throw { code: 'abort' };
-    throw { code: 'offline' };
+    if (signal?.aborted) throw { code: 'abort' };
+    throw { code: ac.signal.aborted ? 'busy' : 'offline' };
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
   if (r.status === 401) throw { code: 'auth' };
   if (r.status === 429) {
@@ -165,10 +170,9 @@ export async function streamExplain(params, { signal, onDelta, onDone } = {}) {
     const ac = new AbortController();
     const onOuterAbort = () => ac.abort();
     signal?.addEventListener('abort', onOuterAbort, { once: true });
-    let timedOut = false, gotFirst = false;
-    const timer = setTimeout(() => {
-      if (!gotFirst) { timedOut = true; ac.abort(); }
-    }, FIRST_WORD_MS);
+    let timedOut = false, timer;
+    const wait = () => { clearTimeout(timer); timer = setTimeout(() => { timedOut = true; ac.abort(); }, FIRST_WORD_MS); }; // starts again with every word
+    wait();
     let r;
     try {
       r = await fetch(BASE + '/api/explain', {
@@ -222,7 +226,7 @@ export async function streamExplain(params, { signal, onDelta, onDone } = {}) {
         throw { code: j.err === 'limit' ? 'limit' : j.err === 'auth' ? 'auth' : 'busy', partial: full };
       }
       if (typeof j.t === 'string' && j.t.length) {
-        if (!gotFirst) { gotFirst = true; clearTimeout(timer); }
+        wait();
         full += j.t;
         onDelta?.(j.t);
       }
@@ -248,7 +252,7 @@ export async function streamExplain(params, { signal, onDelta, onDone } = {}) {
     } catch (e) {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onOuterAbort);
-      try { reader.cancel(); } catch { /* ignore */ }
+      reader.cancel().catch(() => {});
       if (signal?.aborted) throw { code: 'abort' };
       if (timedOut) throw { code: 'busy', partial: full };
       if (e?.code) throw e;

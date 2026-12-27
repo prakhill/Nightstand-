@@ -131,10 +131,19 @@ public class MainActivity extends Activity {
       getWindow().getDecorView().setSystemUiVisibility(flags);
     }
   }
+  /** Android can leave its bars (or a tablet's app strip) over the app although they were sent away, mostly after the home button on a slow device.
+      Sending them away once more does nothing then, because Android believes it is done: let them in for one frame and send them away anew. */
+  void checkBars() {
+    hideBars();
+    if (Build.VERSION.SDK_INT < 30 || hidden || root == null || !hasWindowFocus() || isInMultiWindowMode()) return;
+    WindowInsets in = root.getRootWindowInsets(); WindowInsetsController c = getWindow().getInsetsController();
+    if (in == null || c == null || in.isVisible(WindowInsets.Type.ime()) || !in.isVisible(WindowInsets.Type.statusBars()) && !in.isVisible(WindowInsets.Type.navigationBars())) return;
+    c.show(WindowInsets.Type.systemBars()); root.post(this::hideBars);
+  }
   /** Android is short of memory, or the app went to the background: let go of what can be made again, so Android does not close the book. */
   @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (ready && level >= 10) js("window.__trim&&__trim()"); }
   void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
-  @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); hideBars(); if (root != null) { root.post(this::hideBars); root.postDelayed(this::hideBars, 700); root.postDelayed(this::hideBars, 2500); } if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
+  @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); hideBars(); if (root != null) { root.post(this::hideBars); for (int ms : new int[]{ 700, 2500, 6000, 12000 }) root.postDelayed(this::checkBars, ms); } if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
   @Override protected void onPause() { hidden = true; super.onPause(); }
   @Override protected void onStop() { super.onStop(); if (!isChangingConfigurations() && cover == null) leftAt = android.os.SystemClock.elapsedRealtime(); }
 
@@ -212,7 +221,7 @@ public class MainActivity extends Activity {
       notifyBgState();
     }
   }
-  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { hideBars(); if (root != null) root.post(this::hideBars); } }
+  @Override public void onWindowFocusChanged(boolean hasFocus) { super.onWindowFocusChanged(hasFocus); if (hasFocus) { hideBars(); if (root != null) { root.post(this::hideBars); root.postDelayed(this::checkBars, 700); } } }
   @Override public void onConfigurationChanged(Configuration newConfig) { super.onConfigurationChanged(newConfig); hideBars(); if (root != null) root.post(this::hideBars); }
 
   /** A page without Android's floating Copy/Share bar, which would cover the word meaning. The app has its own bar. */

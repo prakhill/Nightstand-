@@ -39,6 +39,7 @@ def tap(text, tries=5, exact=False):
         if b and text.startswith('Options for') and (b[1] + b[3]) // 2 > H * 3 // 4: # the round Open button floats over the lower part of the shelf: scroll the book up from under it
             sh(f'input swipe {W // 2} {H * 7 // 10} {W // 2} {H * 4 // 10} 600'); time.sleep(1.5); b = find(text, exact, nodes())
             if not b: continue
+        if b and (b[1] + b[3]) // 2 > H - H // 10 and 'in.prateek.nightstand' in sh('dumpsys window | grep mCurrentFocus'): wait(bars_hidden, 20) # Android's app strip at the bottom would catch the tap and open another app
         if b: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', text); time.sleep(2); return True
         if any(t.lower() == text.lower() if exact else text.lower() in t.lower() for t, _ in seen): sh(f'input swipe {W // 2} {H * 7 // 10} {W // 2} {H * 4 // 10} 600') # it is further down: scroll like a finger does
         time.sleep(2)
@@ -85,7 +86,7 @@ for k in ('window_animation_scale', 'transition_animation_scale', 'animator_dura
 sh('settings put secure immersive_mode_confirmations confirmed') # no "Viewing full screen" message over the app
 adb('logcat', '-c'); sh('am start -W -n ' + A)
 if 'Notes from every book' not in texts('Notes from every book', 90): # not in front: a crash of the app is a fault; closed by Android itself (Google Play Services restarts on a new device and takes others along) gets one more start
-    d = adb('logcat', '-d', '-b', 'main,system,crash,events'); open('shots/first-start.txt', 'w').write(d[-400000:]); why = [l for l in d.splitlines() if 'in.prateek.nightstand' in l and re.search(r'am_kill|am_crash|am_anr|am_proc_died|Killing|Force stopping|has died|FATAL|Fatal signal', l)]
+    d = adb('logcat', '-d', '-b', 'main,system,crash,events'); open('shots/first-start.txt', 'w').write('\n'.join(l for l in d.splitlines() if re.search(r'nightstand|Activity(Task)?Manager|[aw]m_[a-z]|AndroidRuntime|lowmemorykiller|DEBUG', l))[-900000:]); why = [l for l in d.splitlines() if 'in.prateek.nightstand' in l and re.search(r'am_kill|am_crash|am_anr|am_proc_died|Killing|Force stopping|has died|FATAL|Fatal signal', l)]
     print('NOT IN FRONT after the first start:', *(why[-8:] or ['no reason in the log']), sep='\n  '); shot('first-start')
     check('the app did not crash at the start', not re.search(r'(am_crash|am_anr)[^\n]*in\.prateek|Process: in\.prateek\.nightstand|>>> in\.prateek\.nightstand[^\n]* <<<', d)); sh('am start -W -n ' + A)
     check('the library opens', 'Notes from every book' in texts('Notes from every book', 90))
@@ -114,7 +115,9 @@ steps('Working capital', ('Continue reading', False)); time.sleep(5); sh('am for
 # home button straight after marking: saved without closing the book
 y2 = min(H - H // 8, y + H // 5)
 press(x, y2, lambda: 'Highlight Yellow' in texts(), 'hold'); tap('Highlight Yellow'); sh('input keyevent 3'); check('saved when leaving the app', wait(lambda: all(k in pdf() for k in (b'/Squiggly', b'/Underline')), 60, 3))
-sh('am start -W -n ' + A); texts('Working capital'); check('full screen after the home button', wait(bars_hidden)); ok = press(x, y, lambda: find('Done', True, nodes())); shot('tap-mark'); check('tapping a mark opens it', ok and tap('Done', 3, exact=True)); wait(lambda: not find('Done', True, nodes()))
+sh('am start -W -n ' + A); texts('Working capital'); check('full screen after the home button', wait(bars_hidden)); ok = press(x, y, lambda: find('Done', True, nodes())); shot('tap-mark'); done = tap('Done', 3, exact=True)
+if 'in.prateek.nightstand' not in sh('dumpsys window | grep mCurrentFocus'): print('ANOTHER APP CAME IN FRONT', sh('dumpsys window | grep mCurrentFocus')); shot('other-app'); sh('am start -W -n ' + A); wait(bars_hidden); done = tap('Done', 3, exact=True)
+check('tapping a mark opens it', ok and done); wait(lambda: not find('Done', True, nodes()))
 ok = press(W // 2, H // 2, lambda: 'Original page' in texts()); shot('menu'); check('menu opens', ok and tap('Original page')); time.sleep(5); shot('original')
 sh(f'input stylus swipe {W // 2} {y} {min(W - 20, W // 2 + W // 5)} {min(H - 20, y + H // 15)} 600'); time.sleep(2); shot('s-pen'); print('S Pen bar', 'Eraser' in texts()); tap('Stop drawing', 1)
 sh(f'input swipe {W * 8 // 10} {H // 2} {W * 2 // 10} {H // 2} 150'); time.sleep(4); shot('original-page-2'); tap('Page', 1)

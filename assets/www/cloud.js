@@ -8,7 +8,8 @@ export const device = ls('ns-device') || (() => { const d = S.id(); put('ns-devi
 const firstSeen = ls('ns-first') || (() => { const t = Date.now(); put('ns-first', t); return t; })();
 const same = (v) => v && typeof v === 'object' ? Array.isArray(v) ? '[' + v.map((x) => same(x === undefined ? null : x)).join() + ']' : '{' + Object.keys(v).filter((k) => v[k] !== undefined).sort().map((k) => JSON.stringify(k) + ':' + same(v[k])).join() + '}' : JSON.stringify(v);
 export const stamp = (b) => Math.max(b.added || 0, b.posAt || 0, b.metaAt || 0);
-const PLACE = ['pos', 'pct', 'done', 'opened', 'posAt'], META = ['title', 'shelf', 'topic', 'field', 'kind', 'shelfBy', 'kindBy', 'metaAt', 'nameKeep'], pickKeys = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
+const finAt = (b) => b?.doneAt || (b?.done ? b.posAt || 1 : 0); // finished or Read again: the last press counts, whatever page was opened since
+const PLACE = ['pos', 'pct', 'done', 'doneAt', 'opened', 'posAt'], META = ['title', 'shelf', 'topic', 'field', 'kind', 'shelfBy', 'kindBy', 'metaAt', 'nameKeep'], pickKeys = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 const SEEN_MS = 15 * 60 * 1000;
 let known = null; const cache = async () => { if (known) return known; known = await S.getFile('library') || { books: {}, marks: {}, devices: {} }; if (known.extra?.lists) { delete known.extra.lists; known.text = null; } /* kept by an older version that did not know them: read Drive once more */ return known; };
 export function deviceInfo() {
@@ -101,7 +102,12 @@ function build(outNow) {
   const pc = pace(); if (Object.keys(pc).length) o.pace = pc;
   for (const [id, b] of Object.entries(known.books || {})) if (!S.books.has(id) && !dead('books/' + id, stamp(b))) o.books[id] = b; // seen on another device only
   for (const [id, m] of Object.entries(known.marks || {})) if (o.books[m.book] && !dead('marks/' + id, m.updated || 0)) o.marks[id] = m;
-  for (const [id, b] of S.books) { const k = known.books?.[id], p = pack(b, k); if ((k?.posAt || 0) > (b.posAt || 0)) { for (const x of PLACE) delete p[x]; Object.assign(p, pickKeys(k, PLACE)); } o.books[id] = p; } // never send an older place than the one already shared
+  for (const [id, b] of S.books) { const k = known.books?.[id], p = pack(b, k); if ((k?.posAt || 0) > (b.posAt || 0)) { for (const x of PLACE) delete p[x]; Object.assign(p, pickKeys(k, PLACE)); } const d = finAt(k) > finAt(b) ? k : b, at = finAt(d);
+    if (at) { // versions up to 1.43 do not know doneAt: they drop it, and take the finished mark away when a page is looked up
+      p.done = !!d.done; p.doneAt = at; const old = k && k.doneAt === undefined; if (old && !!k.done !== p.done && (k.posAt || 0) >= (p.posAt || 0)) p.posAt = (k.posAt || 0) + 1; // a newer stamp, so that they accept it
+      if (p.done ? (p.posAt || 1) === at : old && !k.done) delete p.doneAt; // it says the same without: nobody has to write it again and again
+    }
+    o.books[id] = p; } // never send an older place than the one already shared
   for (const [id, m] of S.marks) if (m.t !== 'cfg' && S.books.has(m.book)) o.marks[id] = m;
   const f = S.marks.get('cfg-folders'); o.folders = f ? { at: f.updated || 0, list: (f.folders || []).filter((x) => isDrive(x.uri)) } : known.folders;
   const cl = S.marks.get('cfg-colors'); if (cl || known.colors) o.colors = cl ? { at: cl.updated || 0, map: cl.map || {} } : known.colors;
@@ -138,7 +144,7 @@ async function merge(r, reading) {
   for (const [id, b] of Object.entries(r.books || {})) {
     if (gone('books/' + id, stamp(b))) continue; const l = S.books.get(id);
     if (l) known.books[id] = b; if (!l) { if (!isDrive(b.uri)) { known.books[id] = b; continue; } const { uri, name, sha, ...rest } = b; await S.save0('books', id, { ...rest, drive: { uri, title: name, place: 'Google Drive', sha: '', saved: 0 } }, true); news++; continue; }
-    let hit = false; if ((b.posAt || 0) > (l.posAt || 0) && id !== reading) { Object.assign(l, { done: false }, pickKeys(b, PLACE), { opened: Math.max(b.opened || 0, l.opened || 0) || undefined }); hit = true; } else if ((b.opened || 0) > (l.opened || 0) && id !== reading) { l.opened = b.opened; hit = true; } if ((b.metaAt || 0) > (l.metaAt || 0)) { const keepNew = b.kind === undefined && b.topic === undefined && b.field === undefined && b.shelfBy === undefined && b.kindBy === undefined && b.shelf === l.shelf; delete l.shelf; delete l.nameKeep; if (!keepNew) { delete l.topic; delete l.field; delete l.kind; delete l.shelfBy; delete l.kindBy; } Object.assign(l, pickKeys(b, META)); if (b.name && l.drive) l.drive.title = b.name; hit = true; } if (hit) { await S.save0('books', id, l, true); news++; }
+    const fl = finAt(l), fb = finAt(b), was = !!l.done; let hit = false; if ((b.posAt || 0) > (l.posAt || 0) && id !== reading) { Object.assign(l, { done: false }, pickKeys(b, PLACE), { opened: Math.max(b.opened || 0, l.opened || 0) || undefined }); hit = true; } else if ((b.opened || 0) > (l.opened || 0) && id !== reading) { l.opened = b.opened; hit = true; } if (fb > fl) { l.done = !!b.done; l.doneAt = fb; hit = true; } else if (fl) { l.done = was; l.doneAt = fl; } if ((b.metaAt || 0) > (l.metaAt || 0)) { const keepNew = b.kind === undefined && b.topic === undefined && b.field === undefined && b.shelfBy === undefined && b.kindBy === undefined && b.shelf === l.shelf; delete l.shelf; delete l.nameKeep; if (!keepNew) { delete l.topic; delete l.field; delete l.kind; delete l.shelfBy; delete l.kindBy; } Object.assign(l, pickKeys(b, META)); if (b.name && l.drive) l.drive.title = b.name; hit = true; } if (hit) { await S.save0('books', id, l, true); news++; }
   }
   for (const [id, m] of Object.entries(r.marks || {})) {
     if (gone('marks/' + id, m.updated || 0)) continue; if (!S.books.has(m.book)) { if (r.books?.[m.book] && !gone('books/' + m.book, stamp(r.books[m.book]))) known.marks[id] = m; continue; }

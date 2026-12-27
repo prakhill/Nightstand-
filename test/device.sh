@@ -13,7 +13,7 @@ for try in 1 2; do
   adb shell wm size "$size"; adb shell wm density "$dens"
   [ -n "$6" ] && { adb shell cmd overlay enable com.android.internal.display.cutout.emulation.hole || true; }
   sleep 60 # Google Play Services restarts itself once after the first start and closes other apps with it
-  rm -rf shots up; python3 -u test/phone.py | tee phone.log; code=${PIPESTATUS[0]}
+  rm -rf shots up; python3 -u test/phone.py | tee phone.log; code=${PIPESTATUS[0]}; cp phone.log shots/ || true
   # only a virtual device that died by itself gets a second go; anything the app did wrong fails at once
   grep -q 'the virtual device died' phone.log && [ $try = 1 ] || exit $code
   pkill -9 -f qemu-system; adb kill-server; sleep 5
