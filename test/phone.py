@@ -23,6 +23,8 @@ def tap(text, tries=5, exact=False):
             if not b: break
             was = b; time.sleep(.4); seen = nodes(); b = find(text, exact, seen)
             if b == was: break
+        if b and text.startswith('Options for') and (b[1] + b[3]) // 2 > H * 3 // 4: # the round Open button floats over the lower part of the shelf: scroll the book up from under it
+            sh(f'input swipe {W // 2} {H * 7 // 10} {W // 2} {H * 4 // 10} 600'); time.sleep(1.5); b = find(text, exact, nodes()) or b
         if b: sh(f'input tap {(b[0]+b[2])//2} {(b[1]+b[3])//2}'); print('tap', text); time.sleep(2); return True
         if any(t.lower() == text.lower() if exact else text.lower() in t.lower() for t, _ in seen): sh(f'input swipe {W // 2} {H * 7 // 10} {W // 2} {H * 4 // 10} 600') # it is further down: scroll like a finger does
         time.sleep(2)
