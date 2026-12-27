@@ -62,7 +62,7 @@ function sheet(title, ...kids) {
 }
 // Android keeps the button positions it read while the sheet was sliding up; a change nobody sees makes it read them again (screen readers point at the right button)
 $('#sheet').addEventListener('animationend', (e) => { const s = e.currentTarget; if (e.target === s) s.style.outline = s.style.outline ? '' : '0 solid transparent'; });
-function closeSheet() { const f = onClose; onClose = null; sheetBack = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; $('#lib').inert = false; sh.classList.remove('full'); f?.(); }
+function closeSheet() { const f = onClose; onClose = null; sheetBack = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; $('#lib').inert = !!window.__learnActive?.(); /* the course still lies over the library */ sh.classList.remove('full'); f?.(); }
 // Pull down to close bottom sheet
 let shDrag = null;
 $('#sheet').addEventListener('pointerdown', (e) => {
@@ -1215,7 +1215,7 @@ function turnTo(n, smooth) {
   status(); savePos(); saveBookSnap(); readySoon();
   if (R.x && R.k + 1 < R.x.count && R.page >= R.pages - 2) setTimeout(() => { if (R.x && R.k + 1 < R.x.count) R.x.section(R.k + 1).catch(() => {}); }, 80);
 }
-let sT; book.addEventListener('scroll', () => { if (Date.now() < snapping || drag) return; clearTimeout(sT); sT = setTimeout(() => { if (!drag && R.id && R.W) book.scrollLeft = R.page * R.W; }, 120); });
+let sT; book.addEventListener('scroll', () => { if (R.id && R.W && (drag?.word || (!drag?.on && hasSel())) && Math.abs(book.scrollLeft - R.page * R.W) > 1) { book.scrollLeft = R.page * R.W; return; } if (Date.now() < snapping || drag) return; clearTimeout(sT); sT = setTimeout(() => { if (!drag && R.id && R.W) book.scrollLeft = R.page * R.W; }, 120); });
 function celebrateFinish() {
   if (stillScreen()) return;
   const el = document.createElement('div');
@@ -1395,14 +1395,17 @@ function showPopup(at, ...kids) {
 let drag = null;
 book.addEventListener('pointerdown', (e) => { if (!e.isPrimary || e.button) return; drag = { x: e.clientX, y: e.clientY, t: Date.now(), sel: hasSel(), id: e.pointerId, mouse: e.pointerType === 'mouse' };
   // Android selects a word on press and hold; do it here if the browser did not
-  const d = drag; if (!d.mouse) setTimeout(() => { if (drag !== d || d.on || hasSel()) return; const c = document.caretRangeFromPoint?.(d.x, d.y); if (!c || c.startContainer.nodeType !== 3 || !flow.contains(c.startContainer)) return; const s = getSelection(); s.collapse(c.startContainer, c.startOffset); s.modify('move', 'backward', 'word'); s.modify('extend', 'forward', 'word'); d.word = true; }, 620); });
+  // A finger that slides a little while it presses is still pressing: a page that began to turn goes back flat and the word is picked
+  const d = drag; if (!d.mouse) setTimeout(() => { if (drag !== d || hasSel() || (d.on && (d.far > 34 || Date.now() - d.last < 120))) return;
+    if (d.on) { d.on = false; d.ctrl?.cancel(); d.ctrl = null; snapping = 0; book.scrollLeft = R.page * R.W; } d.word = true;
+    const at = document.caretRangeFromPoint?.(d.x, d.y); if (!at || at.startContainer.nodeType !== 3 || !flow.contains(at.startContainer)) return; const s = getSelection(); s.collapse(at.startContainer, at.startOffset); s.modify('move', 'backward', 'word'); s.modify('extend', 'forward', 'word'); }, 620); });
 book.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id || drag.mouse) return;
-  if (drag.word) { const c = document.caretRangeFromPoint(e.clientX, e.clientY); if (c && flow.contains(c.startContainer)) getSelection().extend(c.startContainer, c.startOffset); return; }
+  if (drag.word) { const c = document.caretRangeFromPoint(e.clientX, e.clientY); if (hasSel() && c?.startContainer.nodeType === 3 && flow.contains(c.startContainer)) { const l = charLeft(c.startContainer, c.startOffset), b = book.getBoundingClientRect(); if (l == null || (l >= b.left && l < b.right)) getSelection().extend(c.startContainer, c.startOffset); } return; }
   if (hasSel()) return;
-  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y, far = Math.hypot(dx, dy); if (Math.abs(far - (drag.was || 0)) > 3) { drag.was = far; drag.last = Date.now(); } drag.far = Math.max(drag.far || 0, far);
   if (!drag.on) {
-    if (Math.abs(dx) > 9 && Math.abs(dx) > Math.abs(dy) && Date.now() - drag.t < 400) {
+    if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) && Date.now() - drag.t < 400) {
       Tmod?.finishNow(); // a turn still on its way ends first, then this one starts from the page it left
       drag.on = true;
       const dir = dx < 0 ? 1 : -1;
@@ -1452,6 +1455,18 @@ addEventListener('keydown', (e) => { if (!R.id || !$('#sheet').hidden || /INPUT|
 const hasSel = () => { const s = getSelection(); return s && !s.isCollapsed && flow.contains(s.anchorNode); };
 function clearSel() { $('#sel').hidden = true; pick = null; svg.querySelectorAll('.pick').forEach((x) => x.remove()); hideDef(); const s = getSelection(); if (s && flow.contains(s.anchorNode)) s.removeAllRanges(); }
 function nodeAt(span, off) { const w = document.createTreeWalker(span, 4); let n, l = null; while ((n = w.nextNode())) { l = n; if (off < n.length) return [n, off]; off -= n.length; } return [l, l ? l.length : 0]; }
+const charLeft = (n, i) => { const r = document.createRange(); r.setStart(n, Math.min(i, Math.max(0, n.length - 1))); r.setEnd(n, Math.min(n.length, i + 1)); const c = r.getClientRects(); return c.length ? c[c.length - 1].left : null; };
+// a selection dragged past the edge would run on to the end of the chapter: it stops at the page on the screen
+function fitSel() {
+  if (!hasSel() || !R.spans?.length) return; const s = getSelection(), g = s.getRangeAt(0), b = book.getBoundingClientRect(), T = R.spans.filter((x) => x._t);
+  const cut = (x, side) => { let lo = 0, hi = x._t.length; while (lo < hi) { const m = (lo + hi) >> 1, [n, i] = nodeAt(x, m), l = charLeft(n, i); l != null && l >= side ? hi = m : lo = m + 1; } return lo; }; // first letter at or past this side
+  const first = (side) => { let lo = 0, hi = T.length; while (lo < hi) { const m = (lo + hi) >> 1, c = T[m].getClientRects(); c.length && c[c.length - 1].right > side ? hi = m : lo = m + 1; } return lo; };
+  const a = T[first(b.left + 1)], zi = first(b.right), z = T[zi] || T[T.length - 1]; if (!a) return;
+  const pg = document.createRange(), ai = cut(a, b.left), zo = cut(z, b.right); pg.setStart(...nodeAt(a, ai)); zo ? pg.setEnd(...nodeEnd(z, zo)) : zi > 0 ? pg.setEnd(...nodeEnd(T[zi - 1], T[zi - 1]._t.length)) : 0;
+  const lo = g.compareBoundaryPoints(Range.START_TO_START, pg) < 0, hi = g.compareBoundaryPoints(Range.END_TO_END, pg) > 0; if (!lo && !hi) return;
+  const f = document.createRange(); f.setStart(...(lo ? [pg.startContainer, pg.startOffset] : [g.startContainer, g.startOffset])); f.setEnd(...(hi ? [pg.endContainer, pg.endOffset] : [g.endContainer, g.endOffset])); if (!f.collapsed) { s.removeAllRanges(); s.addRange(f); }
+}
+const nodeEnd = (span, off) => { const [n, i] = nodeAt(span, off - 1); return [n, i + 1]; };
 function selRange() {
   if (!hasSel()) return null; const r = getSelection().getRangeAt(0); let a = null, z = null, q = '';
   for (const s of R.spans) { if (!s._t || !r.intersectsNode(s)) continue; const t = document.createRange(); t.selectNodeContents(s); let i = 0, j = s._t.length;
@@ -1464,7 +1479,7 @@ let held = null;
 function addHl(c, u) { const r = selRange() || held; if (!r) return; const id = S.id(); S.save('marks', id, { t: 'hl', book: R.id, ...r, c, ...(u ? { u: true } : {}), n: '', at: Date.now() }); clearSel(); paintMarks(); if (R.mode === 'page') drawInk(); return id; }
 const press = (e) => e.preventDefault(); // keep the selection while a button is pressed
 $('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'dot ' + c, 'aria-label': 'Highlight ' + l, onpointerdown: press, onmousedown: press, onclick: () => addHl(c) })), h('button', { class: 't', style: 'text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:#d1382c;text-underline-offset:4px;font-size:19px', 'aria-label': 'Underline', onpointerdown: press, onmousedown: press, onclick: () => addHl('r', true) }, 'U'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const id = addHl('y'); if (id) noteSheet(id, true); } }, 'Note'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const r = selRange() || held; clearSel(); if (r?.q) understandSheet(r.q, r); } }, 'Explain'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (selRange() || held)?.q; clearSel(); if (q) copy(q); } }, 'Copy'));
-let selT; document.addEventListener('selectionchange', () => { clearTimeout(selT); selT = setTimeout(() => { if (R.mode === 'page') return; const r = R.id && R.mode === 'book' ? selRange() : null; if (r) held = r; $('#sel').hidden = !r; if (r) { $('#rd').classList.add('clean'); defineSel(r); } else if (R.mode === 'book') hideDef(); }, 180); });
+let selT; document.addEventListener('selectionchange', () => { clearTimeout(selT); selT = setTimeout(() => { if (R.mode === 'page') return; if (R.id && R.mode === 'book' && !drag?.word) fitSel(); const r = R.id && R.mode === 'book' ? selRange() : null; if (r) held = r; $('#sel').hidden = !r; if (r) { $('#rd').classList.add('clean'); defineSel(r); } else if (R.mode === 'book') hideDef(); }, 180); });
 
 /* dictionary: hold a word to see its meaning */
 const POS = { n: 'noun', v: 'verb', a: 'adjective', r: 'adverb' }; let dRunW = 0, dKey = '';
@@ -1761,14 +1776,14 @@ orig.addEventListener('touchmove', (e) => { if (hold) return e.preventDefault();
 orig.addEventListener('touchend', (e) => { if (pinch && !e.touches.length) { setTimeout(() => pinch = null, 50); showPage(); } });
 function zoomTo(z, fx, fy, cx, cy) { R.z = Math.max(1, Math.min(5, z)); size(); const r = stage.getBoundingClientRect(); orig.scrollLeft += r.left + fx * r.width - cx; orig.scrollTop += r.top + fy * r.height - cy; }
 orig.addEventListener('pointerdown', (e) => { if (!e.isPrimary || drawing() || (e.pointerType === 'pen' ? R.tool : R.penOn)) return; const d = tp = { x: e.clientX, y: e.clientY, t: Date.now() };
-  setTimeout(() => { if (tp === d && !d.moved && !pinch) { tp = null; clearSel(); hold = true; defineAt(d.x, d.y); } }, 520); });
+  setTimeout(async () => { if (tp !== d || pinch || d.scrolled || (d.far || 0) > 24) return; tp = null; clearSel(); hold = true; await d.ctrl?.cancel(); defineAt(d.x, d.y); }, 520); });
 let hold = false; for (const t of ['pointerup', 'pointercancel']) orig.addEventListener(t, () => { setTimeout(() => hold = false, 0); });
 orig.addEventListener('pointermove', (e) => { if (hold && pick) stretch(e.clientX, e.clientY); });
 orig.addEventListener('pointermove', (e) => {
   if (!tp || drawing() || pinch || hold) return;
   const dx = e.clientX - tp.x, dy = e.clientY - tp.y;
-  if (Math.hypot(dx, dy) > 10) tp.moved = true;
-  if (flat() && !tp.ctrl && Math.abs(dx) > 14 && Math.abs(dx) > 1.4 * Math.abs(dy)) {
+  tp.far = Math.max(tp.far || 0, Math.hypot(dx, dy)); if (tp.far > 10) tp.moved = true;
+  if (flat() && !tp.ctrl && Math.abs(dx) > 16 && Math.abs(dx) > 1.4 * Math.abs(dy)) {
     const dir = dx < 0 ? 1 : -1;
     Tmod?.finishNow(); const p = R.pos.p + dir;
     const st = Tmod ? Tmod.effectiveStyle(P.turn) : 'none';
@@ -1784,7 +1799,7 @@ orig.addEventListener('pointermove', (e) => {
     const prog = tp.dir > 0 ? -dx / (W * 0.72) : dx / (W * 0.72);
     tp.ctrl.set(Math.max(0, Math.min(1, prog)));
   }
-}); orig.addEventListener('scroll', () => { if (tp) tp.moved = true; }); orig.addEventListener('contextmenu', (e) => e.preventDefault());
+}); orig.addEventListener('scroll', () => { if (tp) tp.moved = tp.scrolled = true; }); orig.addEventListener('contextmenu', (e) => e.preventDefault());
 const swipe = (e) => { if (!tp || drawing() || pinch) return; const dx = e.clientX - tp.x, dy = e.clientY - tp.y, t = Math.max(1, Date.now() - tp.t), ctrl = tp.ctrl, dir = tp.dir; tp = null;
   if (ctrl) {
     const vel = Math.abs(dx) / t;

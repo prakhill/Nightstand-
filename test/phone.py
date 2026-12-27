@@ -155,6 +155,10 @@ else:
 if not tap('Continue reading', 4): check('Continue reading is there', False)
 else:
     time.sleep(2)
+    # A finger that slides a little while pressing selects; the page must not start to turn
+    sx, sy, sl = W * 45 // 100, H // 2, W * 4 // 100
+    sh(f'input motionevent DOWN {sx} {sy}; sleep 0.15; input motionevent MOVE {sx - sl} {sy}; sleep 1.2; input motionevent MOVE {sx} {sy + H // 12}; sleep 0.4; input motionevent UP {sx} {sy + H // 12}'); time.sleep(1.5); shot('slide-select'); t = texts('Explain')
+    check('a sliding finger selects instead of turning the page', 'Explain' in t and 'Copy' in t); sh(f'input tap {W // 2} {H // 4}'); time.sleep(1.5)
     # Slow swipe to capture mid-turn screenshot
     W, H = map(int, re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]); before = texts()
     sh(f'input swipe {int(W*.85)} {int(H*.6)} {int(W*.2)} {int(H*.55)} 1500 &'); time.sleep(0.7); shot('midturn'); time.sleep(2)
