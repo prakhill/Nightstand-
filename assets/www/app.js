@@ -1105,7 +1105,7 @@ async function openBook(id, at, silentSnap, fromEl) {
     await setMode(R.mode); mem('ns-open', '1');
     if (kept && u) lookLater(id, u); if (news) follow(id, news, at0, !!at);
     let seen; try { seen = localStorage.getItem('ns-tip'); localStorage.setItem('ns-tip', 1); } catch { seen = 1; }
-    if (!seen) toast('Tap the right or left edge to turn the page, the middle for the menu');
+    if (!seen) toast('Swipe to turn the page, tap for the menu');
   } catch (e) { if (R.id === id) { stopMorph(); wait(h('div', {}, h('p', {}, e?.name ? (e.name === 'Error' ? e.message : 'This PDF could not be opened.') : 'This PDF could not be opened.'), h('button', { class: 'btn', onclick: closeBook }, 'Back to library'))); console.error(e); } }
 }
 // a newer file in Drive is noticed while the book is open, and taken in as soon as it is closed
@@ -1502,7 +1502,7 @@ const up = (e) => {
   if (!$('#def').hidden) { hideDef(); return; }
   const fn = e.target.closest?.('.fn'); if (fn && fn.dataset.fn) { showPopup(fn.getBoundingClientRect(), h('b', {}, 'Note ' + fn.textContent), h('p', {}, fn.dataset.fn)); return; }
   const m = e.target.closest?.('mark[data-id]'); if (m) return noteSheet(m.dataset.id, false, m.parentNode.closest?.('mark[data-id]')?.dataset.id || m.querySelector('mark[data-id]')?.dataset.id);
-  const f = e.target.closest?.('figure'), x = e.clientX / innerWidth; if (x < .24) return turn(-1); if (x > .76) return turn(1);
+  const f = e.target.closest?.('figure');
   if (f && !f._b.src && $('#rd').classList.contains('clean')) { R.pos = { p: f._b.p, o: f._b.o }; setMode('page'); return toast('Original page. Pinch to zoom. Switch back in the menu.'); }
   $('#rd').classList.toggle('clean');
 };
@@ -1921,9 +1921,8 @@ const swipe = (e) => { if (!tp || drawing() || pinch) return; const dx = e.clien
     letGo(was, ctrl, dx, t, orig.clientWidth || 390); return;
   }
   if (flat() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) return turn(dx < 0 ? 1 : -1);
-  if (e.type !== 'pointerup' || t > 400 || Math.hypot(dx, dy) > 12) return; if (!$('#def').hidden || pick) return clearSel(); if (e.target.dataset?.id) return noteSheet(e.target.dataset.id); const x = e.clientX / innerWidth, now = Date.now();
+  if (e.type !== 'pointerup' || t > 400 || Math.hypot(dx, dy) > 12) return; if (!$('#def').hidden || pick) return clearSel(); if (e.target.dataset?.id) return noteSheet(e.target.dataset.id); const now = Date.now();
   if (now - lastTap < 300) { clearTimeout(tapT); lastTap = 0; const r = stage.getBoundingClientRect(); zoomTo(R.z > 1.05 ? 1 : 2.2, (e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height, e.clientX, e.clientY); return showPage(); }
-  if (flat() && x < .2) return turn(-1); if (flat() && x > .8) return turn(1);
   lastTap = now; tapT = setTimeout(() => $('#rd').classList.toggle('clean'), 300); };
 orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e) => { const t = e.changedTouches[0]; if (tp && t && e.touches.length === 0) { const dx = t.clientX - tp.x, dy = t.clientY - tp.y; if (tp.ctrl || (flat() && Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy))) swipe({ type: 'touchend', clientX: t.clientX, clientY: t.clientY, target: e.target }); } });
 

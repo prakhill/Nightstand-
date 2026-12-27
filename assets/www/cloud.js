@@ -10,7 +10,7 @@ const same = (v) => v && typeof v === 'object' ? Array.isArray(v) ? '[' + v.map(
 export const stamp = (b) => Math.max(b.added || 0, b.posAt || 0, b.metaAt || 0);
 const PLACE = ['pos', 'pct', 'done', 'opened', 'posAt'], META = ['title', 'shelf', 'topic', 'field', 'kind', 'shelfBy', 'kindBy', 'metaAt', 'nameKeep'], pickKeys = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 const SEEN_MS = 15 * 60 * 1000;
-let known = null; const cache = async () => known ||= await S.getFile('library') || { books: {}, marks: {}, devices: {} };
+let known = null; const cache = async () => { if (known) return known; known = await S.getFile('library') || { books: {}, marks: {}, devices: {} }; if (known.extra?.lists) { delete known.extra.lists; known.text = null; } /* kept by an older version that did not know them: read Drive once more */ return known; };
 export function deviceInfo() {
   let d = {}; try { d = JSON.parse(window.Native?.deviceInfo?.() || '{}'); } catch { d = {}; }
   return { name: d.name || 'This device', model: d.model || '', ver: d.ver || '', ram: d.ram || navigator.deviceMemory || 0 };

@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
     });
     // Start loading the reader page before any non-essential setup (Drive prefs, network callback, tmp cleanup)
     drive = new Drive(this);
-    onNewIntent(getIntent());
+    hidePreview(); onNewIntent(getIntent());
     web.loadUrl(HOME);
     io.execute(() -> { File[] old = getCacheDir().listFiles((d, n) -> n.endsWith(".tmp")); if (old != null) for (File f : old) f.delete(); });
     root.post(() -> {
@@ -150,10 +150,12 @@ public class MainActivity extends Activity {
       cover = new android.widget.FrameLayout(this); cover.setBackgroundColor(getPreferences(MODE_PRIVATE).getInt("bg", Color.parseColor("#eceae4"))); cover.setClickable(true);
       Button b = new Button(this); b.setText("Unlock Nightstand"); b.setAllCaps(false); b.setOnClickListener(v -> { asking = false; lockIfNeeded(); });
       cover.addView(b, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)); addContentView(cover, new ViewGroup.LayoutParams(-1, -1)); web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+      web.clearFocus(); web.setFocusable(false); ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(web.getWindowToken(), 0); if (siteDialog != null) siteDialog.hide();
     }
     if (!asking) recognise("Unlock Nightstand", ok -> { if (ok) { leftAt = android.os.SystemClock.elapsedRealtime(); uncover(); } });
   }
-  private void uncover() { if (cover != null) { ((ViewGroup) cover.getParent()).removeView(cover); cover = null; web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO); } }
+  private void uncover() { if (cover != null) { ((ViewGroup) cover.getParent()).removeView(cover); cover = null; web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO); web.setFocusable(true); web.setFocusableInTouchMode(true); web.requestFocus(); if (siteDialog != null) siteDialog.show(); } }
+  private void hidePreview() { if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!lockOn()); }
   interface Known { void done(boolean ok); }
   @android.annotation.TargetApi(30) private void recognise(String title, Known f) {
     asking = true;
@@ -261,7 +263,7 @@ public class MainActivity extends Activity {
     if (link != null) { js("window.__link(" + JSONObject.quote(link) + ")"); link = null; }
     final List<Uri> l = new ArrayList<>(viewed); viewed.clear(); if (l.size() == 1) io.execute(() -> js("window.__view(" + meta(l.get(0)) + ")")); else if (!l.isEmpty()) io.execute(() -> { JSONArray a = new JSONArray(); for (Uri u : l) a.put(meta(u)); js("window.__many(" + a + ")"); });
   }
-  void handleBack() { web.evaluateJavascript("window.__back?window.__back():false", r -> { if (!"true".equals(r)) moveTaskToBack(true); }); }
+  void handleBack() { if (cover != null) { moveTaskToBack(true); return; } web.evaluateJavascript("window.__back?window.__back():false", r -> { if (!"true".equals(r)) moveTaskToBack(true); }); }
   @SuppressWarnings("deprecation") @Override public void onBackPressed() { handleBack(); }
   void js(String code) { runOnUiThread(() -> web.evaluateJavascript(code, null)); }
   void reply(String cb, Object o) { js("window.__cb(" + JSONObject.quote(cb) + "," + o + ")"); }
@@ -419,7 +421,7 @@ public class MainActivity extends Activity {
     } catch (Exception | OutOfMemoryError e) { reply(cb, err("pdf")); } }); }
     @JavascriptInterface public void sharePdf(String uri) { runOnUiThread(() -> { Uri u = Uri.parse(uri); if (!"media".equals(u.getAuthority())) return; Intent i = new Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", u)); startActivity(Intent.createChooser(i, "Notes")); }); }
     @JavascriptInterface public String lockState() { return !canLock() ? "none" : lockOn() ? "on" : "off"; }
-    @JavascriptInterface public void lockSet(String cb, boolean on) { runOnUiThread(() -> { if (!canLock()) { reply(cb, err("nolock")); return; } recognise(on ? "Turn on the lock" : "Turn off the lock", ok -> { if (ok) { getPreferences(MODE_PRIVATE).edit().putBoolean("lock", on).apply(); leftAt = android.os.SystemClock.elapsedRealtime(); } reply(cb, ok ? new JSONObject() : err("cancelled")); }); }); }
+    @JavascriptInterface public void lockSet(String cb, boolean on) { runOnUiThread(() -> { if (!canLock()) { reply(cb, err("nolock")); return; } recognise(on ? "Turn on the lock" : "Turn off the lock", ok -> { if (ok) { getPreferences(MODE_PRIVATE).edit().putBoolean("lock", on).apply(); hidePreview(); leftAt = android.os.SystemClock.elapsedRealtime(); } reply(cb, ok ? new JSONObject() : err("cancelled")); }); }); }
     @JavascriptInterface public void ready() { runOnUiThread(() -> { ready = true; sendInsets(); sendViewed(); if (folder != null) { js(folder); folder = null; } }); }
     @JavascriptInterface public String deviceInfo() {
       JSONObject o = new JSONObject();
@@ -489,7 +491,7 @@ public class MainActivity extends Activity {
         byte[] b = new byte[65536]; StringBuilder t = new StringBuilder(); int n;
         while ((n = in.read(b)) > 0) { t.append(new String(b, 0, n, "ISO-8859-1")); if (t.length() > 140000) t.delete(0, t.length() - 70000); }
         return t.indexOf("%%EOF", Math.max(0, t.length() - 2048)) >= 0 || t.lastIndexOf("PK\005\006") >= 0;
-      } catch (Exception e) { return false; }
+      } catch (Exception e) { return true; /* could not be read just now: leave it to the usual check, never overwrite on a guess */ }
     }
     String put(Uri u, File a) throws IOException { // cloud apps differ in which "replace everything" mode they accept
       try { return put(u, a, "wt"); } catch (SecurityException e) { throw e; } catch (Exception e) { return put(u, a, "rwt"); }

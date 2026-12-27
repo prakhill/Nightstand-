@@ -7,8 +7,9 @@ export const live = (n) => Object.entries(items(n)).filter(([, v]) => v && !v.x)
 export const setItem = (n, k, v) => S.save('marks', 'cfg-' + n, { t: 'cfg', book: '-', items: { ...items(n), [k]: { ...v, at: Date.now() } } });
 export const dropItem = (n, k) => setItem(n, k, { x: 1 });
 export const LISTS = ['words', 'lesson', 'feeds'];
+const own = (o, k) => Object.hasOwn(o, k) ? o[k] : null; // a word like "constructor" is a word, not a part of the list itself
 const newer = (a, b) => !a ? b : !b ? a : (a.at || 0) !== (b.at || 0) ? ((a.at || 0) > (b.at || 0) ? a : b) : (JSON.stringify(a) >= JSON.stringify(b) ? a : b);
-export const joinItems = (a = {}, b = {}) => { const o = {}; for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (k !== '__proto__') o[k] = newer(a[k], b[k]); return o; };
+export const joinItems = (a = {}, b = {}) => { const o = {}; for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (k !== '__proto__') o[k] = newer(own(a, k), own(b, k)); return o; };
 
 const web = async (u) => { const r = await fetch('/_web?max=6000000&u=' + encodeURIComponent(u)).catch(() => null); if (!r?.ok) throw { code: navigator.onLine === false ? 'offline' : 'web' }; return new TextDecoder().decode(await r.arrayBuffer()); };
 const oops = (e) => ({ offline: 'There is no internet right now.', auth: 'Connect Google Drive first: it is also the key to the explanations.', limit: 'The free limit for today is used up. It works again tomorrow.', unavailable: 'This needs the Android app.' }[e?.code] || 'That did not work just now. Try again in a minute.');
@@ -19,7 +20,7 @@ export const sentence = (text, i, len) => {
   return text.slice(a, z).replace(/\s+/g, ' ').trim();
 };
 export function keepWord(w, d, s, book, p, o) {
-  const k = w.toLowerCase(), old = items('words')[k]; if (!d || k.length < 2 || k.length > 60) return;
+  const k = w.toLowerCase(), old = own(items('words'), k); if (!d || k.length < 2 || k.length > 60) return;
   if (old && !old.x && old.s === s) return; const all = live('words'); if (all.length >= 1500 && !old) return;
   setItem('words', k, { w, d: d.slice(0, 200), s: s.slice(0, 300), b: book, p, o, n: old && !old.x ? (old.n || 1) + 1 : 1 });
 }
@@ -33,7 +34,7 @@ export function wordSheet(c) {
 }
 
 /* ---------- five lines after each chapter ---------- */
-const tocOf = (R) => { const top = R.toc.filter((t) => !t.d); return top.length >= 4 ? top : R.toc; };
+const tocOf = (R) => { const top = R.toc.filter((t) => !t.d); return top.length >= 4 ? (top.some((t) => /^(part|book)\b/i.test(t.t.trim())) ? R.toc.filter((t) => (t.d || 0) <= 1) : top) : R.toc; };
 export function chapterAt(R, p = R.pos.p) { const l = tocOf(R), i = l.findLastIndex((t) => t.p <= p); if (i < 0) return null; return { t: l[i].t, a: l[i].p, z: (l.find((t) => t.p > l[i].p)?.p || R.N + 1) - 1 }; }
 export async function chapterText(x, a, z) {
   const n = z - a + 1, k = Math.min(n, 12), ps = [...new Set(Array.from({ length: k }, (_, i) => a + Math.round(i * (n - 1) / Math.max(1, k - 1))))], each = [];
@@ -56,8 +57,8 @@ export async function summarise(c, ch, quiet) {
 let seen = null;
 export function watchChapter(c) { // called at every new page: a chapter read to its end is summed up by itself, once allowed
   const { R } = c; if (!R.id || !R.x || !R.toc?.length) return; const ch = chapterAt(R); if (!ch) return; const was = seen;
-  if (was?.id === R.id && was.ch.a === ch.a) return; seen = { id: R.id, ch, at: Date.now() };
-  if (was?.id !== R.id || was.ch.z + 1 !== ch.a || Date.now() - was.at < 90000 || was.ch.z - was.ch.a < 2) return;
+  if (was?.id === R.id && was.ch.a === ch.a) { was.far = Math.max(was.far, R.pos.p); return; } seen = { id: R.id, ch, at: Date.now(), far: R.pos.p };
+  if (was?.id !== R.id || was.ch.z + 1 !== ch.a || Date.now() - was.at < 90000 || was.ch.z - was.ch.a < 2 || was.far < was.ch.z - 1) return; // read to its end, not jumped over
   const k = `${R.id}/sum${was.ch.a}`; if (S.marks.has(k) || S.gone.has('marks/' + k) || navigator.onLine === false || localStorage.getItem('ns-ai-ok') !== '1' || localStorage.getItem('ns-sums') === 'no') return;
   summarise(c, was.ch, true).catch(() => { /* the button in Notes does it later */ });
 }
@@ -74,12 +75,12 @@ export async function summarySheet(c) {
 const PLAIN = new Set('The This That These Those There Then They Their When Where What Which Who Why How And But For From With Without Into After Before While Because However Although If In On At It Its As An Of To By Or So We You He She His Her Our Your My Not No Yes All Some Many Most One Two Chapter Figure Table Page Part'.split(' '));
 export const maybeCompany = (w) => { const t = w.trim().replace(/['’]s$/, ''); return /^\p{Lu}/u.test(t) && t.split(/\s+/).length <= 5 && t.length > 1 && t.length < 50 && !PLAIN.has(t) ? t : ''; };
 export async function company(name) {
-  const flat = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), key = flat(name).split(' ')[0], j = JSON.parse(await web(`https://query1.finance.yahoo.com/v1/finance/search?quotesCount=8&newsCount=0&q=${encodeURIComponent(name)}`));
+  const flat = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), bare = (s) => flat(String(s || '').replace(/\(.*?\)/g, '')).replace(/^the | (limited|ltd|inc|incorporated|corp|corporation|company|co|plc|ag|sa|se|nv|group|holdings?)\b.*$/g, '').trim(), key = flat(name).split(' ')[0], j = JSON.parse(await web(`https://query1.finance.yahoo.com/v1/finance/search?quotesCount=8&newsCount=0&q=${encodeURIComponent(name)}`));
   const l = (j.quotes || []).filter((q) => q.quoteType === 'EQUITY' && (flat(q.longname || q.shortname).split(' ').includes(key) || flat(q.symbol).split(' ')[0] === key)); if (!l.length) return null;
   const same = l.filter((q) => flat(q.longname) === flat(l[0].longname)), q = same.find((x) => /\.NS$/.test(x.symbol)) || same.find((x) => /\.BO$/.test(x.symbol)) || l[0], full = q.longname || q.shortname, o = { name: full, sym: q.symbol, at: q.exchDisp || '', does: q.industryDisp || q.sectorDisp || '' };
   const [m, about] = await Promise.all([
     web(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(q.symbol)}?range=1d&interval=1d`).then((t) => JSON.parse(t).chart.result[0].meta).catch(() => null),
-    web(`https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=1&prop=extracts&exintro=1&explaintext=1&exsentences=3&gsrsearch=${encodeURIComponent(full + ' company')}`).then((t) => Object.values(JSON.parse(t).query.pages)[0]).catch(() => null)]);
+    web(`https://en.wikipedia.org/w/api.php?action=query&format=json&generator=search&gsrlimit=6&prop=extracts&exintro=1&explaintext=1&exsentences=3&exlimit=6&gsrsearch=${encodeURIComponent(bare(full) + ' company')}`).then((t) => { const l = Object.values(JSON.parse(t).query.pages).sort((a, b) => (a.index || 0) - (b.index || 0)), n = bare(full); return l.find((x) => bare(x.title) === n) || l.find((x) => bare(name) === bare(x.title)) || l.find((x) => bare(x.title).startsWith(n)) || l[0]; }).catch(() => null)]);
   if (about && flat(about.title).split(' ').includes(key)) o.about = about.extract;
   if (m && Number.isFinite(m.regularMarketPrice)) { const was = m.chartPreviousClose || m.previousClose; Object.assign(o, { price: m.regularMarketPrice, cur: m.currency, when: (m.regularMarketTime || 0) * 1000, hi: m.fiftyTwoWeekHigh, lo: m.fiftyTwoWeekLow, move: was ? (m.regularMarketPrice / was - 1) * 100 : null }); }
   return o;
@@ -111,7 +112,7 @@ export function checkFeeds(c, now) { // at most every 3 hours, and never twice a
     for (const [k, f] of live('feeds')) try {
       const { posts } = await readFeed(f.u); for (const p of posts.filter((x) => x.at > (f.last || 0)).slice(-4)) {
         if (!items('feeds')[k] || items('feeds')[k].x) break; const link = tidy(p.link);
-        if (![...S.books.values()].some((b) => b.web === link)) { const a = await article(link), r = await c.openFile({ ...await c.File.hold(a.blob, a.name), web: a.web, site: a.site }, 'many'); if (r?.newId) { n++; who = f.name; if (a.partial) { const b = S.books.get(r.newId); b.part = 1; await S.save0('books', r.newId, b, true); } } }
+        if (![...S.books.values()].some((b) => b.web === link)) { let a; try { a = await article(link); } catch (e) { if (e?.code !== 'article') throw e; await setItem('feeds', k, { ...items('feeds')[k], last: p.at }); continue; } /* a podcast or a video: nothing to read, go on to the next */ const r = await c.openFile({ ...await c.File.hold(a.blob, a.name), web: a.web, site: a.site }, 'many'); if (r?.newId) { n++; who = f.name; if (a.partial) { const b = S.books.get(r.newId); b.part = 1; await S.save0('books', r.newId, b, true); } } }
         await setItem('feeds', k, { ...items('feeds')[k], last: p.at });
       }
     } catch (e) { console.info('feed', k, e?.code || e?.message); }
