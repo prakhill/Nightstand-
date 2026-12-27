@@ -1767,6 +1767,7 @@ orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e)
 
 /* start: paint instant snapshot on frame 1 before IndexedDB opens, then hydrate seamlessly */
 $('#libDiscover').append(icon('discover')); $('#libDiscover').onclick = () => openDiscoverSheet();
+$('#libLearn').onclick = () => import('./learn.js').then((m) => m.open({ S, File, Cloud, syncSoon, aaSheet, copy, getDisplay: () => ({ ...P }) }));
 $('#libAa').append(icon('aa')); $('#libAa').onclick = aaSheet; display(false);
 $('#libStats').append(icon('chart')); $('#libStats').onclick = () => statsSheet(); $('#libNotes').append(icon('quote')); $('#libNotes').onclick = () => notesSheet();
 if (File.web) { $('#empty p').textContent = 'PDF, EPUB and more, from your Google Drive or this device. Your highlights and notes are saved inside the file in Drive.'; navigator.storage?.persist?.().catch(() => {}); if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); }
@@ -1786,11 +1787,11 @@ S.boot().then(() => {
   typeof requestIdleCallback === 'function' ? requestIdleCallback(warm, { timeout: 1500 }) : setTimeout(warm, 700);
 });
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
-setInterval(() => { if (R.id && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { Cloud.addMinute(day()); Cloud.noteRead(R.id, (e) => { e.m++; }); } }, 6e4);
+setInterval(() => { if ((R.id || window.__learnActive?.()) && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { Cloud.addMinute(day()); if (R.id) Cloud.noteRead(R.id, (e) => { e.m++; }); else Cloud.noteRead('course', (e) => { e.m++; e.t = 'Course'; e.k = 'c'; }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
 window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
 window.__turnDone = () => Tmod?.finishNow();
-window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
+window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushJob = null, pushAgain = false;
 addEventListener('offline', () => { if (!R.id) syncBar(); }); addEventListener('online', () => { if (!R.id) syncBar(); syncNow(); setTimeout(pushAll, 1500); });

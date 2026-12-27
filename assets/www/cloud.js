@@ -49,6 +49,27 @@ export const ratings = () => ls('ns-ratings', {});
 export function setRating(bookId, data) { const r = ratings(); r[bookId] = { ...data, at: Date.now() }; put('ns-ratings', r); S.ontouch(); }
 export function moveRating(from, to) { const r = ratings(); if (!r[from]) return; if (!r[to] || (r[from].at || 0) > (r[to].at || 0)) r[to] = r[from]; delete r[from]; put('ns-ratings', r); }
 
+const cleanLearn = (x) => {
+  if (!x || typeof x !== 'object') return null;
+  const done = x.done && typeof x.done === 'object' ? { ...x.done } : {}, ts = x.ts && typeof x.ts === 'object' ? { ...x.ts } : {}, pos = x.pos && typeof x.pos === 'object' ? { ...x.pos } : {};
+  const at = x.at && typeof x.at.id === 'string' && typeof x.at.day === 'string' ? { id: x.at.id, day: x.at.day } : null;
+  let updated = 0; for (const v of Object.values(ts)) if (v > updated) updated = v; for (const v of Object.values(pos)) if (v?.[1] > updated) updated = v[1];
+  return { ...(at ? { at } : {}), done, ts, pos, updated };
+};
+const mergeLearn = (a, b) => {
+  const A = cleanLearn(a), B = cleanLearn(b); if (!A) return B; if (!B) return A;
+  const done = {}, ts = {}, pos = {}; let at = null;
+  for (const k of new Set([...Object.keys(A.ts), ...Object.keys(B.ts), ...Object.keys(A.done), ...Object.keys(B.done)])) {
+    if (k === '@') continue;
+    const ta = A.ts[k] || (A.done[k] ? Date.parse(A.done[k] + 'Z') || 1 : 0), tb = B.ts[k] || (B.done[k] ? Date.parse(B.done[k] + 'Z') || 1 : 0);
+    if (tb > ta) { ts[k] = tb; if (B.done[k]) done[k] = B.done[k]; } else if (ta > 0) { ts[k] = ta; if (A.done[k]) done[k] = A.done[k]; }
+  }
+  const aa = A.ts['@'] || 0, ab = B.ts['@'] || 0;
+  if (ab > aa && B.at) { at = B.at; ts['@'] = ab; } else if (aa > 0 && A.at) { at = A.at; ts['@'] = aa; } else { at = B.at || A.at; }
+  for (const k of new Set([...Object.keys(A.pos), ...Object.keys(B.pos)])) { const p = (B.pos[k]?.[1] || 0) > (A.pos[k]?.[1] || 0) ? B.pos[k] : A.pos[k]; if (p) pos[k] = p; }
+  let updated = 0; for (const v of Object.values(ts)) if (v > updated) updated = v; for (const v of Object.values(pos)) if (v?.[1] > updated) updated = v[1];
+  return { ...(at ? { at } : {}), done, ts, pos, updated };
+};
 function build(outNow) {
   const o = { v: 1, books: {}, marks: {}, gone: Object.fromEntries(S.gone), days: days(), read: readLog(), devices: {} }, dead = (k, at) => (S.gone.get(k) || 0) >= at;
   for (const [id, b] of Object.entries(known.books || {})) if (!S.books.has(id) && !dead('books/' + id, stamp(b))) o.books[id] = b; // seen on another device only
@@ -58,6 +79,7 @@ function build(outNow) {
   const f = S.marks.get('cfg-folders'); o.folders = f ? { at: f.updated || 0, list: (f.folders || []).filter((x) => isDrive(x.uri)) } : known.folders;
   const cl = S.marks.get('cfg-colors'); if (cl || known.colors) o.colors = cl ? { at: cl.updated || 0, map: cl.map || {} } : known.colors;
   const qu = S.marks.get('cfg-queue'); if (qu || known.queue) o.queue = qu ? { at: qu.updated || 0, list: qu.list || [] } : known.queue;
+  const ln = S.marks.get('cfg-learn'); if (ln || known.learn) { const m = mergeLearn(known.learn, ln); if (m) o.learn = m; }
   const mw = {}; for (const [id, x] of Object.entries({ ...(known.wish || {}), ...wish() })) if (x && !dead('wish/' + id, x.updated || 0)) { const a = known.wish?.[id], b = wish()[id]; mw[id] = a && b ? ((b.updated || 0) >= (a.updated || 0) ? b : a) : (b || a); }
   if (Object.keys(mw).length) o.wish = mw;
   const md = { ...(known.dismissed || {}) }; for (const [k, at] of Object.entries(dismissed())) md[k] = Math.max(md[k] || 0, at || 0);
@@ -99,6 +121,7 @@ async function merge(r, reading) {
   const f = S.marks.get('cfg-folders'); if (r.folders && r.folders.at > (f?.updated || 0)) { await S.save0('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: [...(f?.folders || []).filter((x) => !isDrive(x.uri)), ...r.folders.list], updated: r.folders.at }, true); news++; }
   const cl = S.marks.get('cfg-colors'); if (r.colors && r.colors.at > (cl?.updated || 0)) { await S.save0('marks', 'cfg-colors', { t: 'cfg', book: '-', map: r.colors.map || {}, updated: r.colors.at }, true); news++; }
   const qu = S.marks.get('cfg-queue'); if (r.queue && r.queue.at > (qu?.updated || 0)) { await S.save0('marks', 'cfg-queue', { t: 'cfg', book: '-', list: r.queue.list || [], updated: r.queue.at }, true); news++; }
+  const ln = S.marks.get('cfg-learn'); if (r.learn) { const m = mergeLearn(ln, r.learn); if (m && (!ln || same(m) !== same(cleanLearn(ln)))) { await S.save0('marks', 'cfg-learn', { t: 'cfg', book: '-', ...m }, true); news++; } }
   if (r.devices) {
     const ds = devices(); known.devices ||= {};
     for (const [id, d] of Object.entries(r.devices)) {
@@ -136,7 +159,7 @@ async function merge(r, reading) {
     }
     put('ns-ratings', rt);
   }
-  known.folders = r.folders || known.folders; known.colors = r.colors || known.colors; known.queue = r.queue || known.queue; return news;
+  known.folders = r.folders || known.folders; known.colors = r.colors || known.colors; known.queue = r.queue || known.queue; known.learn = r.learn ? mergeLearn(known.learn, r.learn) : (mergeLearn(known.learn, ln) || known.learn); return news;
 }
 export const state = { at: ls('ns-synced', 0), err: null, busy: false };
 let running = null, again = false;
@@ -154,7 +177,7 @@ export function sync(reading, changed, outNow = false) {
           const now = await G.shelf.find(); if (now.map((f) => f.md5Checksum).join() !== sum) continue; // another device wrote meanwhile: take that in first
           const w = await G.shelf.write(files[0]?.id, mine); for (const f of files.slice(1)) await G.shelf.drop(f.id); put('ns-shelf', w.sha);
         } else put('ns-shelf', sum);
-        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, text: mine };
+        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, learn: o.learn, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, text: mine };
         put('ns-devices', o.devices); await S.putFile('library', known); if (!again || outNow) break;
       }
       state.at = Date.now(); put('ns-synced', state.at); state.err = null; return true;
