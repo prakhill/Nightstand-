@@ -2,7 +2,7 @@
 // Loaded only when the user opens Discover or checks a book's rating. All network calls go through /_web (https only, no cookies).
 
 import { isBook, kindOf } from './kinds.js';
-import { best, cleanText, hasNonLatin, norm, sameWork, score, words } from './match.js';
+import { best, cleanText, hasNonLatin, norm, sameWork, score, splitTitleAuthor, workIndex, workKey, words } from './match.js';
 
 const OL = 'https://openlibrary.org', AP = 'https://itunes.apple.com/search';
 const ARXIV = 'https://export.arxiv.org/api/query', OA = 'https://api.openalex.org/works';
@@ -20,11 +20,7 @@ export const safeHttps = (u) => {
 
 export const normTitle = (s) => norm(s);
 
-export function splitTitleAuthor(raw) {
-  const s = String(raw || '').replace(/\.(pdf|epub|txt|md)$/i, '').trim();
-  const m = s.match(/^(.+?)\s+[-–—]\s+([A-Z][\p{L}.'\s-]{2,50})$/u);
-  return m ? { title: m[1].trim(), author: m[2].trim() } : { title: s, author: '' };
-}
+export { splitTitleAuthor };
 
 export const wishIdFor = (kind, title, author) => {
   const s = `${kind}:${normTitle(title)}:${normTitle(author || '')}`;
@@ -152,15 +148,21 @@ function shortBlurb(desc, firstSent, subjects, year, pages) {
   return fallbackBlurb(subjects, year, pages);
 }
 
-function mapOlDoc(d) {
-  const title = String(d.title || '').trim();
+// "O Alquimista" is on the shelf in English as "The Alchemist": that name is shown, unless the reader typed the original one
+function englishName(d, query) {
+  const e = d.editions?.docs?.[0], t = String(e?.title || '').trim(), own = new Set(words(d.title));
+  if (!t || hasNonLatin(t) || !e.language?.includes('eng') || (query && (hasNonLatin(query) || words(query).every((w) => own.has(w))))) return null;
+  return words(t).every((w) => own.has(w)) ? null : e; // only a shorter form of the same name: keep the full one
+}
+function mapOlDoc(d, query = '') {
+  const en = englishName(d, query), title = String(en?.title || d.title || '').trim();
   const author = Array.isArray(d.author_name) ? d.author_name.filter(Boolean).slice(0, 2).map((a) => String(a).trim()).join(', ') : '';
   const workKey = typeof d.key === 'string' && /^\/works\/OL\w+W$/.test(d.key) ? d.key : '';
-  const cover = d.cover_i ? `https://covers.openlibrary.org/b/id/${encodeURIComponent(d.cover_i)}-M.jpg` : '';
+  const cid = en?.cover_i > 0 ? en.cover_i : d.cover_i, cover = cid ? `https://covers.openlibrary.org/b/id/${encodeURIComponent(cid)}-M.jpg` : '';
   const rating = typeof d.ratings_average === 'number' && d.ratings_average > 0 ? Math.round(d.ratings_average * 10) / 10 : 0;
   const rCount = typeof d.ratings_count === 'number' && d.ratings_count > 0 ? d.ratings_count : 0;
   const subjects = Array.isArray(d.subject) ? d.subject.map((s) => String(s || '').trim()).filter((s) => s && s.length < 48).slice(0, 8) : [];
-  const firstSent = Array.isArray(d.first_sentence) ? String(d.first_sentence[0] || '') : (typeof d.first_sentence === 'string' ? d.first_sentence : '');
+  const firstSent = en ? '' : Array.isArray(d.first_sentence) ? String(d.first_sentence[0] || '') : (typeof d.first_sentence === 'string' ? d.first_sentence : '');
   const ia = Array.isArray(d.ia) ? d.ia.find((x) => typeof x === 'string' && /^[\w.-]+$/.test(x)) : '';
   const year = typeof d.first_publish_year === 'number' ? d.first_publish_year : 0;
   const pages = typeof d.number_of_pages_median === 'number' ? d.number_of_pages_median : 0;
@@ -224,7 +226,7 @@ function mergeBookInto(base, add) {
   return changed;
 }
 
-const OL_FIELDS = 'key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count,subject,ia,public_scan_b,number_of_pages_median,first_sentence';
+const OL_FIELDS = 'key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count,subject,ia,public_scan_b,number_of_pages_median,first_sentence,editions,editions.title,editions.language,editions.cover_i';
 
 async function fetchApple(term, limit, lookupOn, signal) {
   const countries = hasNonLatin(term) ? ['us', 'in'] : ['us'];
@@ -260,13 +262,14 @@ async function fetchOl(query, opts, lookupOn, signal) {
   const p = new URLSearchParams({
     ...(opts.author ? { author: opts.author } : opts.subject ? { subject: opts.subject } : { q: query }),
     fields: OL_FIELDS,
+    ...(hasNonLatin(query) ? {} : { lang: 'en' }),
     limit: String(limit),
     ...(offset ? { offset: String(offset) } : {}),
   });
   const j = await webJson(`${OL}/search.json?${p}`, { lookupOn, signal, max: 500000 });
   const docs = (j?.docs || []).filter((d) => d?.title);
   const total = typeof j?.numFound === 'number' ? j.numFound : 0;
-  return { source: 'ol', items: docs.map(mapOlDoc), hasMore: total > offset + docs.length && docs.length > 0 };
+  return { source: 'ol', items: docs.map((d) => mapOlDoc(d, query)), hasMore: total > offset + docs.length && docs.length > 0 };
 }
 
 function spellingVariant(query) {
@@ -565,7 +568,7 @@ export async function matchWishOnImport(book, Cloud) {
   if (!sp.title) return false;
   let removed = false;
   for (const [id, w] of Object.entries(Cloud.wish())) {
-    if (!w?.title) continue;
+    if (!w?.title || w.st === 'read') continue; // what was read stays read
     const hit = score({ title: sp.title, author: sp.author }, { title: w.title, author: w.author || '' }) > 0
       || sameWork({ kind: 'book', title: sp.title, author: sp.author }, { kind: 'book', title: w.title, author: w.author || '' });
     if (!hit) continue;
@@ -597,24 +600,36 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
     if (curAbort) { try { curAbort.abort(); } catch {} curAbort = null; }
     loadingMore = false;
   };
-  const isSaved = (id) => !!Cloud.wish()[id];
-  const toggleWish = async (item) => {
-    if (isSaved(item.id)) { await Cloud.removeWish(item.id); toast('Removed from Read later'); }
-    else { await Cloud.saveWish(item.id, item); toast('Saved to Read later'); }
-    ctx.refreshLib?.(); ctx.syncSoon?.();
-    if (detail || !searchRefs) render();
-    else {
-      const ref = searchRefs.cardMap.get(item.id);
-      if (ref) patchCardWish(ref, item);
-      // update Read later count smoothly only on tab render
-    }
+  // Want to read, Reading, Read: one list, kept in Cloud.wish as st + fin (the finish day as YYYY-MM-DD, '' = long ago)
+  let mineIdx = null, mineSt = '';
+  const stOf = (w) => w ? (w.st === 'now' || w.st === 'read' ? w.st : 'want') : '';
+  const mine = (item) => { // the same work under another edition's name is the same book
+    if (!mineIdx) { const by = Cloud.wish(), k = new Map(); for (const w of Object.values(by)) if (w?.title) { const q = workKey(w.title); (k.get(q) || k.set(q, []).get(q)).push(w); } mineIdx = { by, k }; }
+    return mineIdx.by[item.id] || (mineIdx.k.get(workKey(item.title)) || []).find((w) => sameWork(w, item)) || null;
   };
-
-  const patchCardWish = (ref, item) => {
-    const saved = isSaved(item.id);
-    ref.wishBtn.classList.toggle('on', saved);
-    ref.wishBtn.textContent = saved ? 'In Read later' : 'Read later';
-  };
+  const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+  const KEEP = ['kind', 'title', 'author', 'year', 'cover', 'workKey', 'pages', 'rating', 'rCount', 'rSrc', 'blurb', 'freeUrl', 'freeLabel', 'appleUrl', 'pdfUrl', 'webUrl', 'citations', 'src'];
+  const slim = (it) => { const o = {}; for (const k of KEEP) if (it[k]) o[k] = it[k]; if (it.desc) o.desc = it.desc.slice(0, 700); if (it.subjects?.length) o.subjects = it.subjects.slice(0, 4); return o; };
+  const changed = () => { mineIdx = null; ctx.refreshLib?.(); ctx.syncSoon?.(); };
+  // the three buttons under a book, and the finish day once it is read
+  function stateBar(item, { full = false, after } = {}) {
+    const el = h('div', { class: 'd-st' });
+    const draw = () => {
+      const w = mine(item), st = stOf(w);
+      const set = async (to) => {
+        const cur = mine(item);
+        if (stOf(cur) === to) { await Cloud.removeWish(cur.id); toast('Taken off your books'); }
+        else { const rec = { ...(cur || slim(item)), st: to }; delete rec.fin; if (to === 'read') rec.fin = today(); await Cloud.saveWish(cur?.id || item.id, rec); }
+        changed(); draw(); after?.();
+      };
+      const fin = async (day) => { const cur = mine(item); if (stOf(cur) !== 'read') return; await Cloud.saveWish(cur.id, { ...cur, fin: day }); changed(); draw(); };
+      const date = st === 'read' ? h('input', { type: 'date', value: w.fin || '', max: today(), 'aria-label': 'Finished on', onchange: (e) => { const v = e.target.value; if (/^\d{4}-\d\d-\d\d$/.test(v) && v <= today()) fin(v); else e.target.value = w.fin || ''; } }) : null;
+      el.replaceChildren(h('div', { class: 'seg', role: 'group', 'aria-label': 'Your books' }, ...[['want', full ? 'Want to read' : 'Want'], ['now', 'Reading'], ['read', 'Read']].map(([k, l]) =>
+        h('button', { class: st === k ? 'on' : '', 'aria-pressed': String(st === k), 'aria-label': k === 'want' ? 'Want to read' : l, onclick: (e) => { e.stopPropagation(); set(k); } }, l))),
+      ...(date ? [h('div', { class: 'row d-fin' }, h('span', { class: 'dim' }, w.fin ? 'Finished on' : 'Finished long ago'), date, w.fin ? h('button', { class: 'chip', onclick: () => fin('') }, 'Long ago') : null)] : []));
+    };
+    draw(); el._draw = draw; return el;
+  }
 
   const patchCardData = (ref, item) => {
     if (item.cover && !ref.hasCov && ref.covWrap) {
@@ -634,8 +649,8 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
     ref.blurbEl.hidden = !bTxt;
   };
 
+  const keepScroll = (f) => { const el = document.querySelector('#sheet'), y = el.scrollTop; f(); el.scrollTop = y; };
   const renderCard = (item, { showReason = false, isWish = false, recordRef = false } = {}) => {
-    const saved = isSaved(item.id);
     let covWrap = null, hasCov = false;
     if (item.kind === 'book') {
       if (item.cover) {
@@ -655,24 +670,14 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
     const blurbEl = h('div', { class: 'd-blurb dim', hidden: !bTxt }, bTxt);
     const why = showReason && item.reason ? h('div', { class: 'd-why' }, item.reason) : null;
 
-    let wishBtn = null;
-    const actions = isWish
-      ? h('div', { class: 'wrap', style: 'margin-top:8px' },
-          h('button', { class: 'chip', onclick: async (e) => { e.stopPropagation(); await Cloud.removeWish(item.id); toast('Marked as owned'); ctx.refreshLib?.(); ctx.syncSoon?.(); render(); } }, 'I have it'),
-          h('button', { class: 'chip', onclick: async (e) => { e.stopPropagation(); await Cloud.removeWish(item.id); ctx.refreshLib?.(); ctx.syncSoon?.(); render(); } }, 'Remove'),
-          item.pdfUrl ? h('button', { class: 'chip on', onclick: (e) => { e.stopPropagation(); closeSheet(); ctx.openLink(item.pdfUrl); } }, 'Open the PDF here') : null)
-      : (() => {
-          wishBtn = h('button', { class: 'chip' + (saved ? ' on' : ''), onclick: (e) => { e.stopPropagation(); toggleWish(item); } }, saved ? 'In Read later' : 'Read later');
-          return h('div', { class: 'wrap', style: 'margin-top:8px' },
-            wishBtn,
-            showReason ? h('button', { class: 'chip', onclick: (e) => { e.stopPropagation(); Cloud.dismiss(item.id); if (forYou?.items) { forYou.items = forYou.items.filter((x) => x.id !== item.id); try { localStorage.setItem('ns-foryou', JSON.stringify(forYou)); } catch {} } ctx.syncSoon?.(); render(); } }, 'Not for me') : null);
-        })();
+    const bar = stateBar(item, { after: isWish ? () => keepScroll(render) : null });
+    const actions = h('div', {}, bar, showReason ? h('button', { class: 'chip', style: 'margin-top:8px', onclick: (e) => { e.stopPropagation(); Cloud.dismiss(item.id); if (forYou?.items) { forYou.items = forYou.items.filter((x) => x.id !== item.id); try { localStorage.setItem('ns-foryou', JSON.stringify(forYou)); } catch {} } ctx.syncSoon?.(); render(); } }, 'Not for me') : null);
 
     const el = h('div', { class: 'd-card' },
       h('button', { class: 'd-open', onclick: () => openDetail(item) }, covWrap,
         h('div', { class: 'grow' }, why, h('b', { class: 'd-title' }, item.title), metaEl, ratEl, blurbEl)),
       actions);
-    if (recordRef && searchRefs) searchRefs.cardMap.set(item.id, { el, covWrap, hasCov, metaEl, ratEl, blurbEl, wishBtn });
+    if (recordRef && searchRefs) searchRefs.cardMap.set(item.id, { el, covWrap, hasCov, metaEl, ratEl, blurbEl });
     return el;
   };
 
@@ -699,6 +704,8 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
       searchRefs.retryWrap.replaceChildren();
       searchRefs.retryWrap.hidden = true;
     }
+    const own = tab === 'books' && query && !results.length && status === 'Nothing found.';
+    searchRefs.addWrap.replaceChildren(...(own ? [h('button', { class: 'chip', style: 'margin-top:14px;max-width:100%;white-space:normal;text-align:left', onclick: () => openDetail({ id: wishIdFor('book', query, ''), kind: 'book', title: query, author: '', custom: true }) }, `Add “${query.slice(0, 60)}” yourself`)] : []));
     if (tab === 'books' && results.length && (apHasMore || olHasMore)) {
       const mb = h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', disabled: loadingMore, onclick: () => runSearch(query, true) }, loadingMore ? 'Loading more…' : 'Show more');
       searchRefs.moreWrap.replaceChildren(mb);
@@ -866,15 +873,37 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
     forYou = got; if (tab === 'foryou' && !detail) { status = ''; render(); }
   }
 
+  // everything the owner wants to read, reads and has read: marked here, or a book of the library itself
+  function myBooks() {
+    const lib = [...ctx.S.books].filter(([, b]) => b?.title && ctx.isBook(b)).map(([id, b]) => ({ id, b, ...splitTitleAuthor(b.title) })), owned = workIndex(lib), log = {};
+    for (const m of Object.values(ctx.Cloud.readLog())) for (const [id, x] of Object.entries(m || {})) if (x?.d && (!log[id] || x.d > log[id].d)) log[id] = x;
+    const gone = Object.entries(log).filter(([id, x]) => !ctx.S.books.has(id) && x.t && x.k !== 'a' && x.k !== 'c' && (x.kind || 'book') === 'book').map(([, x]) => ({ ...splitTitleAuthor(x.t), d: x.d })), past = workIndex(gone);
+    const L = { want: [], now: [], read: [] }, when = (ms) => ms > 1e11 ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
+    for (const w of Object.values(Cloud.wish())) { if (!w?.title) continue; const st = stOf(w); if (st !== 'want' && w.kind !== 'paper' && (owned.has(w) || (st === 'read' && past.has(w)))) continue; L[st].push({ at: st === 'read' ? (w.fin ? +new Date(w.fin + 'T12:00') : 0) : w.updated || 0, el: () => renderCard(w, { isWish: true }) }); }
+    for (const { id, b } of lib) {
+      const fin = !!(b.done || log[id]), pct = Math.round((b.pct || 0) * 100); if (!fin && pct < 1) continue;
+      const d = log[id]?.d || 0, note = fin ? (when(d) ? `Finished ${when(d)}` : 'Finished') : `${pct}% read`;
+      L[fin ? 'read' : 'now'].push({ at: fin ? (d > 1e11 ? d : 0) : b.opened || b.added || 0, el: () => h('button', { class: 'it', onclick: () => { closeSheet(); ctx.openBook(id); } }, b.title, h('br'), h('small', { class: 'dim' }, `${note} \u00b7 in your library`)) });
+    }
+    for (const x of gone) L.read.push({ at: x.d > 1e11 ? x.d : 0, el: () => h('div', { class: 'it' }, [x.title, x.author].filter(Boolean).join(' - '), h('br'), h('small', { class: 'dim' }, [when(x.d) ? `Finished ${when(x.d)}` : 'Finished', 'removed from your library'].join(' \u00b7 '))) });
+    const names = [['want', 'Want to read'], ['now', 'Reading'], ['read', 'Read']]; mineSt ||= names.find(([k]) => L[k].length)?.[0] || 'want';
+    const l = L[mineSt].sort((a, b) => b.at - a.at);
+    return [h('div', { class: 'wrap', style: 'margin-top:14px' }, ...names.map(([k, n]) => h('button', { class: 'chip' + (mineSt === k ? ' on' : ''), 'aria-pressed': String(mineSt === k), onclick: () => { mineSt = k; render(); } }, `${k === 'want' ? 'Want' : n} (${L[k].length})`))),
+      l.length ? h('div', { class: 'cols' }, ...l.map((x) => x.el())) : h('p', { class: 'dim' }, { want: 'Search for a book under Books and tap Want.', now: 'Books you have started show up here.', read: 'Books you have finished show up here. Search for a book and tap Read to add one you read elsewhere.' }[mineSt])];
+  }
+
   function render() {
     if (detail) {
       searchRefs = null;
-      const it = detail, saved = isSaved(it.id);
+      const it = detail;
       const cov = it.kind === 'book' && it.cover ? (() => { const im = h('img', { alt: '', style: 'width:96px;border-radius:4px;border:1px solid var(--line);flex:none' }); scheduleCover(it.cover, im, ctx.lookupOn, true); return im; })() : null;
       const meta = [it.author, it.year ? String(it.year) : '', it.pages ? `${it.pages} pages` : '', it.citations != null ? `${it.citations.toLocaleString()} citations` : '', it.src || ''].filter(Boolean).join(' · ');
       const freeBtn = it.freeUrl && safeHttps(it.freeUrl) ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => ctx.openExternal(it.freeUrl) }, it.freeLabel || 'Open legal free copy') : null;
       const pdfBtn = it.kind === 'paper' && it.pdfUrl && safeHttps(it.pdfUrl) ? h('button', { class: 'btn', style: 'width:100%;margin-top:10px', onclick: () => { closeSheet(); ctx.openLink(it.pdfUrl); } }, 'Open the PDF here') : null;
       const grBtn = it.kind === 'book' ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => ctx.openExternal(goodreadsUrl(it.title, it.author)) }, 'See on Goodreads') : null;
+      const same = () => { it.id = wishIdFor('book', it.title, it.author); };
+      const nameIn = it.custom ? h('input', { type: 'text', value: it.title, 'aria-label': 'Title', maxLength: 200, oninput: () => { it.title = nameIn.value.trim() || it.title; same(); } }) : null;
+      const authIn = it.custom ? h('input', { type: 'text', value: it.author, 'aria-label': 'Author', maxLength: 120, oninput: () => { it.author = authIn.value.trim(); same(); } }) : null;
       sheet('Details',
         h('button', { class: 'chip', style: 'margin-top:10px', onclick: () => { detail = null; render(); } }, '← Back'),
         h('div', { class: 'row', style: 'align-items:flex-start;margin-top:14px;gap:14px' }, cov,
@@ -886,25 +915,26 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
         (it.desc || it.blurb) ? h('p', { style: 'margin-top:14px;white-space:pre-wrap' }, it.desc || it.blurb) : null,
         it.subjects?.length ? h('div', { class: 'wrap', style: 'margin-top:12px' }, ...it.subjects.slice(0, 10).map((s) => h('span', { class: 'd-tag' }, s))) : null,
         pdfBtn,
-        h('button', { class: saved ? 'btn q' : 'btn', style: 'width:100%;margin-top:12px', onclick: () => toggleWish(it) }, saved ? 'Remove from Read later' : 'Read later'),
-        saved ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: async () => { await Cloud.removeWish(it.id); toast('Marked as owned'); ctx.refreshLib?.(); ctx.syncSoon?.(); detail = null; render(); } }, 'I have it') : null,
+        it.custom ? h('div', {}, h('div', { class: 'lab' }, 'Title'), nameIn, h('div', { class: 'lab' }, 'Author, if you like'), authIn) : null,
+        h('div', { style: 'margin-top:14px' }, stateBar(it, { full: true, after: () => { if (it.custom) { it.custom = false; keepScroll(render); } } })),
         freeBtn, grBtn);
       ctx.setBack?.(() => { detail = null; render(); });
       document.querySelector('#sheet').classList.add('full');
       return;
     }
 
-    const wishList = Object.values(Cloud.wish()).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+    mineIdx = null;
     const offlineMsg = !ctx.lookupOn()
       ? 'Online lookups are turned off in the Drive sheet. Showing your saved lists.'
       : navigator.onLine === false ? 'Offline — showing your saved lists.' : '';
 
     const seg = h('div', { class: 'seg', style: 'margin-top:14px' },
-      ...[['foryou', 'For you'], ['books', 'Books'], ['papers', 'Papers']].map(([k, l]) =>
+      ...[['foryou', 'For you'], ['books', 'Books'], ['papers', 'Papers'], ['mine', 'My books']].map(([k, l]) =>
         h('button', { class: tab === k ? 'on' : '', onclick: () => { if (tab === k) return; tab = k; cancelSearch(); results = []; status = ''; hint = ''; partialFail = false; apHasMore = false; olHasMore = false; render(); if (tab === 'foryou' && !forYou) loadForYou(false); } }, l)));
 
     let body = [];
-    if (tab === 'foryou') {
+    if (tab === 'mine') { searchRefs = null; body = myBooks(); }
+    else if (tab === 'foryou') {
       searchRefs = null;
       const refBtn = ctx.lookupOn() && navigator.onLine !== false ? h('button', { class: 'chip', onclick: () => loadForYou(true) }, 'Refresh') : null;
       body.push(h('div', { class: 'row', style: 'margin-top:14px;justify-content:space-between' }, h('span', { class: 'dim' }, forYou?.items?.length ? 'Based on what you read on this device' : ''), refBtn));
@@ -926,20 +956,14 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
       const retryWrap = h('div', { hidden: true });
       const noteEl = h('div', { class: 'row', style: 'margin:8px 0 0;flex-wrap:wrap', hidden: true });
       const listEl = h('div', { class: 'cols' });
-      const moreWrap = h('div', { hidden: true });
-      searchRefs = { listEl, statusEl, hintEl, moreWrap, retryWrap, noteEl, cardMap: new Map() };
+      const moreWrap = h('div', { hidden: true }), addWrap = h('div', {});
+      searchRefs = { addWrap, listEl, statusEl, hintEl, moreWrap, retryWrap, noteEl, cardMap: new Map() };
       for (const it of results) listEl.append(renderCard(it, { recordRef: true }));
-      body.push(h('div', { class: 'row' }, inp, goBtn), hintEl, statusEl, retryWrap, listEl, noteEl, moreWrap);
+      body.push(h('div', { class: 'row' }, inp, goBtn), hintEl, statusEl, retryWrap, listEl, noteEl, moreWrap, addWrap);
     }
-
-    const wishSection = wishList.length ? [
-      h('div', { class: 'lab' }, `Read later (${wishList.length})`),
-      h('div', { class: 'cols' }, ...wishList.map((it) => renderCard(it, { isWish: true }))),
-    ] : [];
 
     sheet('Discover',
       offlineMsg ? h('p', { class: 'dim', style: 'margin:10px 0 0' }, offlineMsg) : null,
-      ...wishSection,
       seg,
       ...body);
     document.querySelector('#sheet').classList.add('full');

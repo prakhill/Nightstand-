@@ -421,3 +421,18 @@ export function sameRightName(curTitle, bestTitle, bestAuthor) {
   }
   return true;
 }
+
+export function splitTitleAuthor(raw) {
+  const s = String(raw || '').replace(/\.(pdf|epub|txt|md)$/i, '').trim();
+  const m = s.match(/^(.+?)\s+[-–—]\s+([A-Z][\p{L}.'\s-]{2,50})$/u);
+  return m ? { title: m[1].trim(), author: m[2].trim() } : { title: s, author: '' };
+}
+
+/** Two books can only be the same work (sameWork) when these agree: a quick first look before the full comparison. */
+export const workKey = (title) => titleWords(coreTitle(title)).join(' ');
+/** A lookup over many books: has({title, author}) is true when the same work is among them. */
+export function workIndex(list) {
+  const m = new Map();
+  for (const x of list) { const k = workKey(x.title); if (k) (m.get(k) || m.set(k, []).get(k)).push({ title: x.title, author: x.author || '' }); }
+  return { has: (w) => (m.get(workKey(w.title)) || []).some((x) => sameWork(x, { title: w.title, author: w.author || '' })) };
+}

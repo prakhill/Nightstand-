@@ -433,7 +433,10 @@ function ensureHost() {
   shadow.append(style, shell);
 
   document.addEventListener('selectionchange', () => { if (!host.hidden && view === 'lesson') checkSel(); });
-  shadow.addEventListener('pointerup', () => setTimeout(() => { if (!host.hidden && view === 'lesson') checkSel(); }, 20));
+  // Android says nothing when words inside a shadow root get selected or the handles are dragged: look for as long as something is selected
+  let watching = 0;
+  const watch = () => { clearInterval(watching); let n = 0; watching = setInterval(() => { if (host.hidden || view !== 'lesson') { clearInterval(watching); return; } const was = selData?.text; const s = shadow.getSelection?.() || document.getSelection?.(), on = s && !s.isCollapsed; if (on) n = 0; if (!on && ++n > 3) clearInterval(watching); if (on ? s.toString().replace(/\s+/g, ' ').trim() !== was : was) checkSel(); }, 250); };
+  for (const t of ['pointerup', 'pointercancel', 'contextmenu', 'touchend']) shadow.addEventListener(t, watch, { passive: true });
   obs = new MutationObserver(() => { if (!host.hidden) applyTheme(); });
   obs.observe(document.documentElement, { attributes: true, attributeFilter: ['style', 'data-paper'] });
   document.getElementById('sheet')?.addEventListener('click', () => { if (!host.hidden) setTimeout(applyTheme, 0); });

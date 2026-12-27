@@ -1,5 +1,6 @@
 // Reading insights for "Your reading": computed once per open, calm single-accent SVGs,
 // strict local calendar days (no +86400000 ms math), and honest "Counted since" gating.
+import { splitTitleAuthor, workIndex } from './match.js';
 const SVG_NS = 'http://www.w3.org/2000/svg';
 export const MIN_HONEST = 60;
 
@@ -251,6 +252,16 @@ export function computeStats(ctx, now = new Date()) {
     }
   }
 
+  // Books marked Read in My books, read on paper or elsewhere. Once only: not when the library or its past has the same book finished
+  const have = workIndex([...all.filter((x) => x.fin).map((x) => x.b.title), ...past.map((x) => x.t)].filter(Boolean).map(splitTitleAuthor)); let extRead = 0;
+  for (const w of Object.values(Cloud.wish?.() || {})) {
+    if (w?.st !== 'read' || !w.title) continue;
+    if (w.kind === 'paper') { split.paper.n++; continue; }
+    if (have.has(w)) continue;
+    extRead++; split.book.n++;
+    if (DAY_RE.test(w.fin || '')) { const fd = parseDay(w.fin), mk = monthKey(fd); finByMonth.set(mk, (finByMonth.get(mk) || 0) + 1); finKnownTotal++; finDates.push(+fd); } else finNoDate++;
+  }
+
   const topics = [...topicsMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6).map(([name, m]) => ({ name, m }));
   const finishedMonths = last12Months.map(({ k, dt }) => ({ k, dt, n: finByMonth.get(k) || 0 }));
 
@@ -268,7 +279,7 @@ export function computeStats(ctx, now = new Date()) {
   // Legacy counts (kept exact for existing tiles & tests)
   const count = (art) => {
     const l = all.filter((x) => x.art === art), gone = past.filter((x) => (x.k === 'a') === art).length;
-    return [l.filter((x) => x.fin).length + gone, l.length + gone, l.filter((x) => !x.fin && x.pct > 0).length];
+    const ext = art ? 0 : extRead; return [l.filter((x) => x.fin).length + gone + ext, l.length + gone + ext, l.filter((x) => !x.fin && x.pct > 0).length];
   };
 
   return {
@@ -458,14 +469,14 @@ function goalCard({ h, S }, d) {
       const bar = h('i', { class: 'anim' }), left = g.n - g.done, every = g.days / left; bar.style.width = Math.min(100, Math.round(g.done / g.n * 100)) + '%';
       const note = left <= 0 ? (left < 0 ? `Goal reached, and ${books(-left)} more` : 'Goal reached') : `${books(left)} to go, ${g.days === 1 ? 'last day' : g.days + ' days left'}` + (left > 1 && every >= 2 ? `: about one every ${Math.floor(every)} days` : '');
       return h('div', { class: 'st-sp' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, g.label), h('b', {}, `${g.done} of ${books(g.n)}`)), h('div', { class: 'bar' }, bar), h('small', { class: 'dim' }, note));
-    }), h('p', { class: 'dim', style: 'font-size:13px;margin:10px 0 0' }, 'A book counts on the day you reach its end. Articles do not count.'));
+    }), h('p', { class: 'dim', style: 'font-size:13px;margin:10px 0 0' }, 'Books count on the day you finish them. Articles do not count.'));
   };
   const edit = () => {
     const g = Object.fromEntries(GOALS.map(([k]) => [k, Math.floor(Number(saved()[k]) || 0)]));
     box.replaceChildren(head(null), ...GOALS.map(([k, , label, max]) => {
-      const out = h('b', { 'aria-live': 'polite', style: 'min-width:86px;text-align:center' }), step = (n) => { g[k] = Math.max(0, Math.min(max, g[k] + n)); out.textContent = g[k] ? books(g[k]) : 'No goal'; }; step(0);
+      const out = h('input', { type: 'number', inputMode: 'numeric', min: '0', max: String(max), placeholder: '0', 'aria-label': `${label}, number of books`, style: 'width:72px;text-align:center', oninput: () => { g[k] = Math.max(0, Math.min(max, Math.floor(Number(out.value)) || 0)); }, onfocus: () => out.select() }), step = (n) => { g[k] = Math.max(0, Math.min(max, g[k] + n)); out.value = g[k] || ''; }; step(0);
       return h('div', { class: 'row', style: 'gap:6px;margin:6px 0' }, h('span', { class: 'grow' }, label), h('button', { class: 'chip st-step', 'aria-label': `${label}: fewer`, onclick: () => step(-1) }, '\u2212'), out, h('button', { class: 'chip st-step', 'aria-label': `${label}: more`, onclick: () => step(1) }, '+'));
-    }), h('button', { class: 'btn', style: 'width:100%;margin-top:10px', onclick: async (e) => { e.currentTarget.disabled = true; await S.save('marks', 'cfg-goal', { t: 'cfg', book: '-', ...g }); show(); } }, 'Save'));
+    }), h('div', { class: 'row', style: 'gap:10px;margin-top:10px' }, h('button', { class: 'btn q grow', onclick: show }, 'Cancel'), h('button', { class: 'btn grow', onclick: async (e) => { e.currentTarget.disabled = true; await S.save('marks', 'cfg-goal', { t: 'cfg', book: '-', ...g }); show(); } }, 'Save')));
   };
   show(); return box;
 }

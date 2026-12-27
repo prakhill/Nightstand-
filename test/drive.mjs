@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course', 'goal'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course', 'goal', 'mine'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -717,7 +717,7 @@ async discover() { // Discover: search, papers, synced Read later, For you, rati
   const grahamCount = await a.locator('#sheet .d-card', { hasText: 'Benjamin Graham' }).count();
   check('For you limits to at most 2 per author', grahamCount <= 2, `graham=${grahamCount}`);
   // Recommendations that arrive late never wipe what is being typed on another tab
-  await a.locator('#sheet button', { hasText: 'Refresh' }).click(); await a.locator('#sheet .seg button', { hasText: 'Books' }).click(); await a.locator('#sheet input[type=search]').fill('Intelligent Inv');
+  await a.locator('#sheet button', { hasText: 'Refresh' }).click(); await a.locator('#sheet .seg button', { hasText: /^Books$/ }).click(); await a.locator('#sheet input[type=search]').fill('Intelligent Inv');
   await a.waitForTimeout(1500); const typed = await a.locator('#sheet input[type=search]').inputValue(); check('typing in Discover survives late recommendations', typed === 'Intelligent Inv', typed);
   await a.locator('#sheet .seg button', { hasText: 'For you' }).click(); await a.waitForSelector('#sheet .d-card'); await a.waitForTimeout(300);
   // Dismiss ("Not for me") removes item and syncs to B
@@ -740,7 +740,7 @@ async discover() { // Discover: search, papers, synced Read later, For you, rati
   check('book details shows full description, legal free copy, and Goodreads link', detText.includes('margin of safety') && detText.includes('Read free on Internet Archive') && detText.includes('See on Goodreads'), detText.slice(0, 500));
 
   // 4. Read later synced between A & B, library line, deletion tombstone, older-version safety, auto-remove on import
-  await btn(a, 'Read later').click();
+  await a.locator('#sheet .d-st button', { hasText: 'Want to read' }).click();
   await a.waitForTimeout(150);
   await a.evaluate(() => __back());
   check('Back in the details returns to the found books', await a.locator('#sheet .d-open', { hasText: 'The Intelligent Investor' }).count() > 0);
@@ -755,7 +755,7 @@ async discover() { // Discover: search, papers, synced Read later, For you, rati
   check('older app version writing library.json does not lose Read later', Object.keys(lib().wish || {}).length === 1 && !(await a.locator('#wishline').isHidden()));
   // Delete on B -> tombstone removes on A
   await b.click('#wishline'); await b.waitForSelector('#sheet .d-card');
-  await btn(b, 'Remove').click(); await b.waitForTimeout(150); await b.evaluate(() => __back());
+  await b.locator('#sheet .d-st button.on').click(); await b.waitForTimeout(150); await b.evaluate(() => __back());
   await sync(b); await sync(a);
   check('Read later deletion syncs via tombstone', await a.locator('#wishline').isHidden() && Object.keys(lib().gone || {}).some((k) => k.startsWith('wish/')));
   // Auto-remove from Read later when a matching book is imported
@@ -1581,6 +1581,8 @@ async course() {
     const bar = sr.querySelector('.sel-bar'), ex = bar.querySelector('button'), cp = bar.querySelectorAll('button')[1];
     return { open: !bar.hidden, explainHidden: ex.hidden, copyShown: !cp.hidden };
   });
+  await a.evaluate(() => { const sr = __learn.shadow(), p = sr.querySelector('article p'), t = document.createTreeWalker(p, 4).nextNode(), r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 6); const s = sr.getSelection ? sr.getSelection() : document.getSelection(); s.removeAllRanges(); s.addRange(r); __learn.shadow().querySelector('.sel-bar').hidden = true; p.dispatchEvent(new Event('contextmenu', { bubbles: true })); });
+  await a.waitForTimeout(700); check('a long press offers Explain, also when the system stays silent', await a.evaluate(() => !__learn.shadow().querySelector('.sel-bar').hidden));
   const s1 = await selCheck();
   check('Explain and Copy are offered in a lesson', s1.open && !s1.explainHidden && s1.copyShown, JSON.stringify(s1));
   await a.evaluate(() => { localStorage.setItem('ns-ai-sess', JSON.stringify({ s: 'lesson-sess', at: Date.now() })); localStorage.setItem('ns-ai-ok', '1'); const f = window.fetch; window.__f = f; window.fetch = async (u, o) => { if (!String(u).includes('/api/explain')) return f(u, o); window.__lessonAsk = JSON.parse(o.body); return new Response('data: {"t":"## Main idea\\n\\nMoney **earned**."}\n\ndata: {"done":true,"left":9}\n\n', { headers: { 'content-type': 'text/event-stream' } }); }; });
@@ -1705,8 +1707,8 @@ async goal() { // how many books in a week, month, year: counted from real finis
   check('weeks start on Monday, months and years end at midnight', st.sun === '1/2:1 3/3:5 4/12:5' && st.mon === '3/2:7 3/3:4 4/12:4' && st.last === '3/2:4 3/3:1 4/12:1' && st.none === 0 && st.bad === 0, JSON.stringify(st));
   const open = (p) => p.evaluate(() => __ns.statsSheet()).then(() => p.waitForSelector('#sheet .st-goal')), txt = (p) => p.locator('#sheet .st-goal').innerText();
   await open(a); check('no goal yet: it asks', (await txt(a)).includes('How many books'));
-  await btn(a, 'Set a goal').click(); const plus = (n) => a.locator(`#sheet [aria-label="${n}: more"]`);
-  for (let i = 0; i < 3; i++) await plus('A month').click(); for (let i = 0; i < 12; i++) await plus('A year').click(); await plus('A week').click(); await a.locator('#sheet [aria-label="A week: fewer"]').click(); await a.locator('#sheet [aria-label="A week: fewer"]').click();
+  await btn(a, 'Set a goal').click(); await btn(a, 'Cancel').click(); check('Cancel leaves no goal', (await txt(a)).includes('How many books')); await btn(a, 'Set a goal').click(); const plus = (n) => a.locator(`#sheet [aria-label="${n}: more"]`);
+  for (let i = 0; i < 3; i++) await plus('A month').click(); await a.fill('#sheet [aria-label="A year, number of books"]', '12'); await plus('A week').click(); await a.locator('#sheet [aria-label="A week: fewer"]').click(); await a.locator('#sheet [aria-label="A week: fewer"]').click();
   await shot(a, 'goal-edit-390'); await btn(a, 'Save').click(); await a.waitForTimeout(200);
   let t = await txt(a); check('the goal is shown', t.includes('0 of 3 books') && t.includes('0 of 12 books') && !t.includes('This week'), t);
   await a.evaluate(() => { __ns.Cloud.noteRead('gone1', (e) => { e.m = 60; e.d = Date.now(); e.t = 'A finished book'; e.k = 'b'; }); __ns.Cloud.noteRead('gone2', (e) => { e.d = Date.now(); e.t = 'An article'; e.k = 'a'; }); __back(); });
@@ -1716,6 +1718,35 @@ async goal() { // how many books in a week, month, year: counted from real finis
   await btn(b, 'Change').click(); for (let i = 0; i < 3; i++) await b.locator('#sheet [aria-label="A month: fewer"]').click(); await btn(b, 'Save').click(); await b.waitForTimeout(200); await sync(b); await sync(a); await a.evaluate(() => __back()); await open(a); t = await txt(a);
   check('the newest goal wins, also when one is taken away', !t.includes('This month') && t.includes('1 of 12 books'), t);
   await sync(b); const w = log.filter((x) => /^(PATCH|POST|PUT)/.test(x)).length; await sync(a); await sync(b); check('then nothing more is written', log.filter((x) => /^(PATCH|POST|PUT)/.test(x)).length === w);
+},
+async mine() { // Want to read, Reading, Read: from the online search, by hand, from the library; dates, goal, no double counting, two devices
+  PAGES.set('re:^https://itunes\\.apple\\.com/search', { type: 'application/json', body: Buffer.from(JSON.stringify({ results: [{ trackId: 1, trackName: 'Dune', artistName: 'Frank Herbert', description: 'A desert planet.', releaseDate: '1965-08-01', artworkUrl100: '' }, { trackId: 2, trackName: 'Dune Messiah', artistName: 'Frank Herbert', description: 'Twelve years later.', releaseDate: '1969-10-15' }] })) });
+  PAGES.set('re:^https://openlibrary\\.org/search', { type: 'application/json', body: Buffer.from(JSON.stringify({ numFound: 0, docs: [] })) });
+  const a = await device('A', { width: 390, height: 800 }), b = await device('B', { width: 800, height: 1340 }), iso = await a.evaluate(() => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  const sheetTxt = (p) => p.locator('#sheet').innerText(), card = (p, t) => p.locator('#sheet .d-card').filter({ has: p.locator('.d-title', { hasText: new RegExp('^' + t + '$') }) }), press = (p, t, l) => card(p, t).locator('.d-st button', { hasText: new RegExp('^' + l + '$') }).click(), wish = (p) => p.evaluate(() => Object.values(__ns.Cloud.wish()).map((w) => [w.title, w.st, w.fin].join('|')).sort());
+  await a.evaluate(() => { __ns.openDiscoverSheet('books', 'dune'); }); await card(a, 'Dune').waitFor();
+  check('no typing-in is offered while the search finds books', !(await sheetTxt(a)).includes('yourself'));
+  await press(a, 'Dune Messiah', 'Want'); await press(a, 'Dune', 'Read'); await a.waitForTimeout(150); await shot(a, 'mine-search-390');
+  check('a found book can be wanted or read, read means today', JSON.stringify(await wish(a)) === JSON.stringify([`Dune Messiah|want|`, `Dune|read|${iso}`]), JSON.stringify(await wish(a)));
+  check('three buttons stay in one row on a phone', await a.evaluate(() => [...document.querySelectorAll('#sheet .d-st .seg')].every((x) => new Set([...x.children].map((c) => c.offsetTop)).size === 1) && document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1));
+  await press(a, 'Dune Messiah', 'Reading'); await a.waitForTimeout(100); check('want becomes reading', (await wish(a))[0] === 'Dune Messiah|now|');
+  await a.evaluate(() => __ns.S.save('marks', 'cfg-goal', { t: 'cfg', book: '-', week: 0, month: 0, year: 5 })); const goal = async (p) => { await p.evaluate(() => { __back(); __ns.statsSheet(); }); await p.waitForSelector('#sheet .st-goal'); return p.locator('#sheet').innerText(); };
+  let t = await goal(a); check('a book read elsewhere counts for the goal', t.includes('1 of 5 books'), t.slice(0, 300));
+  await a.evaluate(() => { __back(); __ns.openDiscoverSheet('mine'); }); await btn(a, 'Read (1)').click(); await shot(a, 'mine-read-390');
+  await card(a, 'Dune').locator('input[type=date]').fill('2020-02-29'); await a.waitForTimeout(100); check('the finish day can be changed', (await wish(a))[1] === 'Dune|read|2020-02-29'); t = await goal(a); check('an old finish day does not count for this year', t.includes('0 of 5 books'), t.slice(0, 200));
+  await a.evaluate(() => { __back(); __ns.openDiscoverSheet('mine'); }); await btn(a, 'Read (1)').click(); await btn(a, 'Long ago').click(); await a.waitForTimeout(100); check('long ago has no day', (await wish(a))[1] === 'Dune|read|'); t = await goal(a); check('long ago does not count for this year', t.includes('0 of 5 books'));
+  // the same book finished in the library counts once and is shown once
+  await a.evaluate(async (d) => { const w = Object.values(__ns.Cloud.wish()).find((x) => x.title === 'Dune'); await __ns.Cloud.saveWish(w.id, { ...w, fin: d }); const S = __ns.S, mk = (id, o) => S.save('books', id, { title: id, pages: 100, size: 9, added: Date.now(), pct: 0, pos: { p: 1, o: 0 }, drive: { off: 'text' }, kind: 'book', ...o }); await mk('lib1', { title: 'Dune - Frank Herbert', done: true, pct: 1 }); await mk('lib2', { title: 'Emma - Jane Austen', pct: 0.4 }); __ns.Cloud.noteRead('lib1', (e) => { e.d = Date.now(); e.t = 'Dune - Frank Herbert'; e.k = 'b'; e.m = 5; }); }, iso);
+  t = await goal(a); check('the same book in the library and on the list counts once', t.includes('1 of 5 books'), t.slice(0, 300));
+  await a.evaluate(() => { __back(); __ns.openDiscoverSheet('mine'); }); t = await sheetTxt(a); check('own books are on the lists too, each once', t.includes('Reading (2)') && t.includes('Read (1)') && t.includes('40% read'), t); await shot(a, 'mine-reading-390');
+  await a.evaluate(() => __ns.S.removeBook('lib1')); t = await goal(a); check('still once after the library copy is removed', t.includes('1 of 5 books'), t.slice(0, 300));
+  // typed in by hand only when the internet has nothing
+  PAGES.set('re:^https://itunes\\.apple\\.com/search', { type: 'application/json', body: Buffer.from('{"results":[]}') });
+  await a.evaluate(() => { __back(); __ns.openDiscoverSheet('books', 'Dadi ki kahaniyan'); }); await btn(a, 'Add “Dadi ki kahaniyan” yourself').click(); await a.fill('#sheet [aria-label="Author"]', 'My grandmother'); await a.locator('#sheet .d-st button', { hasText: 'Reading' }).click(); await a.waitForTimeout(150);
+  check('a book nobody has online can be added', (await wish(a)).includes('Dadi ki kahaniyan|now|') && (await sheetTxt(a)).includes('My grandmother'), JSON.stringify(await wish(a)));
+  await a.evaluate(() => { __back(); __back(); }); check('the library line falls back to Reading', (await a.locator('#wishline').innerText()).startsWith('Reading:'), await a.locator('#wishline').innerText());
+  await sync(a); await sync(b); await b.evaluate(() => { __ns.openDiscoverSheet('mine'); }); t = await sheetTxt(b); check('the other tablet has the same lists', t.includes('Reading (2)') && t.includes('Dadi ki kahaniyan') && t.includes('Dune Messiah'), t.slice(0, 300)); await shot(b, 'mine-800');
+  await a.evaluate(() => __ns.bookSheet('lib2')); await btn(a, 'Mark as read').click(); check('marking a library book as read asks once more', !(await a.evaluate(() => __ns.S.books.get('lib2').done))); await btn(a, 'Tap again').click(); await a.waitForTimeout(150); check('and then it is read', await a.evaluate(() => __ns.S.books.get('lib2').done && Object.values(__ns.Cloud.readLog()).some((m) => m.lib2?.d > 1e11)));
 },
 async explain() {
   const aiCalls = [], sessCalls = [];

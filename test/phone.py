@@ -93,7 +93,7 @@ if not tap('Rename', 6, exact=True): print('OFFER', texts()[:600])
 time.sleep(4); names = sh('ls /sdcard/Download/Books/Finance'); check('the real file has a new name', names.strip().endswith('.pdf') and 'Two.pdf' not in names); print('NAME', names.strip())
 sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(8); new = re.sub(r'\.pdf$', '', names.strip()); t = texts(new.split(' - ')[0]); shot('after-rename-restart'); check('the book is still there under its new name', len(new) > 3 and new.split(' - ')[0] in t); check('no made-up author in the name', new == 'Reading the Statements')
 
-tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', bool(re.search(r'\d+% read, \d+% left', t))); sh('input keyevent 4'); time.sleep(1)
+tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', bool(re.search(r'\d+% read, \d+% left', t))); check('a goal can be set', tap('Set a goal', 4) and tap('A year: more', 3) and tap('Save', 3, exact=True) and 'of 1 book' in texts('of 1 book')); shot('goal'); sh('input keyevent 4'); time.sleep(1)
 
 # background sync foreground service: turn on, hide for >5 min, prove service runs & tick reached hidden page, turn off & prove stop
 sh('pm grant in.prateek.nightstand android.permission.POST_NOTIFICATIONS')
@@ -128,6 +128,7 @@ if tap('Discover', 4):
                 print('CHECK Discover online search SKIPPED (Open Library unreachable)')
             else:
                 check('Discover finds a book online', 'Graham' in dt or 'Investor' in dt)
+                check('a found book can be marked', tap('Reading', 3, exact=True)); tap('My books', 3, exact=True); shot('my-books'); check('it is on the Reading list', 'Reading (' in texts('Reading (') and 'Reading (0)' not in texts())
     sh('input keyevent 4'); time.sleep(1)
 else:
     check('Discover button found', False)
@@ -138,7 +139,7 @@ if tap('Course', 4, exact=True):
     check('the course opens with no internet', '280' in texts('of 280')); shot('course')
     check('a lesson opens', tap('Open lesson', 4)); time.sleep(3); shot('lesson'); check('the lesson has its words', 'Mark as done' in texts('Mark as done'))
     sh(f'input swipe {W // 2} {H * 8 // 10} {W // 2} {H * 3 // 10} 500'); time.sleep(2); shot('lesson-chart')
-    sh(f'input swipe {W // 3} {H // 2} {W // 3} {H // 2} 1000'); time.sleep(2); shot('lesson-select'); t = texts(); print('LESSON BAR', 'Explain' in t, 'Android bar', 'Select all' in t)
+    sh(f'input swipe {W // 3} {H // 2} {W // 3} {H // 2} 1000'); time.sleep(2); shot('lesson-select'); t = texts('Explain'); check('a long press in a lesson offers Explain', 'Explain' in t); print('LESSON BAR', 'Explain' in t, 'Android bar', 'Select all' in t)
     if tap('Explain', 2, exact=True): time.sleep(2); shot('lesson-explain'); check('Explain asks before sending', 'Gemini. OK?' in texts('OK?')); sh('input keyevent 4'); time.sleep(1)
     for _ in range(4):
         if 'Your reading' in texts(): break

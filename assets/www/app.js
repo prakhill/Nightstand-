@@ -298,10 +298,10 @@ function library(force) {
   }
   $('#upnext').hidden = !qList.length;
   if (qList.length) $('#upnext').replaceChildren(h('h2', {}, 'Up next'), h('div', { class: 'row' }, ...qList.map((id) => h('button', { class: 'chip', onclick: () => openBook(id) }, S.books.get(id).title))));
-  $('#wishline').hidden = !wList.length;
-  if (wList.length) {
-    $('#wishline').textContent = wList.length === 1 ? `Read later: ${wList[0].title}` : `Read later: ${wList[0].title} + ${wList.length - 1} more`;
-    $('#wishline').onclick = () => openDiscoverSheet('foryou');
+  const wWant = wList.filter((w) => w.st !== 'now' && w.st !== 'read'), wNow = wList.filter((w) => w.st === 'now'), wShow = wWant.length ? wWant : wNow, wName = wWant.length ? 'Want to read' : 'Reading'; $('#wishline').hidden = !wShow.length;
+  if (wShow.length) {
+    $('#wishline').textContent = wShow.length === 1 ? `${wName}: ${wShow[0].title}` : `${wName}: ${wShow[0].title} + ${wShow.length - 1} more`;
+    $('#wishline').onclick = () => openDiscoverSheet('mine');
   }
   const kindsPresent = KINDS.filter((k) => list.some(([, b]) => kindOf(b) === k));
   if (LV.kind && !kindsPresent.includes(LV.kind)) { LV.kind = ''; LV.shelf = ''; LV.topic = ''; }
@@ -365,7 +365,7 @@ function openExternal(u) {
   const s = String(u || ''); if (!s.startsWith('https://')) return;
   File.web ? window.open(s, '_blank', 'noopener') : location.assign(s);
 }
-const discCtx = () => ({ setBack: (f) => { sheetBack = f; }, S, Cloud, h, sheet, closeSheet, toast, openLink, openExternal, lookupOn: lookupSetting, syncSoon, refreshLib: () => library(true), isBook, kindOf, categoryOf });
+const discCtx = () => ({ openBook, setBack: (f) => { sheetBack = f; }, S, Cloud, h, sheet, closeSheet, toast, openLink, openExternal, lookupOn: lookupSetting, syncSoon, refreshLib: () => library(true), isBook, kindOf, categoryOf });
 async function openDiscoverSheet(tab = 'foryou', q = '') {
   const D = await getDisc();
   D.openDiscover(discCtx(), tab, q);
@@ -416,6 +416,10 @@ function bookSheet(id) {
     grBtn,
     qBtn,
     b.web ? h('button', { class: 'btn q', style: wide, onclick: () => openExternal(b.web) }, 'Open the web page') : null,
+    isRealBook && !b.done ? (() => { const x = h('button', { class: 'btn q', style: wide, onclick: () => {
+      if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Tap again to mark it as read'; return; }
+      Cloud.noteRead(id, (e) => { e.d = Date.now(); e.t = b.title; e.k = 'b'; }); Object.assign(b, { done: true, pct: 1, posAt: Date.now() }); S.save('books', id, b); closeSheet(); library(true); toast('Marked as read');
+    } }, 'Mark as read'); return x; })() : null,
     b.done ? h('button', { class: 'btn q', style: wide, onclick: () => { Object.assign(b, { pos: { p: 1, o: 0 }, pct: 0, done: false, posAt: Date.now() }); S.save('books', id, b); closeSheet(); openBook(id); } }, 'Read again') : null,
     h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); backupSheet(id); } }, 'Earlier notes'), del);
   if (isRealBook && !rt0 && lookupSetting() && navigator.onLine !== false) {
