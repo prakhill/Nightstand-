@@ -45,6 +45,6 @@ export const S = {
   // the notes as they stood at each save, so an earlier state can be put back
   async backup(id, list) { const l = await get('files', 'baks:' + id) || [], z = l[l.length - 1]; if (z && JSON.stringify(z.list) === JSON.stringify(list)) return; l.push({ at: Date.now(), list }); await put('files', 'baks:' + id, l.slice(-KEEP)); },
   backups: async (id) => await get('files', 'baks:' + id) || [],
-  async forget(id) { for (const k of ['baks:', 'cover:', 'ocr:', '']) await drop('files', k + id); },
+  async forget(id) { for (const k of ['baks:', 'cover:', 'ocr:', 'mind:', '']) await drop('files', k + id); },
   async removeBook(id) { for (const m of this.marksOf(id)) await this.purge('marks', m.id); await this.remove0('books', id); await this.forget(id); },
 };

@@ -1,8 +1,6 @@
 // Reading insights for "Your reading": computed once per open, calm single-accent SVGs,
 // strict local calendar days (no +86400000 ms math), and honest "Counted since" gating.
 const SVG_NS = 'http://www.w3.org/2000/svg';
-export const STATS_SINCE = '2026-12-27';
-export const SINCE_LABEL = '27 Dec 2026';
 export const MIN_HONEST = 60;
 
 const MON_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -182,6 +180,8 @@ export function computeStats(ctx, now = new Date()) {
     sessN += Math.max(0, Number(x.n) || 0);
     sessM += Math.max(0, Number(x.m) || 0);
   }
+  let since = Infinity; for (const x of Object.values(Cloud.sess?.() || {})) if (x?.s > 0) since = Math.min(since, x.s); // the day the first device began to count
+  const sinceDt = since < Infinity ? new Date(since) : todayDt, sinceLabel = `${sinceDt.getDate()} ${MON_SHORT[sinceDt.getMonth()]} ${sinceDt.getFullYear()}`;
   let paceP = 0, paceM = 0;
   for (const x of Object.values(Cloud.pace?.() || {})) {
     if (!x || typeof x !== 'object') continue;
@@ -282,17 +282,17 @@ export function computeStats(ctx, now = new Date()) {
     sessN, sessM, avgSitting, paceP, paceM, pagesPerHour,
     all, past, counts: [count(false), count(true)],
     split, topics, finishedMonths, finKnownTotal, finNoDate,
-    currentBook, leftEst,
+    currentBook, leftEst, sinceLabel,
   };
 }
 
 function buildLead(d, span) {
   const parts = [];
-  if (d.hourTotal >= MIN_HONEST && d.bestHour >= 0 && d.total > 0 && d.bestDow >= 0) {
+  if (d.hourTotal >= MIN_HONEST && d.bestHour >= 0 && d.activeDays >= 5 && d.bestDow >= 0) {
     parts.push(`You read most at ${fmtHour(d.bestHour)}, mostly on ${DAY_FULL[d.bestDow]}s.`);
   } else if (d.hourTotal >= MIN_HONEST && d.bestHour >= 0) {
     parts.push(`You read most at ${fmtHour(d.bestHour)}.`);
-  } else if (d.total > 0 && d.bestDow >= 0) {
+  } else if (d.activeDays >= 5 && d.bestDow >= 0) {
     parts.push(`You read mostly on ${DAY_FULL[d.bestDow]}s.`);
   }
   if (d.bestWeek && d.bestWeek.m > 0) {
@@ -437,7 +437,7 @@ function weekDiffText(cur, prev, span) {
 export function renderStats(ctx, cached = null) {
   const { h, sheet, closeSheet, openBook, span, deviceRows, connected, only = '', showAll = false, more = false, setMore, reopen } = ctx;
   const d = cached || computeStats(ctx);
-  const redraw = (o = only, a = showAll, m = more) => { setMore?.(m); renderStats({ ...ctx, only: o, showAll: a, more: m }, d); };
+  const redraw = (o = only, a = showAll, m = more) => { setMore?.(m); const box = document.querySelector('#sheet'), top = box?.scrollTop || 0; renderStats({ ...ctx, only: o, showAll: a, more: m }, d); if (box) box.scrollTop = top; }; // stays where you were
 
   // Insight tiles strip (4 calm tiles)
   const kpi = (val, lbl, sub) => h('div', {}, h('b', {}, val), h('span', {}, lbl), h('small', { class: 'dim' }, sub));
@@ -464,7 +464,7 @@ export function renderStats(ctx, cached = null) {
     });
     hoursKids = [svg, note, h('p', { class: 'st-periods dim' }, `Morning ${pct(d.periods.morning)} · Afternoon ${pct(d.periods.afternoon)} · Evening ${pct(d.periods.evening)} · Night ${pct(d.periods.night)}`)];
   }
-  const hoursCard = card(h, '', 'When you read', `Counted since ${SINCE_LABEL}`, ...hoursKids);
+  const hoursCard = card(h, '', 'When you read', `Counted since ${d.sinceLabel}`, ...hoursKids);
 
   // Card: Day of the week (averages, not totals!)
   let dowKids;
@@ -537,9 +537,9 @@ export function renderStats(ctx, cached = null) {
     // Habits: average sitting, pages/hour, present book left
     const habitRow = (lbl, val, note) => h('div', { class: 'st-row' }, h('div', {}, h('span', {}, lbl), note ? h('small', { class: 'dim' }, note) : null), h('b', {}, val));
     const sitVal = d.sessM >= MIN_HONEST && d.sessN > 0 ? span(d.avgSitting) : '—';
-    const sitNote = d.sessM >= MIN_HONEST ? `${d.sessN} ${d.sessN === 1 ? 'sitting' : 'sittings'} · Counted since ${SINCE_LABEL}` : `Counted since ${SINCE_LABEL} · Read for an hour (${Math.round(d.sessM)} min so far)`;
+    const sitNote = d.sessM >= MIN_HONEST ? `${d.sessN} ${d.sessN === 1 ? 'sitting' : 'sittings'} · Counted since ${d.sinceLabel}` : `Counted since ${d.sinceLabel} · Read for an hour (${Math.round(d.sessM)} min so far)`;
     const paceVal = d.paceM >= MIN_HONEST && d.paceP > 0 ? `${Math.round(d.pagesPerHour)}/h` : '—';
-    const paceNote = d.paceM >= MIN_HONEST && d.paceP > 0 ? `${d.paceP} pages timed · Counted since ${SINCE_LABEL}` : `Counted since ${SINCE_LABEL} · Timed reading: ${Math.round(d.paceM)} min of 60`;
+    const paceNote = d.paceM >= MIN_HONEST && d.paceP > 0 ? `${d.paceP} pages timed · Counted since ${d.sinceLabel}` : `Counted since ${d.sinceLabel} · Timed reading: ${Math.round(d.paceM)} min of 60`;
     const curTitle = d.currentBook ? clip(d.currentBook.b.title || 'Current book', 34) : 'No book started';
     const curVal = d.currentBook ? (d.leftEst != null && d.leftEst >= 1 ? span(d.leftEst) : '—') : '—';
     const curNote = d.currentBook ? (d.leftEst != null && d.leftEst >= 1 ? `${d.currentBook.pct}% done · about ${span(d.leftEst)} left` : 'Read a little more to estimate the time left.') : 'Open a book to track time remaining.';

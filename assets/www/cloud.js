@@ -29,7 +29,7 @@ export const hours = () => ls('ns-hours', {});
 export function addHour(hr = new Date().getHours()) { const h = hours(), a = normHours(h[device]), i = ((hr | 0) % 24 + 24) % 24; a[i]++; h[device] = a; put('ns-hours', h); }
 const SESS_GAP = 15 * 60 * 1000;
 export const sess = () => ls('ns-sess', {});
-export function noteSess(now = Date.now()) { const s = sess(), cur = s[device] ||= { n: 0, m: 0 }, last = Number(ls('ns-sess-at', 0)) || 0; if (!last || now - last >= SESS_GAP || now < last) cur.n = (cur.n || 0) + 1; cur.m = (cur.m || 0) + 1; put('ns-sess', s); put('ns-sess-at', now); }
+export function noteSess(now = Date.now()) { const s = sess(), cur = s[device] ||= { n: 0, m: 0 }, last = Number(ls('ns-sess-at', 0)) || 0; if (!last || now - last >= SESS_GAP || now < last) cur.n = (cur.n || 0) + 1; cur.m = (cur.m || 0) + 1; cur.s ||= now; /* counting began */ put('ns-sess', s); put('ns-sess-at', now); }
 export const pace = () => ls('ns-pace', {});
 let lastTurn = null;
 export function noteTurn(id, now = Date.now()) {
@@ -121,7 +121,7 @@ async function merge(r, reading) {
   }
   if (r.days) { const d = days(); for (const [v, m] of Object.entries(r.days)) for (const [k, n] of Object.entries(m)) (d[v] ||= {})[k] = Math.max(d[v][k] || 0, n); put('ns-days', d); }
   if (r.hours) { const h = hours(); for (const [v, a] of Object.entries(r.hours)) if (Array.isArray(a)) { const cur = normHours(h[v]); for (let i = 0; i < 24; i++) cur[i] = Math.max(cur[i], Math.max(0, Number(a[i]) || 0)); h[v] = cur; } put('ns-hours', h); }
-  if (r.sess) { const s = sess(); for (const [v, x] of Object.entries(r.sess)) if (x && typeof x === 'object') { const cur = s[v] ||= { n: 0, m: 0 }; cur.n = Math.max(cur.n || 0, Number(x.n) || 0); cur.m = Math.max(cur.m || 0, Number(x.m) || 0); } put('ns-sess', s); }
+  if (r.sess) { const s = sess(); for (const [v, x] of Object.entries(r.sess)) if (x && typeof x === 'object') { const cur = s[v] ||= { n: 0, m: 0 }; cur.n = Math.max(cur.n || 0, Number(x.n) || 0); cur.m = Math.max(cur.m || 0, Number(x.m) || 0); if (Number(x.s) > 0) cur.s = Math.min(cur.s || Infinity, Number(x.s)); } put('ns-sess', s); }
   if (r.pace) { const p = pace(); for (const [v, x] of Object.entries(r.pace)) if (x && typeof x === 'object') { const cur = p[v] ||= { p: 0, m: 0 }; cur.p = Math.max(cur.p || 0, Number(x.p) || 0); cur.m = Math.max(cur.m || 0, Number(x.m) || 0); } put('ns-pace', p); }
   // R5: take the larger minutes per book instead of replacing a device's whole log; preserve kind/shelf/t/k deterministically across old/new versions
   if (r.read) {

@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -253,7 +253,7 @@ async stats() {
   const a = await device('A'), b = await device('B');
   await a.click('#libStats'); await a.waitForSelector('#sheet .tiles');
   const emptyT = await a.locator('#sheet').innerText();
-  check('stats with nothing read', emptyT.includes('Nothing here yet') && emptyT.includes('Counted since 27 Dec 2026') && emptyT.includes('Read for an hour'));
+  check('stats with nothing read', emptyT.includes('Nothing here yet') && /Counted since \d+ \w+ 20\d\d/.test(emptyT) && emptyT.includes('Read for an hour'));
   await a.evaluate(() => __back());
 
   // Core existing checks + rich data
@@ -960,6 +960,8 @@ look: async () => {
   const webBeforeUnd = webLog.length;
   await a.evaluate(() => window.__ns.understandSheet());
   await a.waitForSelector('#sheet h2:has-text("Understand this page")');
+  await a.waitForSelector('#sheet .ai-off-body q');
+  await a.waitForFunction(() => document.querySelector('#sheet')?.innerText.includes('EBITDA'));
   const undInfo = await a.evaluate(() => {
     const txt = document.querySelector('#sheet').innerText;
     const quotes = [...document.querySelectorAll('#sheet q')].map((q) => q.textContent);
@@ -1235,6 +1237,340 @@ async shelves() {
   await a.evaluate(() => __ns.sortOnline({ gapMs: 0, max: 1 }));
   const olGot = await a.evaluate(() => ({ shelf: __ns.S.books.get('ol1')?.shelf, topic: __ns.S.books.get('ol1')?.topic }));
   check('Open Library subjects fill shelf/topic when connection returns', olGot.shelf === 'Technology' && olGot.topic === 'Hardware and chips', JSON.stringify(olGot));
+},
+async explain() {
+  const aiCalls = [], sessCalls = [];
+  let aiMode = 'stream', authCount = 0, tokenCalls = [], lastBody = null, aiOffline = false;
+  let holdStream = null, streamGate = null;
+  const gdriveSrc = readFileSync(root + '/gdrive.js', 'utf8') + `
+export async function aiToken(fresh) {
+  window.__aiTokenCalls = (window.__aiTokenCalls || []);
+  window.__aiTokenCalls.push(!!fresh);
+  if (window.__aiTokenErr) throw { code: window.__aiTokenErr };
+  return fresh ? 'g-tok-fresh' : 'g-tok-1';
+}
+`;
+  const sseBuf = (chunks) => chunks;
+  const routeAi = async (c) => {
+    await c.route('**/gdrive.js', (r) => r.fulfill({ status: 200, contentType: 'text/javascript', body: gdriveSrc }));
+    await c.route('https://nightstand-ai.pages.dev/**', async (r) => {
+      const q = r.request(), u = new URL(q.url());
+      if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' } });
+      if (aiOffline) return r.abort('internetdisconnected');
+      const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+      if (u.pathname === '/api/session') {
+        sessCalls.push(q.headers()['authorization'] || '');
+        if (aiMode === '401-always') return r.fulfill({ status: 401, headers: cors, contentType: 'application/json', body: JSON.stringify({ err: 'auth' }) });
+        return r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: JSON.stringify({ s: 'sess-' + sessCalls.length }) });
+      }
+      if (u.pathname === '/api/explain') {
+        const body = JSON.parse(q.postData() || '{}');
+        lastBody = body;
+        aiCalls.push({ auth: q.headers()['authorization'] || '', body });
+        if (aiMode === '401-once') { aiMode = 'stream'; authCount++; return r.fulfill({ status: 401, headers: cors, contentType: 'application/json', body: JSON.stringify({ err: 'auth' }) }); }
+        if (aiMode === '401-always') return r.fulfill({ status: 401, headers: cors, contentType: 'application/json', body: JSON.stringify({ err: 'auth' }) });
+        if (aiMode === 'limit') return r.fulfill({ status: 429, headers: cors, contentType: 'application/json', body: JSON.stringify({ err: 'limit' }) });
+        if (aiMode === 'busy') return r.fulfill({ status: 429, headers: cors, contentType: 'application/json', body: JSON.stringify({ err: 'busy' }) });
+        if (aiMode === 'mid-busy') {
+          const b = 'data: {"t":"Partial start. "}\n\ndata: {"err":"busy"}\n\n';
+          return r.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: b });
+        }
+        if (aiMode === 'hostile') {
+          const b = [
+            'data: {"t":"## <img src=x onerror=\\"window.hacked=1\\">Heading\\n\\n"}\n\n',
+            'data: {"t":"Safe **<script>window.hacked=2</script>bold** and <img src=z onerror=window.hacked=3>\\n- list <b>item</b>\\n"}\n\n',
+            'data: {"done":true,"left":12}\n\n',
+          ].join('');
+          return r.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: b });
+        }
+        if (aiMode === 'slow') {
+          // Hold response open until test releases or client aborts
+          if (streamGate) await streamGate;
+          return r.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: 'data: {"t":"LATE WRONG ANSWER"}\n\ndata: {"done":true,"left":9}\n\n' });
+        }
+        // Default stream reply (plain English, or Hindi for mode=hindi)
+        const reply = body.mode === 'hindi'
+          ? '## सरल अर्थ\n\nनमस्ते — यह हिस्सा बताता है कि नकदी और मुनाफा अलग हैं।\n- **नकदी**: जो पैसा हाथ में है।'
+          : body.mode === 'simpler'
+            ? 'In short, cash is what you can spend today.'
+            : body.mode === 'ask'
+              ? `Answer to "${body.question}": Vikram is the harbour master introduced earlier.`
+              : '## Main idea\n\nCash and profit are **different things**. A business can look profitable while running out of money.\n\n- **Example**: unpaid bills count as sales, not cash.\n- Remember to check cash flow.';
+        const full = `data: {"t":${JSON.stringify(reply)}}\n\ndata: {"done":true,"left":37}\n\n`;
+        return r.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: full });
+      }
+      return r.fulfill({ status: 404, headers: cors, body: '' });
+    });
+  };
+
+  // Use a rich multi-chapter book helper (no contents/desc option too)
+  const makeBook = async (p, id, title, pages, opts = {}) => {
+    await p.evaluate(async ({ id, title, pages, opts }) => {
+      const S = window.__ns.S;
+      const body = pages.join('\f');
+      // Build EPUB-like Pages directly on R.x after storing a text book
+      await S.save('books', id, { title, author: opts.author || '', pages: pages.length, size: body.length, added: Date.now(), pct: 0, pos: { p: 1, o: 0 }, drive: { off: 'text' }, ...(opts.desc ? { desc: opts.desc } : {}) });
+      await S.putFile(id, new Blob([pages.join('\n\n')], { type: 'text/plain' }));
+    }, { id, title, pages, opts });
+  };
+
+  const a = await device('AI-phone', { width: 390, height: 800 });
+  await routeAi(a.context());
+  await a.reload(); await a.waitForFunction(() => window.__ns?.S.booted);
+  // Use a real in-browser fetch stream override to test exact UTF-8 byte splits and split JSON lines
+  await a.evaluate(() => {
+    window.__realFetch = window.fetch;
+    window.__splitStream = false;
+    window.fetch = async (url, init) => {
+      if (window.__splitStream && String(url).endsWith('/api/explain')) {
+        window.__splitBody = JSON.parse(init?.body || '{}');
+        const enc = new TextEncoder();
+        const part1 = 'data: {"t":"## सार\\n\\nनमस्ते ';
+        const hindiBytes = enc.encode('संसार'); // 3-byte UTF-8 Devanagari chars
+        const part2 = ' — यह **मुख्य** बात है।"}\n\ndata: {"do';
+        const part3 = 'ne":true,"left":36}\n\n';
+        const p1 = enc.encode(part1);
+        const mid = hindiBytes.slice(0, 2); // split RIGHT inside first 3-byte Hindi char 'स'
+        const rest = hindiBytes.slice(2);
+        const stream = new ReadableStream({
+          async start(ctl) {
+            ctl.enqueue(new Uint8Array([...p1, ...mid]));
+            await new Promise((r) => setTimeout(r, 25));
+            ctl.enqueue(new Uint8Array([...rest, ...enc.encode(part2)]));
+            await new Promise((r) => setTimeout(r, 25));
+            ctl.enqueue(enc.encode(part3));
+            ctl.close();
+          }
+        });
+        return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } });
+      }
+      return window.__realFetch(url, init);
+    };
+  });
+
+  // Open Lamp.epub and test first-use consent prompt
+  await open(a, 'Lamp.epub'); await shown(a);
+  await a.evaluate(() => window.__ns.understandSheet('The lamp keeper checked the northern lantern every night before dusk.'));
+  await a.waitForSelector('#sheet .ai-consent');
+  const consentTxt = await a.locator('#sheet .ai-consent').innerText();
+  check('first-use consent asks before sending', consentTxt.includes('Google’s Gemini. OK?') && aiCalls.length === 0 && sessCalls.length === 0, consentTxt);
+  check('offline fold opens before consent', await a.locator('#sheet .ai-fold').evaluate((d) => d.open));
+  await shot(a, 'explain-consent-390');
+  // Tap Not now -> remembers it and keeps offline open
+  await btn(a, 'Not now').click();
+  check('Not now is remembered', await a.evaluate(() => localStorage.getItem('ns-ai-ok') === '0'));
+  await a.evaluate(() => __back());
+  await a.evaluate(() => window.__ns.understandSheet('The lamp keeper checked the northern lantern every night before dusk.'));
+  await a.waitForSelector('#sheet .ai-fold');
+  check('declined consent does not ask again and sends nothing', (await a.locator('#sheet .ai-consent').isHidden()) && aiCalls.length === 0);
+  // Tap Use Gemini -> grants consent and streams explanation!
+  await btn(a, 'Use Gemini').click();
+  await a.waitForSelector('#sheet .ai-ans strong');
+  await a.waitForTimeout(120);
+  const ansTxt = await a.locator('#sheet .ai-ans').innerText();
+  check('normal explanation renders heading, paragraphs, list, bold', ansTxt.includes('Main idea') && ansTxt.includes('different things') && ansTxt.includes('Example'), ansTxt);
+  check('offline fold closes and Ask Gemini fallback hidden when answer exists',
+    !(await a.locator('#sheet .ai-fold').evaluate((d) => d.open)) && await a.locator('#sheet .ai-fb').isHidden());
+  check('disclaimer line shown', (await a.locator('#sheet .ai-disc').innerText()).includes('Explained by Gemini. The passage is sent to Google. It can be wrong.'));
+  await shot(a, 'explain-answer-390');
+
+  // Follow-ups: Simpler, In Hindi (with split UTF-8 + split JSON line!), Ask something — all send prev!
+  await btn(a, 'Simpler').click();
+  await a.waitForFunction(() => document.querySelectorAll('#sheet .ai-turn').length === 2);
+  await a.waitForTimeout(100);
+  check('Simpler sends prev from first answer', aiCalls.at(-1).body.mode === 'simpler' && aiCalls.at(-1).body.prev.includes('Cash and profit'));
+
+  await a.evaluate(() => { window.__splitStream = true; });
+  await btn(a, 'In Hindi').click();
+  await a.waitForFunction(() => document.querySelectorAll('#sheet .ai-turn').length === 3);
+  await a.waitForTimeout(180);
+  await a.evaluate(() => { window.__splitStream = false; });
+  const hiTxt = await a.locator('#sheet .ai-turn').nth(2).innerText();
+  const hiBody = await a.evaluate(() => window.__splitBody);
+  check('split UTF-8 Hindi char and split JSON line decode cleanly', hiTxt.includes('नमस्ते संसार') && hiTxt.includes('मुख्य') && hiBody?.mode === 'hindi' && !!hiBody?.prev, JSON.stringify({ hiTxt, mode: hiBody?.mode, hasPrev: !!hiBody?.prev }));
+
+  await a.fill('#sheet .ai-ask input', 'Who is Vikram?');
+  await btn(a, 'Send').click();
+  await a.waitForFunction(() => document.querySelectorAll('#sheet .ai-turn').length === 4);
+  await a.waitForTimeout(100);
+  const askBody = aiCalls.at(-1).body;
+  check('Ask something sends question and prev', askBody.mode === 'ask' && askBody.question === 'Who is Vikram?' && askBody.prev.includes('नमस्ते संसार'), JSON.stringify(askBody));
+
+  // Save as note works
+  await btn(a, 'Save as note').click();
+  check('Save as note stores explanation mark', await a.evaluate(() => [...__ns.S.marks.values()].some((m) => m.n.includes('Cash and profit'))));
+
+  // Cached answer opens instantly with NO network!
+  await a.evaluate(() => __back());
+  const callsBeforeCache = aiCalls.length;
+  aiOffline = true;
+  await a.evaluate(() => window.__ns.understandSheet('The lamp keeper checked the northern lantern every night before dusk.'));
+  await a.waitForSelector('#sheet .ai-ans strong');
+  check('saved answer opens instantly offline with zero network calls', aiCalls.length === callsBeforeCache && (await a.locator('#sheet .ai-ans').innerText()).includes('different things'));
+  aiOffline = false;
+  await a.evaluate(() => __back());
+
+  // 401 once -> refreshes session with fresh token once and succeeds
+  await a.evaluate(() => { localStorage.removeItem('ns-ai-sess'); window.__aiTokenCalls = []; });
+  aiMode = '401-once';
+  const sessBefore = sessCalls.length;
+  await a.evaluate(() => window.__ns.understandSheet('Fresh passage for single 401 retry test on page one.'));
+  await a.waitForSelector('#sheet .ai-ans strong');
+  await a.waitForTimeout(80);
+  const tokCalls = await a.evaluate(() => window.__aiTokenCalls);
+  check('401 once refreshes session with fresh token and succeeds', sessCalls.length === sessBefore + 2 && tokCalls[0] === false && tokCalls[1] === true && (await a.locator('#sheet .ai-ans').innerText()).includes('Main idea'), JSON.stringify({ s: sessCalls.length - sessBefore, tokCalls }));
+  await a.evaluate(() => __back());
+
+  // 401 twice -> stops, shows Connect Drive message + button, opens offline fold
+  aiMode = '401-always';
+  await a.evaluate(() => window.__ns.understandSheet('Passage for double 401 failure test in the reader.'));
+  await a.waitForSelector('#sheet .ai-msg:not([hidden])');
+  const authMsg = await a.locator('#sheet .ai-msg').innerText();
+  check('401 twice shows Connect Drive prompt and opens offline fold', authMsg.includes('Connect Google Drive once, so Gemini knows it is you.') && authMsg.includes('Connect Drive') && await a.locator('#sheet .ai-fold').evaluate((d) => d.open), authMsg);
+  await a.evaluate(() => __back());
+
+  // limit (429)
+  aiMode = 'limit';
+  await a.evaluate(() => window.__ns.understandSheet('Passage for daily limit reached message test.'));
+  await a.waitForSelector('#sheet .ai-msg:not([hidden])');
+  check('limit shows exact message and opens offline fold', (await a.locator('#sheet .ai-msg').innerText()).includes('Today’s free explanations are used up. They come back tomorrow.') && await a.locator('#sheet .ai-fold').evaluate((d) => d.open));
+  await a.evaluate(() => __back());
+
+  // busy (429) + Try again
+  aiMode = 'busy';
+  await a.evaluate(() => window.__ns.understandSheet('Passage for server busy 429 retry button test.'));
+  await a.waitForSelector('#sheet .ai-msg:not([hidden])');
+  check('busy shows exact message and Try again button', (await a.locator('#sheet .ai-msg').innerText()).includes('Gemini is busy. Try again in a minute.') && await btn(a, 'Try again').isVisible());
+  aiMode = 'stream';
+  await btn(a, 'Try again').click();
+  await a.waitForSelector('#sheet .ai-ans strong');
+  check('Try again retries and succeeds', (await a.locator('#sheet .ai-ans').innerText()).includes('Main idea'));
+  await a.evaluate(() => __back());
+
+  // mid-stream err: busy
+  aiMode = 'mid-busy';
+  await a.evaluate(() => window.__ns.understandSheet('Passage for mid-stream busy error test right here.'));
+  await a.waitForSelector('#sheet .ai-msg:not([hidden])');
+  check('mid-stream busy keeps partial text and shows busy message', (await a.locator('#sheet .ai-ans').innerText()).includes('Partial start') && (await a.locator('#sheet .ai-msg').innerText()).includes('Gemini is busy.'));
+  await a.evaluate(() => __back());
+
+  // offline
+  aiMode = 'stream';
+  await a.evaluate(() => { localStorage.removeItem('ns-ai-sess'); window.__aiTokenErr = 'offline'; });
+  await a.evaluate(() => window.__ns.understandSheet('Passage for offline fallback message test right now.'));
+  await a.waitForSelector('#sheet .ai-msg:not([hidden])');
+  check('offline shows exact message and opens offline fold + Ask Gemini', (await a.locator('#sheet .ai-msg').innerText()).includes('No internet, so here is what the app can do by itself.') && await a.locator('#sheet .ai-fold').evaluate((d) => d.open) && await a.locator('#sheet .ai-fb').isVisible());
+  await a.evaluate(() => { window.__aiTokenErr = null; __back(); });
+
+  // Closing in the middle stops request; late answer never writes into another sheet
+  let releaseSlow;
+  streamGate = new Promise((r) => { releaseSlow = r; });
+  aiMode = 'slow';
+  await a.evaluate(() => window.__ns.understandSheet('Passage that will be closed before Gemini replies.'));
+  await a.waitForSelector('#sheet .ai-wait:not([hidden])');
+  await a.evaluate(() => __back());
+  aiMode = 'stream';
+  await a.evaluate(() => window.__ns.understandSheet('Second sheet passage after closing the first one.'));
+  await a.waitForSelector('#sheet .ai-ans strong');
+  releaseSlow();
+  await a.waitForTimeout(150);
+  check('late answer from closed sheet never leaks into new sheet', !(await a.locator('#sheet').innerText()).includes('LATE WRONG ANSWER'));
+  streamGate = null;
+  await a.evaluate(() => __back());
+
+  // Hostile text stays literal text (no img/script executed, "## " stays text)
+  aiMode = 'hostile';
+  await a.evaluate(() => window.__ns.understandSheet('Passage testing hostile markup returned from server.'));
+  await a.waitForSelector('#sheet .ai-ans h4');
+  await a.waitForTimeout(80);
+  const safe = await a.evaluate(() => ({ hacked: window.hacked || 0, imgs: document.querySelectorAll('#sheet .ai-ans img').length, scripts: document.querySelectorAll('#sheet .ai-ans script').length, h: document.querySelector('#sheet .ai-ans h4')?.textContent || '', li: document.querySelector('#sheet .ai-ans li')?.textContent || '' }));
+  check('hostile HTML/JS in AI reply stays plain text', safe.hacked === 0 && safe.imgs === 0 && safe.scripts === 0 && safe.h.includes('<img src=x') && safe.li.includes('<b>item</b>'), JSON.stringify(safe));
+  await a.evaluate(() => __back());
+
+  // One-word selection: no wrong "picture" message, sends containing sentence
+  aiMode = 'stream';
+  await a.evaluate(() => window.__ns.understandSheet('ledger'));
+  await a.waitForSelector('#sheet .ai-ans strong');
+  check('one-word selection explains without picture error', !(await a.locator('#sheet').innerText()).includes('this page is a picture') && aiCalls.at(-1).body.question.includes('ledger'), JSON.stringify(aiCalls.at(-1).body));
+  await a.evaluate(() => __back());
+
+  // Scanned page cleaning (headers/page numbers dropped, line-end hyphens joined)
+  await open(a, 'Scan.pdf'); await shown(a);
+  await a.evaluate(() => {
+    __ns.R.x.setScan(1, [
+      { t: '12', x0: 250, x1: 270, y: 20, size: 9, g: 'F' },
+      { t: 'The harbour master kept a care-', x0: 50, x1: 400, y: 120, size: 12, g: 'F' },
+      { t: 'ful ledger of every ship entering.', x0: 50, x1: 400, y: 140, size: 12, g: 'F' },
+      { t: 'Page 12 of 50', x0: 220, x1: 310, y: 760, size: 9, g: 'F' },
+    ]);
+  });
+  await a.evaluate(() => window.__ns.understandSheet(''));
+  await a.waitForSelector('#sheet .ai-ans strong');
+  const scanSent = aiCalls.at(-1).body.text;
+  check('scanned page joins hyphenated word and strips page numbers', scanSent.includes('careful ledger') && !scanSent.includes('Page 12 of 50') && !/^12\b/.test(scanSent), scanSent);
+  await a.evaluate(() => __back());
+
+  // Book context tests: related earlier passage, no spoilers, after same-page only, 1000-page budget, no TOC/desc, size limits
+  await a.evaluate(() => {
+    const pages = [];
+    pages[1] = { t: 'Title Page\n\nThe Harbour Ledger\nBy A. Writer' };
+    pages[2] = { t: 'Copyright 2024. All rights reserved. ISBN 978-0-00-000000-0. Printed in India.' };
+    pages[3] = { t: 'Vikram Patel arrived in Cochin in 1998 carrying a brass sextant and an old shipping manifest. ' + 'Early story context continues here smoothly. '.repeat(6) };
+    pages[4] = { t: 'Ordinary chapter text about tides and monsoon schedules without mentioning that person. '.repeat(6) };
+    pages[5] = { t: 'Before sentence on the previous page ends cleanly right at the border. '.repeat(50) };
+    pages[6] = { t: 'Start of page six leading in. Vikram Patel opened the ledger again and smiled quietly. Same page trailing sentence after the selection. '.repeat(2) };
+    pages[7] = { t: 'SPOILER_LATER_PAGE Vikram Patel vanishes in the final storm.' };
+    const X = __ns.R.x;
+    const orig = { epub: X.epub, P: X.P, N: X.N, toc: X.toc, raw: X.raw?.bind(X), textOf: X.textOf?.bind(X), rawC: X.rawC, scans: X.scans };
+    window.__origX = orig;
+    const P = [null, ...Object.keys(pages).sort((x, y) => x - y).map((k) => [{ t: pages[k].t, o: 0 }])];
+    __ns.R.id = 'ctx-test-1';
+    __ns.S.books.set('ctx-test-1', { title: 'The Harbour Ledger', author: 'A. Writer', pages: 7, drive: { off: 'text' } });
+    __ns.R.N = 7;
+    __ns.R.toc = [{ t: 'Arrival', p: 1 }, { t: 'The Ledger', p: 5 }];
+    __ns.R.pos = { p: 6, o: 0 };
+    __ns.R.x = { epub: true, P, N: 7, toc: __ns.R.toc, raw: async (n) => ({ n, rows: [], text: P[n]?.[0]?.t || '' }) };
+  });
+  await a.evaluate(() => window.__ns.understandSheet('Vikram Patel opened the ledger again and smiled quietly.', { p: 6, o: 31, p2: 6, o2: 86 }));
+  await a.waitForSelector('#sheet .ai-ans strong');
+  const ctxBody = aiCalls.at(-1).body;
+  check('bookmind finds earlier intro passage in related', Array.isArray(ctxBody.related) && ctxBody.related.some((s) => s.startsWith('[page 3] ') && s.includes('Vikram Patel')), JSON.stringify(ctxBody.related));
+  check('bookmind never includes later page spoilers in related or after', !JSON.stringify(ctxBody).includes('SPOILER_LATER_PAGE'));
+  check('bookmind before crosses page border and where/toc/about set', ctxBody.where === 'page 6 of 7' && ctxBody.before.includes('previous page') && ctxBody.toc.includes('> The Ledger') && ctxBody.about.includes('Vikram Patel') && !ctxBody.about.includes('ISBN'), JSON.stringify({ where: ctxBody.where, toc: ctxBody.toc, about: ctxBody.about.slice(0, 80), bLen: ctxBody.before.length }));
+  check('bookmind size limits enforced',
+    ctxBody.text.length <= 6000 && ctxBody.before.length <= 3000 && (ctxBody.after || '').length <= 1500 &&
+    (ctxBody.about || '').length <= 1500 && (ctxBody.toc || '').length <= 1500 && (ctxBody.where || '').length <= 80 &&
+    (ctxBody.related || []).length <= 4 && (ctxBody.related || []).every((s) => s.length <= 700),
+    JSON.stringify({ b: ctxBody.before.length, a: (ctxBody.after || '').length, ab: (ctxBody.about || '').length, t: (ctxBody.toc || '').length, r: (ctxBody.related || []).map((x) => x.length) }));
+  await a.evaluate(() => __back());
+
+  // 1,000-page book without contents or description stays fast (<= 1.8 s incl. overhead) & capped
+  const bigRes = await a.evaluate(async () => {
+    const BM = await import('./bookmind.js');
+    const N = 1000;
+    const P = [null];
+    for (let i = 1; i <= N; i++) {
+      P.push([{ t: i === 12 ? 'Meera Iyer discovered the hidden canal chart beneath the brass clock.' : `Page ${i} discusses ordinary weather and river levels across the valley for many sentences. `.repeat(3), o: 0 }]);
+    }
+    const fakeR = { id: 'big-1000', N, toc: [], pos: { p: 900, o: 0 }, x: { epub: true, P, N, toc: [] } };
+    const t0 = performance.now();
+    const c = await BM.buildContext(fakeR, window.__ns.S, { selText: 'Meera Iyer studied the hidden canal chart once more.', curPage: 900 });
+    return { ms: Math.round(performance.now() - t0), related: c.related, aboutLen: c.about.length, toc: c.toc, where: c.where };
+  });
+  check('1000-page book without TOC/desc finishes fast and finds early page', bigRes.ms < 1800 && bigRes.related.some((s) => s.startsWith('[page 12] ')) && bigRes.toc === '' && bigRes.aboutLen > 80 && bigRes.where === 'page 900 of 1000', JSON.stringify(bigRes));
+
+  // Tablet screenshot at 800x1340
+  const tab = await device('AI-tab', { width: 800, height: 1340 });
+  await routeAi(tab.context());
+  await tab.reload(); await tab.waitForFunction(() => window.__ns?.S.booted);
+  await tab.evaluate(() => localStorage.setItem('ns-ai-ok', '1'));
+  await open(tab, 'Lamp.epub'); await shown(tab);
+  await tab.evaluate(() => window.__ns.understandSheet('The lamp keeper checked the northern lantern every night before dusk and kept a careful ledger of the oil.'));
+  await tab.waitForSelector('#sheet .ai-ans strong');
+  await tab.waitForTimeout(150);
+  await shot(tab, 'explain-answer-800');
+  const over800 = await tab.evaluate(() => document.querySelector('#sheet').scrollWidth > document.querySelector('#sheet').clientWidth + 1);
+  check('no horizontal overflow on 800x1340 explain sheet', !over800);
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });
