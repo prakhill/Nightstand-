@@ -31,7 +31,7 @@ const PAPERS = { paper: ['Paper', '#eceae4', '#1d1c1a'], white: ['White', '#fff'
 const stillScreen = () => root.dataset.paper === 'ink' || matchMedia('(prefers-reduced-motion:reduce)').matches;
 const smallScreen = Math.min(innerWidth, innerHeight) < 500;
 let P = { paper: matchMedia('(prefers-color-scheme:dark)').matches ? 'night' : 'paper', font: 'Literata', size: smallScreen ? 18 : 19, lh: 1.6, m: smallScreen ? 20 : 26, just: true, dim: 0, warm: 0, turn: 'paper', haptic: true };
-const hapticTick = () => { if (P.haptic && !stillScreen()) try { navigator.vibrate?.(8); } catch { /* fine */ } };
+const hapticTick = () => { if (R.id) Cloud.noteTurn(R.id); if (P.haptic && !stillScreen()) try { navigator.vibrate?.(8); } catch { /* fine */ } };
 try { P = { ...P, ...JSON.parse(localStorage.getItem('ns-display') || '{}') }; } catch { /* defaults */ }
 // The page colours belong to the page: in a book the chosen one, in the library the normal look (dark stays dark, so nothing glares at night)
 let tinted = '';
@@ -699,21 +699,14 @@ async function openLink(u, loggedHtml, loggedUrl) {
 window.__link = async (t) => { const { linkIn } = await getArt(); const u = linkIn(t); u ? openLink(u) : sheet('No link in that', h('p', {}, 'Nightstand can open a web page when you share its link. In your browser, use Share while the article is open.')); };
 /* what was read, and how much of it is left */
 const span = (m) => m < 1 ? '0 min' : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)} min` : ''}`;
+let _stats, statsReq = 0, statsMore = false;
 function statsSheet(only = '', showAll = false) {
-  const log = {}; for (const m of Object.values(Cloud.readLog())) for (const [id, x] of Object.entries(m)) { const o = log[id] ||= { m: 0 }; o.m += x.m || 0; if (x.d) Object.assign(o, { d: Math.max(o.d || 0, x.d), t: x.t, k: x.k }); }
-  const all = [...S.books].map(([id, b]) => ({ id, b, pct: pctOf(b), art: !!b.web, m: log[id]?.m || 0, fin: !!(b.done || log[id]?.d) })), past = Object.entries(log).filter(([id, x]) => x.d && !S.books.has(id)).map(([, x]) => x);
-  const sum = {}; for (const m of Object.values(Cloud.days())) for (const [k, n] of Object.entries(m)) sum[k] = (sum[k] || 0) + n; let week = 0, total = 0; for (const n of Object.values(sum)) total += n; for (let i = 0, d = new Date(); i < 7; i++, d.setDate(d.getDate() - 1)) week += sum[day(d)] || 0; const t = reading();
-  const count = (art) => { const l = all.filter((x) => x.art === art), gone = past.filter((x) => (x.k === 'a') === art).length; return [l.filter((x) => x.fin).length + gone, l.length + gone, l.filter((x) => !x.fin && x.pct > 0).length]; }, tile = (n, l, s) => h('div', {}, h('b', {}, n), h('span', {}, l), h('small', { class: 'dim' }, s)), c = [count(false), count(true)];
-  const row = ({ id, b, pct, art, m }) => { const bar = h('i', { class: 'anim' }); bar.style.width = pct + '%'; const rest = b.done ? 0 : Math.max(1, Math.round((1 - (b.pct || 0)) * (b.pages || 1))), left = !pct || b.done ? 0 : m >= 5 && b.pct >= .05 ? m * (1 - b.pct) / b.pct : art ? rest * 1.4 : 0;
-    return h('button', { class: 'it', onclick: () => { closeSheet(); openBook(id); } }, b.title, h('div', { class: 'bar' }, bar), h('small', {}, [`${pct}% read, ${100 - pct}% left`, rest ? `${rest} of ${b.pages} ${b.pages === 1 ? 'page' : 'pages'} left` : `${b.pages} ${b.pages === 1 ? 'page' : 'pages'}`, left >= 1 ? `about ${span(left)} to go` : '', m ? `read for ${span(m)}` : '', art ? b.site : ''].filter(Boolean).join(' · '))); };
-  const l = all.filter((x) => !only || x.art === (only === 'a')).sort((x, y) => (y.b.opened || y.b.added) - (x.b.opened || x.b.added)), lim = showAll ? 9999 : 40;
-  const part = (name, k) => k.length ? [h('div', { class: 'lab' }, `${name} (${k.length})`), h('div', { class: 'cols' }, ...k.slice(0, lim).map(row)), k.length > lim ? h('button', { class: 'chip', style: 'margin-top:10px', onclick: () => statsSheet(only, true) }, `Show all ${k.length}`) : null] : [], old = past.filter((x) => !only || x.k === only);
-  const { others, stateOf } = deviceRows(false);
-  const devLine = File.cloud.connected() || others.length ? h('p', { class: 'dim', style: 'margin:12px 0 0;font-size:14px' }, 'Devices: ', ['This device', ...others.map(([, d]) => `${d.name || d.model || 'Device'} (${stateOf(d)})`)].join(' · ')) : null;
-  sheet('Your reading', h('div', { class: 'tiles' }, tile(c[0][0], c[0][0] === 1 ? 'book finished' : 'books finished', `of ${c[0][1]}, ${c[0][2]} started`), tile(c[1][0], c[1][0] === 1 ? 'article finished' : 'articles finished', `of ${c[1][1]}, ${c[1][2]} started`), tile(span(t.today), 'today', t.row > 1 ? `${t.row} days in a row` : `${span(week)} in 7 days`), tile(span(total), 'in all', t.row > 1 ? `${span(week)} in 7 days` : 'since you started')),
-    devLine,
-    h('div', { class: 'seg', style: 'margin-top:16px' }, ...[['', 'All'], ['b', 'Books'], ['a', 'Articles']].map(([k, n]) => h('button', { class: k === only ? 'on' : '', onclick: () => statsSheet(k) }, n))),
-    ...part('Reading now', l.filter((x) => x.pct > 0 && x.pct < 100)), ...part('Finished', l.filter((x) => x.pct >= 100)), ...part('Not started', l.filter((x) => !x.pct)), old.length ? h('div', { class: 'lab' }, `Finished and removed (${old.length})`) : null, ...old.map((x) => h('div', { class: 'it' }, x.t || 'Book')), l.length || old.length ? null : h('p', { class: 'dim' }, only === 'a' ? 'No articles yet. In your browser, tap Share and choose Nightstand.' : 'Nothing here yet.')); $('#sheet').classList.add('full');
+  const req = ++statsReq;
+  (_stats ||= import('./stats.js')).then((M) => {
+    if (req !== statsReq) return;
+    M.renderStats({ S, Cloud, h, sheet, closeSheet, openBook, pctOf, span, day, kindOf, categoryOf, deviceRows, connected: File.cloud.connected(), only, showAll, more: statsMore, setMore: (v) => { statsMore = v; }, reopen: (o, a) => statsSheet(o, a) });
+    sheetKind = 'stats';
+  }).catch((e) => { console.warn(e); toast('Could not load reading stats'); });
 }
 window.__signedIn = (bad) => { if (bad) return sheet('Google Drive', h('p', {}, File.why({ code: bad })), bad === 'play' ? h('button', { class: 'btn', onclick: closeSheet }, 'OK') : h('button', { class: 'btn', onclick: () => connectSheet() }, 'Try again')); toast('Google Drive connected'); library(true); syncNow(true).then(pushAll); if (!R.id) browseSheet(); };
 /* syncing: the library file, notes waiting to be saved, and what changed in Drive meanwhile */
@@ -1810,7 +1803,7 @@ S.boot().then(() => {
   typeof requestIdleCallback === 'function' ? requestIdleCallback(warm, { timeout: 1500 }) : setTimeout(warm, 700);
 });
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
-setInterval(() => { if (R.id && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { Cloud.addMinute(day()); Cloud.noteRead(R.id, (e) => { e.m++; }); } }, 6e4);
+setInterval(() => { if (R.id && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { const b = S.books.get(R.id); Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(R.id, (e) => { e.m++; if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
 window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
 window.__turnDone = () => Tmod?.finishNow();
