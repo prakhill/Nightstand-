@@ -1,5 +1,6 @@
 // The library itself (books from Drive, your place, bookmarks, notes, shelves, reading days, devices) in one private file in your own Google Drive.
 // Every device merges that file with what it holds: for each thing the newest change wins, and a deletion counts as a change.
+import { joinItems, LISTS } from './more.js';
 import { S } from './store.js';
 import { cloud as G, isDrive } from './device.js';
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* not kept */ } };
@@ -71,7 +72,7 @@ export const ratings = () => ls('ns-ratings', {});
 export function setRating(bookId, data) { const r = ratings(); r[bookId] = { ...data, at: Date.now() }; put('ns-ratings', r); S.ontouch(); }
 export function moveRating(from, to) { const r = ratings(); if (!r[from]) return; if (!r[to] || (r[from].at || 0) > (r[to].at || 0)) r[to] = r[from]; delete r[from]; put('ns-ratings', r); }
 
-const KNOWN_TOP = new Set(['v', 'books', 'marks', 'gone', 'days', 'read', 'hours', 'sess', 'pace', 'devices', 'folders', 'colors', 'queue', 'learn', 'goal', 'wish', 'dismissed', 'ratings']);
+const KNOWN_TOP = new Set(['v', 'books', 'marks', 'gone', 'days', 'read', 'hours', 'sess', 'pace', 'devices', 'folders', 'colors', 'queue', 'learn', 'goal', 'wish', 'dismissed', 'ratings', 'lists']);
 const cleanLearn = (x) => {
   if (!x || typeof x !== 'object') return null;
   const done = x.done && typeof x.done === 'object' ? { ...x.done } : {}, ts = x.ts && typeof x.ts === 'object' ? { ...x.ts } : {}, pos = x.pos && typeof x.pos === 'object' ? { ...x.pos } : {};
@@ -106,6 +107,7 @@ function build(outNow) {
   const cl = S.marks.get('cfg-colors'); if (cl || known.colors) o.colors = cl ? { at: cl.updated || 0, map: cl.map || {} } : known.colors;
   const qu = S.marks.get('cfg-queue'); if (qu || known.queue) o.queue = qu ? { at: qu.updated || 0, list: qu.list || [] } : known.queue;
   const gl = S.marks.get('cfg-goal'); if (gl || known.goal) o.goal = gl && (gl.updated || 0) >= (known.goal?.at || 0) ? { at: gl.updated || 0, week: gl.week || 0, month: gl.month || 0, year: gl.year || 0 } : known.goal;
+  for (const n of LISTS) { const m = joinItems(known.lists?.[n], S.marks.get('cfg-' + n)?.items); if (Object.keys(m).length) (o.lists ||= {})[n] = m; }
   const ln = S.marks.get('cfg-learn'); if (ln || known.learn) { const m = mergeLearn(known.learn, ln); if (m) o.learn = m; }
   const mw = {}; for (const [id, x] of Object.entries({ ...(known.wish || {}), ...wish() })) if (x && !dead('wish/' + id, x.updated || 0)) { const a = known.wish?.[id], b = wish()[id]; mw[id] = a && b ? ((b.updated || 0) >= (a.updated || 0) ? b : a) : (b || a); }
   if (Object.keys(mw).length) o.wish = mw;
@@ -167,6 +169,7 @@ async function merge(r, reading) {
   const cl = S.marks.get('cfg-colors'); if (r.colors && r.colors.at > (cl?.updated || 0)) { await S.save0('marks', 'cfg-colors', { t: 'cfg', book: '-', map: r.colors.map || {}, updated: r.colors.at }, true); news++; }
   const qu = S.marks.get('cfg-queue'); if (r.queue && r.queue.at > (qu?.updated || 0)) { await S.save0('marks', 'cfg-queue', { t: 'cfg', book: '-', list: r.queue.list || [], updated: r.queue.at }, true); news++; }
   const gl = S.marks.get('cfg-goal'); if (r.goal && r.goal.at > (gl?.updated || 0)) { await S.save0('marks', 'cfg-goal', { t: 'cfg', book: '-', week: r.goal.week || 0, month: r.goal.month || 0, year: r.goal.year || 0, updated: r.goal.at }, true); news++; }
+  for (const n of LISTS) if (r.lists?.[n]) { const c = S.marks.get('cfg-' + n)?.items || {}, m = joinItems(c, r.lists[n]); if (same(m) !== same(c)) { await S.save0('marks', 'cfg-' + n, { t: 'cfg', book: '-', items: m }, true); news++; } (known.lists ||= {})[n] = joinItems(known.lists?.[n], r.lists[n]); }
   const ln = S.marks.get('cfg-learn'); if (r.learn) { const m = mergeLearn(ln, r.learn); if (m && (!ln || same(m) !== same(cleanLearn(ln)))) { await S.save0('marks', 'cfg-learn', { t: 'cfg', book: '-', ...m }, true); news++; } }
   if (r.devices) {
     const ds = devices(); known.devices ||= {};
@@ -223,7 +226,7 @@ export function sync(reading, changed, outNow = false) {
           const now = await G.shelf.find(); if (now.map((f) => f.md5Checksum).join() !== sum) continue; // another device wrote meanwhile: take that in first
           const w = await G.shelf.write(files[0]?.id, mine); for (const f of files.slice(1)) await G.shelf.drop(f.id); put('ns-shelf', w.sha);
         } else put('ns-shelf', sum);
-        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, learn: o.learn, goal: o.goal, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, ...(known.extra ? { extra: known.extra } : {}), text: mine };
+        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, learn: o.learn, goal: o.goal, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, lists: o.lists, ...(known.extra ? { extra: known.extra } : {}), text: mine };
         put('ns-devices', o.devices); await S.putFile('library', known); if (!again || outNow) break;
       }
       state.at = Date.now(); put('ns-synced', state.at); state.err = null; return true;

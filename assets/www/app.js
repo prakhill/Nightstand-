@@ -1,4 +1,5 @@
 import { S } from './store.js';
+import * as More from './more.js';
 import { Extractor, letterAt } from './extract.js';
 import * as File from './device.js';
 import { kind, openEpub, openText, notesIn, withNotes, booksIn } from './epub.js';
@@ -86,6 +87,10 @@ $('#sheet').addEventListener('pointercancel', shEnd);
 $('#back').onclick = () => { if (Date.now() - opened > 450) closeSheet(); }; // not the tap that opened it
 addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
+function lockSection() {
+  const st = window.Native?.lockState?.(); if (!st) return []; const lab = h('div', { class: 'lab' }, 'Fingerprint lock'); if (st === 'none') return [lab, h('p', { class: 'dim' }, 'Set a fingerprint or a screen lock on this device first.')];
+  const b = (on, l) => h('button', { class: 'chip' + ((Native.lockState() === 'on') === on ? ' on' : ''), onclick: async () => { if ((Native.lockState() === 'on') === on) return; const { ask2 } = await import('./android.js'); try { await ask2((cb) => Native.lockSet(cb, on)); toast(on ? 'Nightstand is locked when you leave it for a minute' : 'Lock is off'); } catch { /* not recognised: nothing changes */ } w.replaceChildren(b(true, 'On'), b(false, 'Off')); } }, l), w = h('div', { class: 'wrap' }); w.append(b(true, 'On'), b(false, 'Off')); return [lab, w];
+}
 function aaSheet() {
   const upd = (k, v, lay) => { P[k] = v; display(true); if (lay) relayout(); };
   const chips = (k, opts, lay = true) => h('div', { class: 'wrap' }, ...opts.map(([v, l, st]) => h('button', { class: 'chip' + (P[k] === v ? ' on' : ''), style: st || '', onclick: (e) => { [...e.target.parentNode.children].forEach((c) => c.classList.toggle('on', c === e.target)); upd(k, v, lay); } }, l)));
@@ -102,7 +107,7 @@ function aaSheet() {
     lab('Margins'), chips('m', [[16, 'Narrow'], [26, 'Normal'], [42, 'Wide']]),
     lab('Edges'), chips('just', [[true, 'Justified'], [false, 'Ragged right']]),
     lab('Page turn'), chips('turn', [['paper', 'Paper'], ['slide', 'Slide'], ['none', 'None']], false),
-    lab('Haptic tick on page turn'), chips('haptic', [[true, 'On'], [false, 'Off']], false));
+    lab('Haptic tick on page turn'), chips('haptic', [[true, 'On'], [false, 'Off']], false), ...lockSection());
 }
 
 /* ---------- PDF engine ---------- */
@@ -371,6 +376,11 @@ async function openDiscoverSheet(tab = 'foryou', q = '') {
   D.openDiscover(discCtx(), tab, q);
 }
 
+async function pinHome(id) {
+  let b64 = ''; try { const f = await S.getFile('cover:' + id); if (f) b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1] || ''); r.onerror = no; r.readAsDataURL(f); }); } catch { /* the plain colour */ }
+  if (!Native.pin(id, S.books.get(id).title, b64)) toast('This home screen does not take buttons from apps');
+}
+window.__goBook = (id) => { closeSheet(); window.__learn?.close(); if (R.id === id) return; if (!S.books.has(id)) return toast('That book is no longer in the library'); if (R.id) closeBook(); openBook(id); };
 function bookSheet(id) {
   const b = S.books.get(id), initKind = kindOf(b), t = h('input', { value: b.title, 'aria-label': 'Title' });
   const kindSel = b.web ? null : h('select', { 'aria-label': 'Kind' }, h('option', { value: 'book' }, 'Book'), h('option', { value: 'paper' }, 'Research paper'), h('option', { value: 'document' }, 'Document'));
@@ -416,6 +426,8 @@ function bookSheet(id) {
     grBtn,
     qBtn,
     b.web ? h('button', { class: 'btn q', style: wide, onclick: () => openExternal(b.web) }, 'Open the web page') : null,
+    b.web ? h('button', { class: 'btn q', style: wide, onclick: async (e) => { const x = e.target; x.disabled = true; x.textContent = 'Looking for the blog…'; try { x.textContent = 'Following ' + await More.follow(more, new URL(b.web).origin); More.checkFeeds(more, true); } catch { x.textContent = 'This site has no list of posts to follow'; } } }, 'Follow this writer') : null,
+    window.Native?.pin ? h('button', { class: 'btn q', style: wide, onclick: () => pinHome(id) }, 'Put on the home screen') : null,
     isRealBook && !b.done ? (() => { const x = h('button', { class: 'btn q', style: wide, onclick: () => {
       if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Tap again to mark it as read'; return; }
       Cloud.noteRead(id, (e) => { e.d = Date.now(); e.t = b.title; e.k = 'b'; }); Object.assign(b, { done: true, pct: 1, posAt: Date.now() }); S.save('books', id, b); closeSheet(); library(true); toast('Marked as read');
@@ -619,6 +631,7 @@ function fileSheet(at = null, q = '') {
     h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: async () => { const l = await File.pick(false).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); l.length === 1 ? openFile(l[0]) : importMany(l); } }, File.web ? 'This device' : 'This device or another app'),
     h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: pickFolder }, 'A whole folder'),
     File.web ? null : h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => linkSheet() }, 'An article or blog'),
+    File.web ? null : h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => More.feedSheet(more) }, 'Writers you follow'),
     fs.length ? box : null, fs.length ? h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip' + (at ? '' : ' on'), onclick: () => fileSheet() }, 'All'), ...fs.map((f) => h('button', { class: 'chip' + (at === f.uri ? ' on' : ''), onclick: () => fileSheet(f.uri) }, f.name))) : null, st, out,
     h('div', { class: 'wrap', style: 'margin-top:14px' }, at ? h('button', { class: 'chip', onclick: async () => { await setFolders(folders().filter((f) => f.uri !== at)); feed = []; look(true); fileSheet(); } }, 'Stop showing this folder') : null));
   (async () => { if (fs.length) st.textContent = 'Reading your folders…'; let bad = ''; for (const f of fs) { if (at && f.uri !== at) continue; try { all.push(...await File.list(f.uri)); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
@@ -1338,7 +1351,7 @@ function status() {
   if (!R.x) return; const f = frac(), c = chapter(); let l = `Page ${R.pos.p} of ${R.N}`;
   if (R.mode === 'book' && c && R.sec?.chars > 200) { const m = Math.max(1, Math.round((c.end - 1 - f * R.N) * R.sec.chars / 5.7 / 230)); if (m < 400) l = `${m} min left in chapter`; }
   $('#fl').textContent = l; $('#fr').textContent = Math.round(f * 100) + '%';
-  $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon(); pinned();
+  $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon(); pinned(); More.watchChapter(more);
 }
 $('#scrub').oninput = (e) => { $('#bl').textContent = `Page ${e.target.value} of ${R.N}`; }; $('#scrub').onchange = (e) => jump(+e.target.value);
 const later = { n: 0 }; // the way back after a jump, gone again after a few page turns
@@ -1593,9 +1606,12 @@ async function define(word, text, i, at) {
   const amt = scale(text, i, word.length), fin = term(word.trim()); if (!amt && !fin && !/\p{L}/u.test(word)) return;
   let res = null; try { res = await lookup(word, text.slice(0, i).match(/([\p{L}-]+)\s+$/u)?.[1], text.slice(i + word.length).match(/^\s+([\p{L}-]+)/u)?.[1]); } catch { /* files missing */ } if (run !== dRunW) return;
   const top = [amt && [h('b', {}, amt.said), h('p', {}, '= ' + amt.is)], fin && [h('b', {}, word.trim()), h('p', {}, fin)]].filter(Boolean).flat(); if (top.length) res = fin || !/\p{L}/u.test(word) || amt ? [] : res;
+  const co = lookupSetting() && !amt && !fin && More.maybeCompany(word), firm = co ? [h('button', { class: 'chip', style: 'margin:8px 0 2px;min-height:40px', onpointerdown: press, onmousedown: press, onclick: () => { clearSel(); hideDef(); More.companySheet(more, co); } }, 'Company: what it does, share price')] : [];
+  if (!top.length && res && !res.length && co && /\s/.test(w)) return showPopup(at, h('b', {}, co), ...firm);
   if (!top.length && res && !res.length && /\s/.test(w)) return hideDef(); // a few words together are seldom in a dictionary: nothing to say about them
   const say = top.length ? null : !res ? 'The dictionary could not load.' : !res.length ? 'No meaning found for this word.' : null;
-  showPopup(at, ...top, ...(say ? [h('b', {}, w), h('p', {}, say)] : res.slice(0, 2).flatMap(([head, parts]) => [h('b', {}, head), ...parts.slice(0, 2).map(([p, ...ss]) => h('div', {}, h('i', { class: 'dim' }, POS[p]), h('ol', {}, ...ss.slice(0, 2).map(([d]) => h('li', {}, d)))))])));
+  const means = fin || res?.[0]?.[1]?.[0]?.[1]?.[0], bk = R.id, pg = R.pos?.p, po = R.pos?.o || 0; if (means && bk && !/\s/.test(w)) setTimeout(() => { if (run === dRunW && R.id === bk) More.keepWord(fin ? word.trim() : res[0][0], String(means), More.sentence(text, i, word.length), bk, pg, po); }, 1200); // looked at, not just passed over
+  showPopup(at, ...top, ...(say ? [h('b', {}, w), h('p', {}, say), ...firm] : res.slice(0, 2).flatMap(([head, parts]) => [h('b', {}, head), ...parts.slice(0, 2).map(([p, ...ss]) => h('div', {}, h('i', { class: 'dim' }, POS[p]), h('ol', {}, ...ss.slice(0, 2).map(([d]) => h('li', {}, d)))))]).concat(firm)));
 }
 let pick = null; // text chosen on the original page: { raw, a, b }
 async function showPick() {
@@ -1718,12 +1734,14 @@ function colorNamesSheet(backTo) {
     ...Object.entries(COL).flatMap(([k, l]) => [h('div', { class: 'lab' }, l), inputs[k]]),
     h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: async () => { const map = {}; for (const k of Object.keys(COL)) { const v = inputs[k].value.trim(); if (v) map[k] = v; } await setColMap(map); closeSheet(); backTo?.(); } }, 'Save'));
 }
+// what the helpers in more.js need from here
+const more = { S, R, File, h, sheet: (...a) => sheet(...a), closeSheet: () => closeSheet(), toast: (t) => toast(t), library: (x) => library(x), syncSoon: () => syncSoon(), openFile: (f, q) => openFile(f, q), goTo: (id, p, o = 0) => { if (R.id === id) { $('#rd').classList.add('clean'); jump(p, o); } else { window.__learn?.close(); openBook(id, { p, o }); } }, goLesson: async (l) => { if (R.id) closeBook(); await openCourse(); __learn.openLesson(l); } };
 function notesSheet(q = '', tint = '', showAll = false) {
   const all = [...S.marks].filter(([, m]) => (m.t === 'hl' || m.t === 'note') && S.books.has(m.book) && (m.q || m.n) && (!tint || m.c === tint)), out = h('div'), box = h('input', { type: 'search', placeholder: 'Search every note and highlight', value: q, 'aria-label': 'Search every note and highlight', style: 'margin-top:12px', oninput: () => draw() });
   const item = ([, m]) => h('button', { class: 'it ' + (m.c || ''), onclick: () => { closeSheet(); openBook(m.book, m); } }, m.q ? h('q', {}, m.q.length > 240 ? m.q.slice(0, 240) + '…' : m.q) : null, m.n ? h('em', {}, m.n) : null, h('small', {}, `${S.books.get(m.book).title}, page ${m.p}`));
   const lim = showAll ? 300 : 40;
-  const draw = () => { const t = box.value.trim().toLowerCase(), l = all.filter(([, m]) => `${m.q || ''} ${m.n || ''} ${S.books.get(m.book).title}`.toLowerCase().includes(t)).sort((x, y) => (y[1].at || 0) - (x[1].at || 0)); out.replaceChildren(...(!t && all.length > 2 ? [h('div', { class: 'lab' }, 'One to remember today'), item(all.slice().sort((x, y) => (x[0] < y[0] ? -1 : 1))[[...day()].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7) % all.length]), h('div', { class: 'lab' }, 'Newest first')] : []), ...l.slice(0, lim).map(item), ...(l.length > lim && !showAll ? [h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => notesSheet(box.value, tint, true) }, `Show more of ${l.length}`)] : [])); if (!l.length) out.append(h('p', { class: 'dim' }, all.length ? 'Nothing found.' : 'Your highlights and notes from every book will be listed here.')); };
-  sheet('Notes', all.length ? box : null, all.length || tint ? h('div', { class: 'row', style: 'flex-wrap:wrap' }, dots(tint, (c) => notesSheet(box.value, c)), h('span', { class: 'grow' }), h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => reviewSheet(all.map(([id, m]) => ({ id, ...m }))) }, 'Review')) : null, out, h('div', { class: 'wrap', style: 'margin-top:14px' }, all.length ? h('button', { class: 'chip', onclick: () => Native.share('Nightstand notes', [...new Set(all.map(([, m]) => m.book))].map(notesText).join('\n\n')) }, 'Export all notes') : null, h('button', { class: 'chip', onclick: () => colorNamesSheet(() => notesSheet(box.value, tint)) }, 'Name colours'))); draw();
+  const draw = () => { const t = box.value.trim().toLowerCase(), l = all.filter(([, m]) => `${m.q || ''} ${m.n || ''} ${S.books.get(m.book).title}`.toLowerCase().includes(t)).sort((x, y) => (y[1].at || 0) - (x[1].at || 0)); out.replaceChildren(...(!t && all.length > 2 ? [h('div', { class: 'lab' }, 'One to remember today'), item(all.slice().sort((x, y) => (x[0] < y[0] ? -1 : 1))[[...day()].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7) % all.length]), h('div', { class: 'lab' }, 'Newest first')] : []), ...l.slice(0, lim).map(item), ...(l.length > lim && !showAll ? [h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => notesSheet(box.value, tint, true) }, `Show more of ${l.length}`)] : [])); const ls = tint ? [] : More.live('lesson').filter(([, v]) => (v.q + ' ' + v.t).toLowerCase().includes(t)).sort((x, y) => y[1].at - x[1].at).slice(0, lim); if (ls.length) out.append(h('div', { class: 'lab' }, 'From the course'), ...ls.map(([, v]) => h('button', { class: 'it ' + v.c, onclick: () => { closeSheet(); more.goLesson(v.l); } }, h('q', {}, v.q.slice(0, 240)), h('small', {}, v.t || 'Lesson')))); if (!l.length && !ls.length) out.append(h('p', { class: 'dim' }, all.length ? 'Nothing found.' : 'Your highlights and notes from every book will be listed here.')); };
+  sheet('Notes', h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => More.ideaSheet(more) }, 'One idea, all books'), h('button', { class: 'chip', onclick: () => More.wordSheet(more) }, 'Words you looked up')), all.length ? box : null, all.length || tint ? h('div', { class: 'row', style: 'flex-wrap:wrap' }, dots(tint, (c) => notesSheet(box.value, c)), h('span', { class: 'grow' }), h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => reviewSheet(all.map(([id, m]) => ({ id, ...m }))) }, 'Review')) : null, out, h('div', { class: 'wrap', style: 'margin-top:14px' }, all.length ? h('button', { class: 'chip', onclick: () => Native.share('Nightstand notes', [...new Set(all.map(([, m]) => m.book))].map(notesText).join('\n\n')) }, 'Export all notes') : null, h('button', { class: 'chip', onclick: () => colorNamesSheet(() => notesSheet(box.value, tint)) }, 'Name colours'))); draw();
 }
 
 /* colours as a filter, and one highlight at a time for revision (nothing is stored) */
@@ -1744,7 +1762,7 @@ function listSheet(tab) {
   else if (tab === 'bm') { const l = S.marksOf(R.id, 'bm'); body = l.length ? l.map((m) => h('button', { class: 'it', onclick: at(m.p, m.o) }, h('span', {}, m.q || 'Page ' + m.p), h('br'), h('small', {}, 'Page ' + m.p))) : none('Tap the bookmark icon to save a page here.'); }
   else {
     const l = S.marksOf(R.id).filter((m) => m.t === 'hl' || m.t === 'note' || (m.t === 'ink' && m.s?.length));
-    const pin = box('ns-pins') === R.pos.p, tint = tab2; extra = h('div', {}, l.some((m) => m.c) ? dots(tint, (c) => { tab2 = c; listSheet('notes'); }) : null, h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => { box('ns-pins', pin ? null : R.pos.p); R.from = null; pinned(); closeSheet(); } }, pin ? 'Unpin this page' : `Pin page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => reviewSheet(l.filter((m) => !tab2 || m.c === tab2)) }, 'Review') : null, h('button', { class: 'chip', onclick: () => { const id = S.id(); S.marks.set(id, { t: 'note', book: R.id, p: R.pos.p, o: R.pos.o, n: '', at: Date.now() }); noteSheet(id, true); } }, `Add note to page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => exportNotes() }, 'Export notes') : null, h('button', { class: 'chip', onclick: () => colorNamesSheet(() => listSheet('notes')) }, 'Name colours')));
+    const pin = box('ns-pins') === R.pos.p, tint = tab2; extra = h('div', {}, l.some((m) => m.c) ? dots(tint, (c) => { tab2 = c; listSheet('notes'); }) : null, h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => { box('ns-pins', pin ? null : R.pos.p); R.from = null; pinned(); closeSheet(); } }, pin ? 'Unpin this page' : `Pin page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => reviewSheet(l.filter((m) => !tab2 || m.c === tab2)) }, 'Review') : null, h('button', { class: 'chip', onclick: () => { const id = S.id(); S.marks.set(id, { t: 'note', book: R.id, p: R.pos.p, o: R.pos.o, n: '', at: Date.now() }); noteSheet(id, true); } }, `Add note to page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => exportNotes() }, 'Export notes') : null, l.length ? h('button', { class: 'chip', onclick: () => More.notesPdf(more, R.id, colMap()) }, 'Notes as a PDF') : null, h('button', { class: 'chip', onclick: () => More.summarySheet(more) }, 'Sum up this chapter'), h('button', { class: 'chip', onclick: () => colorNamesSheet(() => listSheet('notes')) }, 'Name colours')));
     body = l.length ? l.filter((m) => !tab2 || m.c === tab2).map((m) => h('div', { class: 'it ' + (m.c || '') }, h('button', { style: 'width:100%;text-align:left', onclick: m.t === 'ink' ? async () => { closeSheet(); R.pos = { p: m.p, o: 0 }; await setMode('page'); } : at(m.p, m.o) }, m.q ? h('q', {}, m.q.length > 260 ? m.q.slice(0, 260) + '…' : m.q) : null, m.n ? h('em', {}, m.n) : null, m.t === 'ink' ? 'Drawing' : null, h('small', {}, ' Page ' + m.p)), m.t !== 'ink' ? h('div', { class: 'row', style: 'gap:16px' }, h('button', { class: 'dim', style: 'min-height:44px;text-decoration:underline', onclick: () => noteSheet(m.id, true) }, 'Edit'), h('button', { class: 'dim', style: 'min-height:44px;text-decoration:underline', onclick: () => copy(citeText(m)) }, 'Cite')) : null)) : none('Press and hold a word in Book view, then pick a colour or tap Note.');
   }
   sheet('In this book', seg, extra, ...body);
@@ -1911,7 +1929,7 @@ orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e)
 
 /* start: paint instant snapshot on frame 1 before IndexedDB opens, then hydrate seamlessly */
 $('#libDiscover').append(icon('discover')); $('#libDiscover').onclick = () => openDiscoverSheet();
-$('#libLearn').onclick = () => import('./learn.js').then((m) => m.open({ S, File, Cloud, syncSoon, aaSheet, copy, getDisplay: () => ({ ...P }) }));
+const openCourse = () => import('./learn.js').then((m) => m.open({ toast, S, File, Cloud, syncSoon, aaSheet, copy, getDisplay: () => ({ ...P }) })); $('#libLearn').onclick = openCourse;
 $('#libAa').append(icon('aa')); $('#libAa').onclick = aaSheet; display(false);
 $('#libStats').append(icon('chart')); $('#libStats').onclick = () => statsSheet(); $('#libNotes').append(icon('quote')); $('#libNotes').onclick = () => notesSheet();
 if (File.web) { $('#empty p').textContent = 'PDF, EPUB and more, from your Google Drive or this device. Your highlights and notes are saved inside the file in Drive.'; navigator.storage?.persist?.().catch(() => {}); if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {}); }
@@ -1934,7 +1952,7 @@ S.boot().then(() => {
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { if ((R.id || window.__learnActive?.()) && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { const b = S.books.get(R.id), id = R.id || 'course'; Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(id, (e) => { e.m++; if (!R.id) { e.k = 'c'; e.t = 'Course'; e.shelf = 'Course'; } if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
-window.__ns = { brighten, R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
+window.__ns = { More, more, brighten, R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
 window.__turnDone = () => Tmod?.finishNow();
 window.__back = () => { if (!$('#sheet').hidden) { if (sheetBack) { const f = sheetBack; sheetBack = null; f(); } else closeSheet(); } else if (!$('#def').hidden) clearSel(); else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
@@ -1955,7 +1973,8 @@ function pushAll() {
 }
 setTimeout(pushAll, 4000); setTimeout(sortOld, 6000); setTimeout(() => { if (!document.hidden && !R.id) getCov().then((C) => C.startIdleCovers(covCtx())).catch(() => {}); }, 9000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000); setInterval(() => { if (!document.hidden && !R.id) { sortOnline(); brighten().catch(() => {}); } }, 25000);
 addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } });
-window.__resume = () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); } };
+setTimeout(() => More.checkFeeds(more), 9000);
+window.__resume = () => { if (!document.hidden) { setTimeout(() => More.checkFeeds(more), 4000); setTimeout(pushAll, 1500); syncNow(); } };
 window.__online = () => { setTimeout(pushAll, 1500); syncNow(); };
 window.__bgSync = () => { window.Native?.bgAck?.(); if (!File.cloud.connected() || navigator.onLine === false) return; syncNow(false, true); if ([...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); };
 window.__bgState = () => { if (!$('#sheet').hidden && (sheetKind === 'drive' || sheetKind === 'connect')) (sheetKind === 'drive' ? driveSheet : connectSheet)(); };

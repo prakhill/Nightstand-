@@ -1,5 +1,6 @@
 // Offline Course reader ("Learn": 280 lessons in 27 parts, interactive charts and payoff pictures).
 // Loaded lazily when the owner opens Course from the library header. Uses a shadow root so no CSS leaks either way.
+import { dropItem, lessonAt, live, markLesson, paintLesson, rangeOf, spotOf } from './more.js';
 
 const two = (n) => String(n).padStart(2, '0');
 const iso = (d) => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
@@ -84,7 +85,7 @@ button:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid
 .empty{color:var(--mute);padding:20px 0;text-align:center;font-size:15px}
 
 .sel-bar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(22px + var(--sb,0px));z-index:20;background:var(--card);border:1px solid var(--line);border-radius:24px;box-shadow:0 4px 18px #0004;display:flex;align-items:center;padding:4px 8px;gap:2px}
-.sel-bar[hidden]{display:none!important}
+.sel-bar[hidden]{display:none!important}.sel-bar{flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100vw - 20px)}.sel-bar .d{padding:0;width:42px}.sel-bar .d i{display:block;width:24px;height:24px;margin:auto;border-radius:50%;border:1px solid #0003}
 .sel-bar button{min-height:42px;padding:0 14px;font:700 14.5px/1 var(--sans);border-radius:20px;color:var(--ink)}
 .sel-bar button:active{background:var(--soft)}
 `;
@@ -284,10 +285,18 @@ function checkSel() {
       after: idx >= 0 ? full.slice(idx + text.length, idx + text.length + 500).trim() : '',
     },
   };
-  explainBtn.hidden = typeof window.__explain !== 'function';
+  explainBtn.hidden = typeof window.__explain !== 'function'; { const b = host.querySelector('.ln-body'), at = b && spotOf(b, sl.getRangeAt(0)); offBtn.hidden = !at || !lessonAt(b, lessonId, at).length; }
   selBar.hidden = false;
 }
 
+let offBtn;
+const paint = () => paintLesson(view === 'lesson' ? host?.querySelector('.ln-body') : null, lessonId);
+let tapAt = 0;
+function tapMark(e) { // a tap on marked words chooses them, so they can be changed or taken off
+  const b = host.querySelector('.ln-body'); if (view !== 'lesson' || !b || e.timeStamp === tapAt || !document.getSelection()?.isCollapsed || e.composedPath().some((x) => /^(BUTTON|INPUT|SUMMARY|LN-CHART|A)$/.test(x.tagName))) return; tapAt = e.timeStamp;
+  const c = document.caretRangeFromPoint?.(e.clientX, e.clientY); if (!c || !b.contains(c.startContainer)) return;
+  for (const [, v] of live('lesson')) if (v.l === lessonId) { const r = rangeOf(b, v); if (r && [...r.getClientRects()].some((q) => e.clientX >= q.left && e.clientX <= q.right && e.clientY >= q.top && e.clientY <= q.bottom)) { const s = document.getSelection(); s.removeAllRanges(); s.addRange(r); return checkSel(); } }
+}
 function clearCharts() {
   if (io) { io.disconnect(); io = null; }
   host?.querySelectorAll('ln-chart').forEach((c) => c.remove());
@@ -430,7 +439,12 @@ function ensureHost() {
     hideSel();
     if (d) ctx.copy?.(d.text);
   };
-  selBar.append(explainBtn, copyBtn);
+  const spot = () => { const s = document.getSelection(), b = host.querySelector('.ln-body'); return b && s?.rangeCount && !s.isCollapsed ? spotOf(b, s.getRangeAt(0)) : null; };
+  const add = (c, u) => { const at = spot(); if (!at) return ctx.toast?.('Choose words inside the lesson'); markLesson(host.querySelector('.ln-body'), lessonId, idMap.get(lessonId)?.title || '', at, c, u); document.getSelection()?.removeAllRanges(); hideSel(); paint(); };
+  const tool = (label, html, f, cls = '') => { const b = document.createElement('button'); b.className = cls; b.setAttribute('aria-label', label); b.innerHTML = html; b.onpointerdown = press; b.onmousedown = press; b.onclick = f; return b; };
+  offBtn = tool('Remove the mark', 'Remove', () => { const at = spot(), b = host.querySelector('.ln-body'); if (at) for (const [k] of lessonAt(b, lessonId, at)) dropItem('lesson', k); document.getSelection()?.removeAllRanges(); hideSel(); paint(); });
+  selBar.append(explainBtn, copyBtn, ...[['y', 'yellow', '#f0c41b'], ['b', 'blue', '#5a9be0'], ['g', 'green', '#5fb870'], ['r', 'red', '#e0604f']].map(([c, l, x]) => tool('Highlight ' + l, `<i style="background:${x}"></i>`, () => add(c), 'd')), tool('Underline', '<span style="text-decoration:underline 3px #d1382c;text-underline-offset:4px">U</span>', () => add('r', 1)), offBtn);
+  content.addEventListener('click', (e) => tapMark(e)); host.addEventListener('click', (e) => tapMark(e));
 
   shell.append(top, scroller, selBar);
   shadow.append(style, shell);
@@ -612,7 +626,7 @@ async function openLesson(id) {
   };
 
   const body = document.createElement('div');
-  body.innerHTML = partData[id] || '';
+  body.className = 'ln-body'; body.innerHTML = partData[id] || '';
   bindPayoffPictures(body);
 
   const nav = document.createElement('nav');
@@ -645,7 +659,7 @@ async function openLesson(id) {
 
   wrap.replaceChildren(...[topMeta, goToday, h1, idea, tick, body, nav, foot].filter(Boolean));
   applyTheme();
-  setupCharts(body);
+  setupCharts(body); paint();
 
   const frac = s.pos[id]?.[0] || 0;
   if (frac > 0.01) {
@@ -701,7 +715,7 @@ export function refresh() {
   if (!host || host.hidden || !course) return;
   if (view === 'home') { if (!query && scroller.scrollTop < 40) openHome(''); }
   else if (view === 'lesson' && lessonId) {
-    const it = idMap.get(lessonId), s = readState();
+    paint(); const it = idMap.get(lessonId), s = readState();
     const tick = host.querySelector('.ln-tick');
     if (tick && it) {
       const on = lessonId in s.done;

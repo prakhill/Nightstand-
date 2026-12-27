@@ -134,8 +134,57 @@ public class MainActivity extends Activity {
   /** Android is short of memory, or the app went to the background: let go of what can be made again, so Android does not close the book. */
   @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (ready && level >= 10) js("window.__trim&&__trim()"); }
   void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
-  @Override protected void onResume() { super.onResume(); hidden = false; hideBars(); if (root != null) root.post(this::hideBars); if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
+  @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); hideBars(); if (root != null) root.post(this::hideBars); if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
   @Override protected void onPause() { hidden = true; super.onPause(); }
+  @Override protected void onStop() { super.onStop(); if (!isChangingConfigurations() && cover == null) leftAt = android.os.SystemClock.elapsedRealtime(); }
+
+  /* the fingerprint lock: a plain sheet over the whole app until the owner of the device is recognised */
+  private android.widget.FrameLayout cover; private long leftAt = -1; private boolean asking; private String goBook;
+  private boolean lockOn() { return getPreferences(MODE_PRIVATE).getBoolean("lock", false); }
+  private boolean canLock() { return Build.VERSION.SDK_INT >= 30 && getSystemService(android.hardware.biometrics.BiometricManager.class).canAuthenticate(LOCK) == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS; }
+  private static final int LOCK = 0x000000FF | 0x00008000; // BIOMETRIC_WEAK or the screen lock of the device
+  void lockIfNeeded() {
+    if (!lockOn() || !canLock()) { uncover(); return; }
+    if (cover == null && leftAt >= 0 && android.os.SystemClock.elapsedRealtime() - leftAt < 60000) return; // back within a minute (a file chooser, another app)
+    if (cover == null) {
+      cover = new android.widget.FrameLayout(this); cover.setBackgroundColor(getPreferences(MODE_PRIVATE).getInt("bg", Color.parseColor("#eceae4"))); cover.setClickable(true);
+      Button b = new Button(this); b.setText("Unlock Nightstand"); b.setAllCaps(false); b.setOnClickListener(v -> { asking = false; lockIfNeeded(); });
+      cover.addView(b, new android.widget.FrameLayout.LayoutParams(-2, -2, Gravity.CENTER)); addContentView(cover, new ViewGroup.LayoutParams(-1, -1)); web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+    }
+    if (!asking) recognise("Unlock Nightstand", ok -> { if (ok) { leftAt = android.os.SystemClock.elapsedRealtime(); uncover(); } });
+  }
+  private void uncover() { if (cover != null) { ((ViewGroup) cover.getParent()).removeView(cover); cover = null; web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO); } }
+  interface Known { void done(boolean ok); }
+  @android.annotation.TargetApi(30) private void recognise(String title, Known f) {
+    asking = true;
+    new android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(title).setAllowedAuthenticators(LOCK).build().authenticate(new android.os.CancellationSignal(), getMainExecutor(), new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+      @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult r) { asking = false; f.done(true); }
+      @Override public void onAuthenticationError(int c, CharSequence m) { asking = false; f.done(false); }
+    });
+  }
+
+  /** All notes of a book as a PDF in Downloads: [[kind, text], ...]; Android's own text layout, so every script works. */
+  @android.annotation.TargetApi(29) private Uri notesPdf(String name, JSONArray l) throws Exception {
+    android.graphics.pdf.PdfDocument d = new android.graphics.pdf.PdfDocument(); int W = 595, H = 842, M = 56, n = 1; float y = M;
+    android.graphics.pdf.PdfDocument.Page pg = d.startPage(new android.graphics.pdf.PdfDocument.PageInfo.Builder(W, H, n).create());
+    for (int i = 0; i < l.length(); i++) {
+      String k = l.getJSONArray(i).getString(0), t = l.getJSONArray(i).getString(1); boolean head = k.equals("title"), q = k.startsWith("q"), dim = k.equals("page");
+      android.text.TextPaint p = new android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG); p.setTextSize(head ? 22 : dim ? 9.5f : 12); p.setColor(dim ? 0xff777777 : 0xff222222);
+      p.setTypeface(android.graphics.Typeface.create(q || head ? "serif" : "sans-serif", head ? android.graphics.Typeface.BOLD : 0));
+      int in = q ? 14 : 0; android.text.StaticLayout a = android.text.StaticLayout.Builder.obtain(t, 0, t.length(), p, W - 2 * M - in).setLineSpacing(0, 1.25f).build();
+      for (int r = 0; r < a.getLineCount(); r++) {
+        float h = a.getLineBottom(r) - a.getLineTop(r);
+        if (y + h > H - M) { d.finishPage(pg); pg = d.startPage(new android.graphics.pdf.PdfDocument.PageInfo.Builder(W, H, ++n).create()); y = M; }
+        android.graphics.Canvas c = pg.getCanvas();
+        if (q) { android.graphics.Paint b = new android.graphics.Paint(); b.setColor(k.equals("qy") ? 0xffe3b505 : k.equals("qg") ? 0xff4a9a5a : k.equals("qb") ? 0xff3f7fbf : k.equals("qr") ? 0xffd1382c : 0xffd0679d); c.drawRect(M, y, M + 3, y + h, b); }
+        c.save(); c.translate(M + in, y - a.getLineTop(r)); c.clipRect(0, a.getLineTop(r), W, a.getLineBottom(r)); a.draw(c); c.restore(); y += h;
+      }
+      y += dim ? 16 : head ? 14 : 5;
+    }
+    d.finishPage(pg); ContentValues v = new ContentValues(); v.put("_display_name", name + ".pdf"); v.put("mime_type", "application/pdf");
+    Uri u = getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, v); if (u == null) throw new IOException("no place");
+    try (OutputStream o = getContentResolver().openOutputStream(u)) { d.writeTo(o); } finally { d.close(); } return u;
+  }
   static void bgTick() { MainActivity a = active; if (a != null && !a.isDestroyed() && a.ready) a.js("window.__bgSync&&__bgSync()"); }
   static void notifyBgState() { MainActivity a = active; if (a != null && !a.isDestroyed() && a.ready) a.js("window.__bgState&&__bgState()"); }
   boolean notifOk() { return Build.VERSION.SDK_INT < 33 || checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == android.content.pm.PackageManager.PERMISSION_GRANTED; }
@@ -184,6 +233,7 @@ public class MainActivity extends Activity {
   }
   @Override protected void onNewIntent(Intent i) {
     super.onNewIntent(i); if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
+    String gb = i.getStringExtra("book"); if (gb != null) { goBook = gb; setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); return; }
     boolean any = false;
     // R3: SEND text/plain with an http(s) link wins over a preview picture attached in EXTRA_STREAM
     CharSequence txt = Intent.ACTION_SEND.equals(i.getAction()) ? i.getCharSequenceExtra(Intent.EXTRA_TEXT) : null;
@@ -207,6 +257,7 @@ public class MainActivity extends Activity {
   void connected(String token, String e) { note = e == null ? "" : e; sendViewed(); }
   void sendViewed() {
     if (!ready) return; if (note != null) { js("window.__signedIn(" + JSONObject.quote(note) + ")"); note = null; }
+    if (goBook != null) { js("window.__goBook(" + JSONObject.quote(goBook) + ")"); goBook = null; }
     if (link != null) { js("window.__link(" + JSONObject.quote(link) + ")"); link = null; }
     final List<Uri> l = new ArrayList<>(viewed); viewed.clear(); if (l.size() == 1) io.execute(() -> js("window.__view(" + meta(l.get(0)) + ")")); else if (!l.isEmpty()) io.execute(() -> { JSONArray a = new JSONArray(); for (Uri u : l) a.put(meta(u)); js("window.__many(" + a + ")"); });
   }
@@ -273,7 +324,7 @@ public class MainActivity extends Activity {
       for (java.net.InetAddress a : java.net.InetAddress.getAllByName(u.getHost())) if (blocked(a)) throw new IOException("not on the internet");
       java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
       try {
-        c.setInstanceFollowRedirects(false); c.setConnectTimeout(12000); c.setReadTimeout(15000); c.setRequestProperty("User-Agent", ua); c.setRequestProperty("Accept", "application/json,text/html,application/xhtml+xml,application/pdf,image/webp,image/png,image/jpeg,*/*;q=0.5"); c.setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag() + ",en;q=0.7");
+        c.setInstanceFollowRedirects(false); c.setConnectTimeout(12000); c.setReadTimeout(15000); c.setRequestProperty("User-Agent", u.getHost().endsWith("finance.yahoo.com") ? "Mozilla/5.0" : ua); c.setRequestProperty("Accept", "application/json,text/html,application/xhtml+xml,application/pdf,image/webp,image/png,image/jpeg,*/*;q=0.5"); c.setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag() + ",en;q=0.7");
         int code = c.getResponseCode(); String to = c.getHeaderField("Location"); if (code >= 300 && code < 400 && to != null) { u = new java.net.URL(u, to); continue; } if (code != 200) throw new FileNotFoundException("answer " + code);
         final File t = File.createTempFile("web", ".tmp", getCacheDir());
         try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(t)) {
@@ -354,6 +405,21 @@ public class MainActivity extends Activity {
   }
 
   class Bridge {
+    /** A button on the home screen with the cover of one book. */
+    @JavascriptInterface public boolean pin(String id, String title, String b64) {
+      android.content.pm.ShortcutManager m = getSystemService(android.content.pm.ShortcutManager.class); if (m == null || !m.isRequestPinShortcutSupported()) return false;
+      android.graphics.Bitmap out = android.graphics.Bitmap.createBitmap(324, 324, android.graphics.Bitmap.Config.ARGB_8888); android.graphics.Canvas c = new android.graphics.Canvas(out); c.drawColor(Color.parseColor("#2b3b4d"));
+      try { byte[] d = Base64.decode(b64, Base64.DEFAULT); android.graphics.Bitmap a = android.graphics.BitmapFactory.decodeByteArray(d, 0, d.length); float s = Math.min(150f / a.getWidth(), 212f / a.getHeight()), w = a.getWidth() * s, h = a.getHeight() * s; c.drawBitmap(a, null, new android.graphics.RectF(162 - w / 2, 162 - h / 2, 162 + w / 2, 162 + h / 2), new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)); } catch (RuntimeException e) { /* no cover: the plain colour */ }
+      Intent go = new Intent(MainActivity.this, MainActivity.class).setAction(Intent.ACTION_MAIN).putExtra("book", id);
+      String t = title.isEmpty() ? "Book" : title; return m.requestPinShortcut(new android.content.pm.ShortcutInfo.Builder(MainActivity.this, "book-" + id).setShortLabel(t.length() > 24 ? t.substring(0, 24) : t).setLongLabel(t).setIcon(android.graphics.drawable.Icon.createWithAdaptiveBitmap(out)).setIntent(go).build(), null);
+    }
+    @JavascriptInterface public void notesPdf(String cb, String name, String list) { io.execute(() -> { try {
+      if (Build.VERSION.SDK_INT < 29) { reply(cb, err("old")); return; }
+      Uri u = MainActivity.this.notesPdf(name, new JSONArray(list)); reply(cb, new JSONObject().put("uri", u.toString()));
+    } catch (Exception | OutOfMemoryError e) { reply(cb, err("pdf")); } }); }
+    @JavascriptInterface public void sharePdf(String uri) { runOnUiThread(() -> { Uri u = Uri.parse(uri); if (!"media".equals(u.getAuthority())) return; Intent i = new Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", u)); startActivity(Intent.createChooser(i, "Notes")); }); }
+    @JavascriptInterface public String lockState() { return !canLock() ? "none" : lockOn() ? "on" : "off"; }
+    @JavascriptInterface public void lockSet(String cb, boolean on) { runOnUiThread(() -> { if (!canLock()) { reply(cb, err("nolock")); return; } recognise(on ? "Turn on the lock" : "Turn off the lock", ok -> { if (ok) { getPreferences(MODE_PRIVATE).edit().putBoolean("lock", on).apply(); leftAt = android.os.SystemClock.elapsedRealtime(); } reply(cb, ok ? new JSONObject() : err("cancelled")); }); }); }
     @JavascriptInterface public void ready() { runOnUiThread(() -> { ready = true; sendInsets(); sendViewed(); if (folder != null) { js(folder); folder = null; } }); }
     @JavascriptInterface public String deviceInfo() {
       JSONObject o = new JSONObject();
