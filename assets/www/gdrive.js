@@ -30,7 +30,7 @@ export function renew() { if (app || !ready() || !linked() || connected() || nav
 let askApp = null; export const bridge = (f) => { askApp = f; }; // android.js hands over its way of asking the app
 async function key(fresh) { if (!app) { if (!connected()) throw { code: 'auth' }; return token.t; } if (fresh || !token || token.until < Date.now()) token = await askApp((c) => Native.token(c, !!fresh)); return token.t; }
 /** Silent drive.appdata token for the Explain server; never touches the normal Drive token or linked flag. */
-export async function aiToken() { if (!app) return key(); const r = await askApp((c) => Native.aiToken(c)); return r.t; }
+export async function aiToken() { if (!app) throw { code: 'unavailable' }; /* a browser holds the key to the whole Drive: that one never goes to our server */ const r = await askApp((c) => Native.aiToken(c)); return r.t; }
 const nap = (ms) => new Promise((r) => setTimeout(r, ms));
 async function call(url, opt = {}, tries = 0) {
   if (navigator.onLine === false) throw { code: 'offline' };

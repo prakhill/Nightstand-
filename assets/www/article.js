@@ -25,7 +25,7 @@ const NOISE = [
   '.login-modal', '.login-wall', '.login-overlay', '.login-box', '.login-prompt',
   '.signup-wall', '.signup-modal', '.signup-overlay', '.signup-box', '.signin-wall', '.signin-modal',
   '.modal-backdrop', '.modal-overlay', '.gate-overlay', '.regwall', '.metered-paywall', '.tp-modal', '.tp-backdrop', '.piano-offer',
-  '.subscriber-only', '.members-only', '.modal', '.dialog', '.overlay', '.popup', '.backdrop',
+  '.modal', '.dialog', '.overlay', '.popup', '.backdrop',
 ];
 const isFreeFalse = (v) => v === false || v === 0 || (typeof v === 'string' && /(?:^|\/)(false|no|0)$/i.test(v.trim()));
 const isHiddenStyle = (s) => /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0(?:\.0+)?(?:\s*!important)?\s*(?:;|$)|(?:-webkit-)?filter\s*:[^;]*blur\s*\(|max-height\s*:\s*0(?:px|em|rem|%)?(?:\s*!important)?\s*(?:;|$)|color\s*:\s*transparent)/i.test(s || '');
@@ -133,7 +133,7 @@ function cleanNoise(d, paid, loggedIn, paySelectors = []) {
     }
   }
   const bare = d.body.cloneNode(true); bare.querySelectorAll('script,style,noscript,template').forEach((x) => x.remove()); const totalWords = wcount(bare);
-  const sels = paid || loggedIn ? NOISE : [...NOISE, '.paywall'];
+  const sels = paid || loggedIn ? NOISE : [...NOISE, '.paywall', '.subscriber-only', '.members-only'];
   for (const sel of sels) {
     let nodes; try { nodes = [...d.querySelectorAll(sel)]; } catch { continue; }
     for (const el of nodes) {

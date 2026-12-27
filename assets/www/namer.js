@@ -252,10 +252,13 @@ export function guessCoverPdf(rowsPages) {
 
 // "Notes from Underground, White Nights, The Double" or "A / B": several stories in one title. If one of them is what the
 // file is already called, that one is the name; three names are never offered for a book known by one of them.
+const storyParts = (title) => String(title || '').split(/\s*(?:\/|;|,\s*(?:and\s+)?(?=[\p{Lu}\d])|\band\s+(?:other|selections)\b)\s*/u).map((s) => s.trim()).filter((s) => titleWords(s).length);
+const severalWorks = (title) => storyParts(title).filter((p) => titleWords(p).length > 1).length > 1;
 export function oneOf(title, ...called) {
-  const parts = String(title || '').split(/\s*(?:\/|;|,\s*(?:and\s+)?(?=[\p{Lu}\d])|\band\s+(?:other|selections)\b)\s*/u).map((s) => s.trim()).filter((s) => titleWords(s).length);
+  const parts = storyParts(title);
   if (parts.length < 2) return '';
-  for (const c of called) { const cw = titleWords(String(c || '').replace(/[_+]+/g, ' ')).join(' '); if (!cw) continue; if ((' ' + cw + ' ').includes(' ' + titleWords(title).join(' ') + ' ')) return ''; const hit = parts.find((p) => { const pw = titleWords(p).join(' '); return pw.split(' ').length > 1 && (' ' + cw + ' ').includes(' ' + pw + ' '); }); if (hit) return hit; }
+  const several = severalWorks(title);
+  for (const c of called) { const cw = titleWords(String(c || '').replace(/[_+]+/g, ' ')).join(' '); if (!cw) continue; if ((' ' + cw + ' ').includes(' ' + titleWords(title).join(' ') + ' ')) return ''; const hit = parts.find((p) => { const pw = titleWords(p).join(' '); return (pw.split(' ').length > 1 || (several && (cw === pw || cw.startsWith(pw + ' ')))) && (' ' + cw + ' ').includes(' ' + pw + ' '); }); if (hit) return hit; }
   return '';
 }
 
@@ -349,7 +352,7 @@ export async function findName(book, pdf, x) {
   const bestAuthor = hit?.author || localAuthor;
   // If we have no online match AND no solid metadata (and cover/head might be weak), only suggest if localTitle is clean
   if (!bestTitle) return null;
-  if (!hit && isCollection(bestTitle) && !isCollection(book.title)) return null; // a set of books is no name for one book
+  if (!hit && (isCollection(bestTitle) || severalWorks(bestTitle)) && !isCollection(book.title)) return null; // a set of books is no name for one book
   const label = formatLabel(bestTitle, bestAuthor);
   if (!label) return null;
   // Already right (same words + author, clean filename)? Suggest nothing.

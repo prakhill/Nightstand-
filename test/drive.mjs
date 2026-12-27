@@ -136,10 +136,7 @@ async web() { // articles, folders, zips
   const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = await import('node:fs'), { tmpdir } = await import('node:os'), dir = mkdtempSync(tmpdir() + '/ns-'); mkdirSync(dir + '/Sub/Deeper', { recursive: true }); writeFileSync(dir + '/A.pdf', v(5)); writeFileSync(dir + '/Sub/Deeper/B.pdf', v(6)); writeFileSync(dir + '/Sub/photo.jpg', 'x');
   const n1 = await a.evaluate(() => __ns.S.books.size); await a.click('#add'); const { readFileSync: rd } = await import('node:fs'); // handed over in the page, because Chrome without a screen on Linux never finishes choosing a folder
   await a.evaluate((l) => { const P = HTMLInputElement.prototype, was = P.click; P.click = function () { if (!this.webkitdirectory) return was.call(this); P.click = was; const fs = l.map(([path, b]) => { const f = new File([new Uint8Array(b)], path.split('/').pop()); Object.defineProperty(f, 'webkitRelativePath', { value: 'Mine/' + path }); return f; }); Object.defineProperty(this, 'files', { value: fs }); this.dispatchEvent(new Event('change')); }; }, ['A.pdf', 'Sub/Deeper/B.pdf', 'Sub/photo.jpg'].map((f) => [f, [...rd(dir + '/' + f)]])); await btn(a, 'A whole folder').click(); await btn(a, 'Import all').click(); await a.waitForFunction(() => /Import finished/.test(document.querySelector('#sheet').innerText), null, { timeout: 20000 }); check('a whole folder comes in, folders inside it too', await a.evaluate(() => __ns.S.books.size) === n1 + 2); rmSync(dir, { recursive: true });
-  // aiToken: returns the token on a connected web device, throws auth when disconnected
-  check('aiToken returns token when Drive is connected', (await a.evaluate(() => __ns.File.cloud.aiToken())) === 'x');
-  const off = await device('OFF', undefined, false);
-  check('aiToken throws auth when Drive is not connected', await off.evaluate(() => __ns.File.cloud.aiToken().then(() => 'ok', (e) => e?.code)) === 'auth');
+  check('a browser never hands out its key to the whole Drive', await a.evaluate(() => __ns.File.cloud.aiToken().then(() => 'given', (e) => e?.code)) === 'unavailable');
 },
 async articles() { // Substack overlays, unhiding public text, paid hard rules (all marking variants), siteLogin, ordinary prose
   const a = await device('A'); await a.evaluate(() => localStorage.setItem('ns-phone', 'no'));
@@ -745,6 +742,8 @@ async discover() { // Discover: search, papers, synced Read later, For you, rati
   // 4. Read later synced between A & B, library line, deletion tombstone, older-version safety, auto-remove on import
   await btn(a, 'Read later').click();
   await a.waitForTimeout(150);
+  await a.evaluate(() => __back());
+  check('Back in the details returns to the found books', await a.locator('#sheet .d-open', { hasText: 'The Intelligent Investor' }).count() > 0);
   await a.evaluate(() => __back());
   check('library shows Read later line when non-empty', !(await a.locator('#wishline').isHidden()) && (await a.locator('#wishline').innerText()).includes('The Intelligent Investor'));
   await sync(a); await sync(b);
@@ -1695,6 +1694,9 @@ async course() {
   await t.evaluate(() => { localStorage.setItem('ns-display', JSON.stringify({ ...JSON.parse(localStorage.getItem('ns-display') || '{}'), paper: 'sepia' })); document.documentElement.setAttribute('style', document.documentElement.getAttribute('style') + ' '); });
   await t.waitForTimeout(150);
   await shot(t, 'course-lesson-sepia-800');
+  await t.evaluate(async () => { const S = __ns.S; await S.save('books', 'side', { title: 'Side', pages: 1, size: 90, added: Date.now(), pct: 0, pos: { p: 1, o: 0 }, drive: { off: 'text' } }); await S.putFile('side', new Blob(['A short text about tides, long enough to be a page of a book.'], { type: 'text/plain' })); __ns.openBook('side'); });
+  await t.waitForTimeout(1200);
+  check('a book opened from outside is not hidden behind the course', await t.evaluate(() => document.querySelector('#learn').hidden && __ns.R.id === 'side'));
 },
 async explain() {
   const aiCalls = [], sessCalls = [];

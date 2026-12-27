@@ -62,7 +62,10 @@ export function cleanRows(raw, repeatKeys) {
 export function findSentence(pageText, needle) {
   const hay = cleanText(pageText), n = cleanText(needle);
   if (!hay || !n) return '';
-  const idx = hay.toLowerCase().indexOf(n.toLowerCase());
+  const low = hay.toLowerCase(), nl = n.toLowerCase(), letter = (c) => /[\p{L}\p{N}]/u.test(c || '');
+  let idx = low.indexOf(nl); // the word itself, not a piece of a longer one
+  while (idx >= 0 && (letter(low[idx - 1]) || letter(low[idx + nl.length]))) idx = low.indexOf(nl, idx + 1);
+  if (idx < 0) idx = low.indexOf(nl);
   if (idx < 0) return '';
   let a = idx;
   while (a > 0 && idx - a < 220) {

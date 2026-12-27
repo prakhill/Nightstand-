@@ -237,7 +237,7 @@ export function computeStats(ctx, now = new Date()) {
     if (S.books.has(id)) continue;
     if (x.d) past.push(x);
     const kd = x.kind || (x.k === 'a' ? 'article' : 'book');
-    if (x.d || x.m > 0) {
+    if (x.k !== 'c' && (x.d || x.m > 0)) { // the course is no book: it has its own bar under the topics
       const sp = split[kd] || split.book;
       sp.n++; sp.m += x.m || 0;
     }
@@ -454,7 +454,7 @@ function geminiCard(ctx, d) {
       v?.finish(); if (!r.text.trim()) throw { code: 'busy' }; btn.hidden = info.hidden = true; note.hidden = false; said = { text, t: r.text, A }; A.putCached(S, 'stats', '', d.todayKey, text, r.text, r.left);
     } catch (e) {
       if (ac.signal.aborted) return; v?.finish(); btn.disabled = false; btn.textContent = 'Try again';
-      info.textContent = { offline: 'No internet right now.', limit: 'Today\u2019s free questions to Gemini are used up. They come back tomorrow.', auth: 'Connect Google Drive once, so Gemini knows it is you.', play: 'Gemini needs Google Play services on this device.' }[e?.code] || 'Gemini is busy. Try again in a minute.';
+      info.textContent = { offline: 'No internet right now.', limit: 'Today\u2019s free questions to Gemini are used up. They come back tomorrow.', auth: 'Connect Google Drive once, so Gemini knows it is you.', play: 'Gemini needs Google Play services on this device.', unavailable: 'Gemini answers only in the Android app.' }[e?.code] || 'Gemini is busy. Try again in a minute.';
       if (e?.code === 'auth') { btn.textContent = 'Connect Drive'; btn.onclick = () => { closeSheet(); connectSheet(); }; }
     }
   };

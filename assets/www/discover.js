@@ -889,6 +889,7 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
         h('button', { class: saved ? 'btn q' : 'btn', style: 'width:100%;margin-top:12px', onclick: () => toggleWish(it) }, saved ? 'Remove from Read later' : 'Read later'),
         saved ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: async () => { await Cloud.removeWish(it.id); toast('Marked as owned'); ctx.refreshLib?.(); ctx.syncSoon?.(); detail = null; render(); } }, 'I have it') : null,
         freeBtn, grBtn);
+      ctx.setBack?.(() => { detail = null; render(); });
       document.querySelector('#sheet').classList.add('full');
       return;
     }

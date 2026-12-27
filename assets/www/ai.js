@@ -93,7 +93,7 @@ async function googleToken(fresh = false) {
     return t;
   } catch (e) {
     const code = e?.code;
-    if (code === 'offline' || code === 'auth' || code === 'play') throw { code };
+    if (code === 'offline' || code === 'auth' || code === 'play' || code === 'unavailable') throw { code };
     throw { code: 'offline' };
   }
 }

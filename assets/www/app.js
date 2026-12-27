@@ -51,7 +51,7 @@ window.__insets = (t, r, b, l) => {
 };
 
 /* ---------- sheets ---------- */
-let onClose = null, sheetKind = '';
+let onClose = null, sheetKind = '', sheetBack = null; // sheetBack: one step back inside a sheet
 let opened = 0;
 function sheet(title, ...kids) {
   closeSheet(); opened = Date.now();
@@ -62,7 +62,7 @@ function sheet(title, ...kids) {
 }
 // Android keeps the button positions it read while the sheet was sliding up; a change nobody sees makes it read them again (screen readers point at the right button)
 $('#sheet').addEventListener('animationend', (e) => { const s = e.currentTarget; if (e.target === s) s.style.outline = s.style.outline ? '' : '0 solid transparent'; });
-function closeSheet() { const f = onClose; onClose = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; $('#lib').inert = false; sh.classList.remove('full'); f?.(); }
+function closeSheet() { const f = onClose; onClose = null; sheetBack = null; sheetKind = ''; const sh = $('#sheet'); sh.style.transform = ''; sh.hidden = $('#back').hidden = true; $('#lib').inert = false; sh.classList.remove('full'); f?.(); }
 // Pull down to close bottom sheet
 let shDrag = null;
 $('#sheet').addEventListener('pointerdown', (e) => {
@@ -365,7 +365,7 @@ function openExternal(u) {
   const s = String(u || ''); if (!s.startsWith('https://')) return;
   File.web ? window.open(s, '_blank', 'noopener') : location.assign(s);
 }
-const discCtx = () => ({ S, Cloud, h, sheet, closeSheet, toast, openLink, openExternal, lookupOn: lookupSetting, syncSoon, refreshLib: () => library(true), isBook, kindOf, categoryOf });
+const discCtx = () => ({ setBack: (f) => { sheetBack = f; }, S, Cloud, h, sheet, closeSheet, toast, openLink, openExternal, lookupOn: lookupSetting, syncSoon, refreshLib: () => library(true), isBook, kindOf, categoryOf });
 async function openDiscoverSheet(tab = 'foryou', q = '') {
   const D = await getDisc();
   D.openDiscover(discCtx(), tab, q);
@@ -672,6 +672,7 @@ window.__many = (l) => importMany(l.filter((f) => !f.gone));
 async function linkSheet(v = '') { const { linkIn } = await getArt(); const i = h('input', { type: 'url', placeholder: 'https://', value: v, 'aria-label': 'Link', autocapitalize: 'off', autocomplete: 'off', onkeydown: (e) => { if (e.key === 'Enter') go(); } }), go = () => { const u = linkIn(i.value); if (!u) return toast('That is not a link'); openLink(u); }; sheet('An article or blog', h('p', { class: 'dim' }, 'Paste its link. Or, while reading it in your browser, tap Share and choose Nightstand.'), i, h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: go }, 'Open'), window.Native?.siteSignOut ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { Native.siteSignOut(); toast('Signed out of all sites'); } }, 'Sign out of all sites') : null); i.focus(); }
 let linkRun = 0;
 async function openLink(u, loggedHtml, loggedUrl) {
+  window.__learn?.close();
   if (importing) { pendingLinks.push(u); return toast('Article queued until import finishes'); }
   const { article, articleFromHtml } = await getArt();
   const have = (x) => { const l = [...S.books].filter(([, b]) => b.web === x); return (l.find(([, b]) => !b.part) || l[0])?.[0]; }, reopen = async (id) => { await openBook(id); if (S.books.get(id)?.part) offerSignIn('Free part only.'); };
@@ -1056,6 +1057,7 @@ function morphBook(fromEl, opening) { // cover leads open on its spine, then the
 }
 
 async function openBook(id, at, silentSnap, fromEl) {
+  window.__learn?.close();
   if (R.id) return; if (swap.has(id)) { for (let i = 0; swap.has(id) && i < 300; i++) await sleep(50); return openBook(S.books.has(id) ? id : moved()[id], at); } // on its way into Drive this very moment
   const b = S.books.get(id); if (!b) { if (bookSnapShown === id) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); } return; }
   if (fromEl) morphBook(fromEl, true);
@@ -1819,7 +1821,7 @@ setInterval(() => { if ((R.id || window.__learnActive?.()) && !document.hidden &
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
 window.__ns = { R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
 window.__turnDone = () => Tmod?.finishNow();
-window.__back = () => { if (!$('#sheet').hidden) closeSheet(); else if (!$('#def').hidden) clearSel(); else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
+window.__back = () => { if (!$('#sheet').hidden) { if (sheetBack) { const f = sheetBack; sheetBack = null; f(); } else closeSheet(); } else if (!$('#def').hidden) clearSel(); else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushJob = null, pushAgain = false;
 addEventListener('offline', () => { if (!R.id) syncBar(); }); addEventListener('online', () => { if (!R.id) syncBar(); syncNow(); setTimeout(pushAll, 1500); });
