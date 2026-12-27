@@ -746,7 +746,8 @@ async function refresh(id, uri, quick) {
   const m0 = await File.info(uri), r = await File.read(uri), b = S.books.get(id); if (b && File.isDrive(uri)) { if (!m0.write && !b.drive.off) b.drive.off = 'readonly'; else if (m0.write && b.drive.off === 'readonly') { delete b.drive.off; if (S.marksOf(id).length) b.chg = Date.now(); } } if (b && b.drive.sha === r.sha && await S.getFile(id)) { if (b.drive.mod !== m0.mod) { b.drive.mod = m0.mod; await S.save0('books', id, b, true); } return null; }
   const kd = await kind(r.blob); let s; try { s = kd === 'pdf' ? await (await getAnn()).strip(r.blob) : { blob: r.blob, marks: kd === 'epub' ? await notesIn(r.blob) : null }; } catch { s = { blob: r.blob, marks: null }; }
   if (R.id === id && R.x) return null; // being read right now: taken in at the next opening
-  if (b && await S.getFile(id)) try { (await openPdf(s.blob, true)).destroy?.(); } catch (e) { if (e?.code !== 'password') throw { code: 'read' }; } // a damaged or cut-off file never takes the place of the good copy
+  const good = b && await S.getFile(id), ends = async (z) => (await z.slice(Math.max(0, z.size - 2048)).text()).includes('%%EOF');
+  if (good) try { (await openPdf(s.blob, true)).destroy?.(); if (kd === 'pdf' && !await ends(r.blob) && await ends(good)) throw { code: 'cut' }; } catch (e) { if (e?.code !== 'password') throw { code: 'read' }; } // a damaged or cut-off file never takes the place of the good copy
   await S.putFile(id, s.blob);
   if (s.marks) {
     const inside = new Map(s.marks.list.map(({ id: k, ...m }) => [k.replace('@', id), { ...m, book: id }])), since = b?.drive.saved || 0;
@@ -1920,6 +1921,7 @@ if (bootWas) mem('ns-open', '');
 if (bootWas && bootLast) paintBookSnap(bootLast); else paintLibSnap();
 S.onbooks = () => { if (!R.id && !bootWas) library(true); };
 S.boot().then(() => {
+  if (S.lost) setTimeout(() => sheet('Your books could not be loaded', h('p', {}, 'This device did not let Nightstand open its storage. Nothing was deleted.'), h('p', { class: 'dim' }, 'Close Nightstand completely and open it again. If the device is nearly full, make some room first.')), 400);
   if (File.web && File.cloud.renew()) return;
   if (location.hash) history.replaceState(null, '', location.pathname); Native.ready(); syncNow();
   if (pendingOpen && S.books.has(pendingOpen) && !R.id) { const id = pendingOpen; pendingOpen = null; openBook(id); }

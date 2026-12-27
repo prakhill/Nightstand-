@@ -404,13 +404,26 @@ public class MainActivity extends Activity {
         File f = parts.remove(key); Uri u = Uri.parse(uri); if (f == null || !"content".equals(u.getScheme())) { if (f != null) f.delete(); reply(cb, err("read")); return; }
         synchronized (FILE) { try {
           byte[] head = new byte[2]; try (InputStream in = new FileInputStream(f)) { in.read(head); } if (f.length() < 100 || !((head[0] == '%' && head[1] == 'P') || (head[0] == 'P' && head[1] == 'K'))) throw new IOException("bad output");
-          File dir = new File(getFilesDir(), "previous"); dir.mkdirs(); File bak = new File(dir, hex(MessageDigest.getInstance("SHA-256").digest(uri.getBytes("UTF-8"))).substring(0, 24) + ".pdf"), tmp = new File(dir, "now.tmp");
-          if (!MainActivity.copy(open(u), new FileOutputStream(tmp)).equals(known)) { tmp.delete(); reply(cb, err("changed")); return; }
-          if (!tmp.renameTo(bak)) throw new IOException("no room for a safety copy"); String sum;
-          try { sum = put(u, f); } catch (Exception e) { try { put(u, bak); } catch (Exception g) { /* the old bytes stay in previous/ */ } throw e; }
+          File dir = new File(getFilesDir(), "previous"); dir.mkdirs(); File bak = new File(dir, hex(MessageDigest.getInstance("SHA-256").digest(uri.getBytes("UTF-8"))).substring(0, 24) + ".pdf"), tmp = new File(dir, "now.tmp"), half = new File(dir, bak.getName() + ".half"); // half: there while a write is under way
+          // stopped in the middle of the last write (battery empty, app closed): what is there now is our own cut-off file, which may be replaced
+          boolean cut = half.exists() && bak.length() > 100 && !whole(u);
+          if (!cut) {
+            if (!MainActivity.copy(open(u), new FileOutputStream(tmp)).equals(known)) { tmp.delete(); reply(cb, err("changed")); return; }
+            if (!tmp.renameTo(bak)) throw new IOException("no room for a safety copy");
+          }
+          String sum; half.createNewFile();
+          try { sum = put(u, f); half.delete(); } catch (Exception e) { try { put(u, bak); half.delete(); } catch (Exception g) { /* the old bytes stay in previous/ */ } throw e; }
           JSONObject m = meta(u); m.put("sha", sum); reply(cb, m);
         } catch (SecurityException e) { reply(cb, err("readonly")); } catch (Exception | OutOfMemoryError e) { reply(cb, err(String.valueOf(e.getMessage()))); } finally { if (f != null) f.delete(); } }
       });
+    }
+    /** Is the PDF or EPUB there to its last byte? */
+    boolean whole(Uri u) {
+      try (InputStream in = open(u)) {
+        byte[] b = new byte[65536]; StringBuilder t = new StringBuilder(); int n;
+        while ((n = in.read(b)) > 0) { t.append(new String(b, 0, n, "ISO-8859-1")); if (t.length() > 140000) t.delete(0, t.length() - 70000); }
+        return t.indexOf("%%EOF", Math.max(0, t.length() - 2048)) >= 0 || t.lastIndexOf("PK\005\006") >= 0;
+      } catch (Exception e) { return false; }
     }
     String put(Uri u, File a) throws IOException { // cloud apps differ in which "replace everything" mode they accept
       try { return put(u, a, "wt"); } catch (SecurityException e) { throw e; } catch (Exception e) { return put(u, a, "rwt"); }
