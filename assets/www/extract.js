@@ -74,8 +74,8 @@ export class Extractor {
     }
     for (const r of out) {
       r.segs.sort((a, b) => a.x0 - b.x0); r.t = ''; r.map = [];
-      for (const s of r.segs) { if (r.t) r.t += ' '; for (const [i, l, x, w] of s.map) r.map.push([r.t.length + i, l, x, w]); r.t += s.t; }
-      const lead = r.t.length - r.t.trimStart().length; if (lead) { r.t = r.t.slice(lead); r.map.forEach((m) => m[0] -= lead); }
+      for (const s of r.segs) { if (r.t) r.t += ' '; s.at = r.t.length; for (const [i, l, x, w] of s.map) r.map.push([r.t.length + i, l, x, w]); r.t += s.t; }
+      const lead = r.t.length - r.t.trimStart().length; if (lead) { r.t = r.t.slice(lead); r.map.forEach((m) => m[0] -= lead); r.segs.forEach((s) => s.at -= lead); }
       r.t = r.t.trimEnd();
       const b = r.segs.reduce((a, s) => s.t.length > a.t.length ? s : a); r.size = b.size; r.font = b.font;
       r.x0 = r.segs[0].x0; r.x1 = Math.max(...r.segs.map((s) => s.x1));
@@ -106,7 +106,7 @@ export class Extractor {
       const keep = p.rows.filter((r) => !(edge(p, r) && (seen.get(key(r)) >= 3 || /^[-–\s]*(page\s*)?(\d{1,4}|[ivxl]{1,6})(\s*(of|\/|\|)\s*\d+)?[-–\s]*$/i.test(r.t))));
       if (p.W > p.H * 1.05 || keep.reduce((s, r) => s + r.t.length, 0) < 40) { // slides and scans: show the page itself
         flush(); prev = null;
-        const f = await this.ink(p, 0, 0, p.W, p.H, true); if (f) blocks.push(f); continue; }
+        const f = await this.ink(p, 0, 0, p.W, p.H, true); if (f) { f.rows = p.rows; f.whole = true; blocks.push(f); } continue; }
       const font = modeOf(keep.map((r) => [r.font, r.t.length]));
       const gaps = []; for (let i = 1; i < keep.length; i++) { const d = keep[i].y - keep[i - 1].y; if (keep[i].g === keep[i - 1].g && d > 2 && Math.abs(keep[i].size - body) < 1) gaps.push(d); }
       const lead = Math.min(pct(gaps, .4) || body * 1.3, body * 2.4);
@@ -187,7 +187,7 @@ export class Extractor {
     const out = []; let i = 0;
     for (const r of reg) {
       while (i < r.i) out.push(rows[i++]);
-      out.push({ fig: true, p: p.n, o: rows[Math.min(r.i, rows.length - 1)].o, x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(W, r.x1), y1: Math.min(H, r.y1) });
+      out.push({ fig: true, p: p.n, o: rows[Math.min(r.i, rows.length - 1)].o, x0: Math.max(0, r.x0), y0: Math.max(0, r.y0), x1: Math.min(W, r.x1), y1: Math.min(H, r.y1), rows: r.j >= r.i ? rows.slice(r.i, r.j + 1) : [] });
       i = Math.max(i, r.j + 1);
     }
     while (i < rows.length) out.push(rows[i++]);

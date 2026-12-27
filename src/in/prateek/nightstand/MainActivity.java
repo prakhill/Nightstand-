@@ -78,7 +78,7 @@ public class MainActivity extends Activity {
       getOnBackInvokedDispatcher().registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::handleBack);
     }
     WebSettings s = web.getSettings();
-    s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setGeolocationEnabled(false); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100); ua = String.valueOf(s.getUserAgentString()).replace("; wv", "");
+    s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW); s.setGeolocationEnabled(false); s.setJavaScriptEnabled(true); s.setDomStorageEnabled(true); s.setAllowFileAccess(false); s.setAllowContentAccess(false); s.setTextZoom(100); s.setMinimumFontSize(1); s.setMinimumLogicalFontSize(1); /* the see-through words over a table are as small as the print in it */ ua = String.valueOf(s.getUserAgentString()).replace("; wv", "");
     web.addJavascriptInterface(new Bridge(), "Native");
     web.setWebChromeClient(new WebChromeClient());
     web.setWebViewClient(new WebViewClient() {
