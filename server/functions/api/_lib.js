@@ -1,5 +1,5 @@
 const enc = new TextEncoder();
-const ORIGINS = ['https://appassets.androidplatform.net', 'https://prakhill.github.io'];
+const ORIGINS = ['https://appassets.androidplatform.net'];
 export const SESSION_DAYS = 180, GOOGLE_PROJECT = '490795298677-'; // only sign-ins made for Nightstand
 export const cors = (req) => { const o = req.headers.get('origin') || ''; return { 'access-control-allow-origin': ORIGINS.includes(o) ? o : ORIGINS[0], vary: 'Origin', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'POST, OPTIONS', 'access-control-max-age': '86400', 'cache-control': 'no-store' }; };
 export const say = (req, status, o) => new Response(JSON.stringify(o), { status, headers: { ...cors(req), 'content-type': 'application/json' } });

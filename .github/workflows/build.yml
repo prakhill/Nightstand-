@@ -79,15 +79,15 @@ jobs:
         with: { name: apk, path: out }
       - run: gh release create "v1.${{ github.run_number }}" out/Nightstand.apk --title "Nightstand 1.${{ github.run_number }}" --notes "Download Nightstand.apk on your device and open it to install."
         env: { GH_TOKEN: '${{ github.token }}' }
-  site: # GitHub Pages, with its source set to "GitHub Actions"
+  site: # only the privacy page (Google sign-in needs it), never the app; GitHub Pages, with its source set to "GitHub Actions"
     needs: [drive, tab, poco]
     runs-on: ubuntu-latest
     permissions: { contents: read, pages: write, id-token: write }
     environment: { name: github-pages, url: '${{ steps.d.outputs.page_url }}' }
     steps:
       - uses: actions/checkout@v4
-      - run: sed -i "s/nightstand-VERSION/nightstand-${{ github.run_number }}/" assets/www/sw.js
+      - run: mkdir /tmp/site && cp site/index.html site/sw.js assets/www/privacy.html /tmp/site/
       - uses: actions/upload-pages-artifact@v3
-        with: { path: assets/www }
+        with: { path: /tmp/site }
       - id: d
         uses: actions/deploy-pages@v4

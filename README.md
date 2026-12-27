@@ -18,7 +18,7 @@ All of these use HTTPS without cookies or API keys, and one switch in the Drive 
 
 **Articles:** in your browser, tap Share and choose Nightstand. **Many books at once:** *Open > A whole folder*, or open a zip. **What you read:** the bars icon under Library's title row. **Paper turns, Bookshelf, Real covers & Understand this page:** switch between Covers and Shelf in Library (real covers from Open Library/Google Books when online lookups are on, or change any cover in the book menu), choose Paper/Slide/None page turns in Display settings, and tap the bulb icon in the reader for offline key sentences, hard words and opt-in *Ask Gemini* / Share.
 
-On an iPhone (no sharing of articles there), open the website in Safari and choose *Share > Add to Home Screen*.
+The reader is not on the web. GitHub Pages holds only the privacy page (`site/` + `privacy.html`).
 
 ## One-time Google setup (about 10 minutes, free)
 Google only lets an app into your Drive after you register it. Do this in the Google account that owns the Drive.
@@ -31,8 +31,6 @@ Google only lets an app into your Drive after you register it. Do this in the Go
    - Package name: `in.prateek.nightstand`
    - SHA-1: `0F:BA:94:3E:18:17:68:38:7C:37:4E:47:7D:8C:06:56:B3:5E:72:02`
 6. Wait a few minutes. In the app press **Connect Drive**. Google says it has not verified the app, because it is your own: choose **Advanced**, then continue, and tick every box.
-
-For the website, also create a client of type **Web application**. Use the site's address without the path under *JavaScript origins* and the full address, ending in `/`, under *Redirect URIs*. Put its client ID in `assets/www/config.js`, or paste it on the site.
 
 ## How it is built
 - `assets/www`: the reader. `src`: the Android shell (files, Google sign-in, reading aloud).
