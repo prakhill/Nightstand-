@@ -44,6 +44,7 @@ function display(save) {
   tint(); const s = root.style;
   s.setProperty('--fs', P.size + 'px'); s.setProperty('--lh', P.lh); s.setProperty('--ff', FONTS[P.font]); s.setProperty('--m', P.m + 'px');
   $('#flow').classList.toggle('just', P.just); $('#dark').style.opacity = P.dim * .7; $('#warm').style.opacity = P.warm * .55;
+  if (save && R.id) setTimeout(() => R.id && plainSync(), 60);
   if (save) try { localStorage.setItem('ns-display', JSON.stringify(P)); } catch { /* not kept */ }
 }
 window.__insets = (t, r, b, l) => {
@@ -1122,7 +1123,7 @@ for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { R.still 
 function closeBook() {
   if (!R.id) return; stopMorph(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; if (!R.still) savePos(true); R.still = false; clearTimeout(pT); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   dropKept(); R.on = null; R.readySec?.clear(); cv.width = cv.height = 0;
-  hideDef(); R.id = R.pdf = R.x = R.sec = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
+  hideDef(); R.id = R.pdf = R.x = R.sec = null; plainSync(); $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
   const backCv = document.querySelector(`#grid [data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
   if (backCv) morphBook(backCv, false);
   if (location.hash === '#reading') history.back();
@@ -1307,16 +1308,17 @@ async function turn(d) {
   hapticTick();
   if (!o) return;
   if (!inside && R.k !== k) { tm.freeSnap(o.front); tm.freeSnap(o.under); return; }
-  if (o.back) o.front = tm.snapBook(book, flow, R.page, R.W, null); else if (o.two) o.rear = tm.snapBook(book, flow, R.page, R.W, d > 0 ? 'left' : 'right');
+  if (o.back) o.front = pageCopy(R.page, null); else if (o.two) o.rear = pageCopy(R.page, d > 0 ? 'left' : 'right');
   play(o);
 }
 const twoUp = () => book.clientWidth > 900 && book.clientWidth > book.clientHeight;
 // Copies of the page on screen, made while it is being read, so that a turn starts at once
-let ready = null, readyT = 0; const sigOf = (two) => [R.id, R.k, R.page, R.W, book.clientHeight, two, P.paper, P.font, P.size, P.lh, P.m, P.just].join(':');
+let ready = null, readyT = 0; const sigOf = (two) => [R.id, R.k, R.page, R.W, book.clientHeight, two, P.paper, P.font, P.size, P.lh, P.m, P.just, plains.has(plainKey())].join(':');
+const pageCopy = (page, half) => { const w = Tmod.snapBook(book, flow, page, R.W, half), p = plains.get(plainKey(page)); if (p) { const c = drawPlain(document.createElement('div'), p); c.style.width = R.W + 'px'; c.style.left = half === 'right' ? -R.W / 2 + 'px' : 0; c.style.right = 'auto'; w.append(c); } return w; };
 const dropReady = () => { if (ready) { ready.el.forEach((e) => Tmod.freeSnap(e)); ready = null; } };
 function sheets(d, st) {
   const two = st === 'paper' && twoUp(), sig = sigOf(two);
-  let el; if (ready?.sig === sig) { el = ready.el; ready = null; } else { dropReady(); el = two ? ['left', 'right'].map((x) => Tmod.snapBook(book, flow, R.page, R.W, x)) : [Tmod.snapBook(book, flow, R.page, R.W, null)]; }
+  let el; if (ready?.sig === sig) { el = ready.el; ready = null; } else { dropReady(); el = two ? ['left', 'right'].map((x) => pageCopy(R.page, x)) : [pageCopy(R.page, null)]; }
   if (two) return d > 0 ? { two, front: el[1], under: el[0] } : { two, front: el[0], under: el[1] };
   return d > 0 ? { front: el[0] } : { under: el[0], back: true };
 }
@@ -1326,7 +1328,7 @@ function readySoon() {
     const tm = Tmod || await getTurn(), st = tm.effectiveStyle(P.turn);
     if (!R.id || R.mode !== 'book' || !R.W || st === 'none' || document.hidden) return; if (drag || tm.isTurning() || hasSel()) return readySoon();
     dropReady(); const two = st === 'paper' && twoUp();
-    ready = { sig: sigOf(two), el: two ? ['left', 'right'].map((x) => tm.snapBook(book, flow, R.page, R.W, x)) : [tm.snapBook(book, flow, R.page, R.W, null)] };
+    ready = { sig: sigOf(two), el: two ? ['left', 'right'].map((x) => pageCopy(R.page, x)) : [pageCopy(R.page, null)] };
     $('#view').append(...ready.el);
   }, 420);
 }
@@ -1339,7 +1341,7 @@ async function figures(run) {
       const pg = await R.pdf.getPage(b.p); if (run !== secRun) return;
       const sc = Math.min(4, Math.max(1.5, R.W * Math.min(2.5, devicePixelRatio || 1) / (b.x1 - b.x0))), c = document.createElement('canvas'); c.width = (b.x1 - b.x0) * sc; c.height = (b.y1 - b.y0) * sc;
       await pg.render({ canvasContext: c.getContext('2d'), viewport: pg.getViewport({ scale: sc, offsetX: -b.x0 * sc, offsetY: -b.y0 * sc }) }).promise;
-      const bl = await new Promise((r) => c.toBlob(r, 'image/png')); c.width = c.height = 0; if (run !== secRun) return; const u = URL.createObjectURL(bl); urls.push(u); f._im.src = u;
+      const bl = await new Promise((r) => c.toBlob(r, 'image/png')); c.width = c.height = 0; if (run !== secRun) return; const u = URL.createObjectURL(bl); urls.push(u); f._im.src = u; if (plainOn()) { $('#plain')._k = ''; plainSync(); }
     } catch { if (run !== secRun) return; }
   }
 }
@@ -1351,7 +1353,7 @@ function status() {
   if (!R.x) return; const f = frac(), c = chapter(); let l = `Page ${R.pos.p} of ${R.N}`;
   if (R.mode === 'book' && c && R.sec?.chars > 200) { const m = Math.max(1, Math.round((c.end - 1 - f * R.N) * R.sec.chars / 5.7 / 230)); if (m < 400) l = `${m} min left in chapter`; }
   $('#fl').textContent = l; $('#fr').textContent = Math.round(f * 100) + '%';
-  $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon(); pinned(); More.watchChapter(more);
+  $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon(); pinned(); plainSync(); More.watchChapter(more);
 }
 $('#scrub').oninput = (e) => { $('#bl').textContent = `Page ${e.target.value} of ${R.N}`; }; $('#scrub').onchange = (e) => jump(+e.target.value);
 const later = { n: 0 }; // the way back after a jump, gone again after a few page turns
@@ -1370,6 +1372,48 @@ function pinned() { const p = R.id && box('ns-pins'), b = $('#pin'); b.hidden = 
 $('#pin').onclick = async () => { const p = Math.min(R.N, box('ns-pins')), back = R.from && R.pos.p === p ? R.from : null; R.from = back ? null : { ...R.pos }; await go(back ? back.p : p, back ? back.o : 0).catch(() => {}); pinned(); };
 
 /* top bar */
+/* the bulb: this page said again in simple words, in the place of the page; tapped again, the original is back */
+const plains = new Map(), plainWork = new Map(); // rewritten pages that are switched on; pages being rewritten
+const plainKey = (page = R.page) => R.mode === 'page' ? `${R.id}:o${R.pos?.p}` : R.sec ? `${R.id}:${R.k}:${edge(page)}:${edge(page + 1)}:${P.size}:${R.W}` : '';
+const plainAt = () => [innerWidth, innerHeight, P.size, P.font, P.lh, P.m, P.just, $('#view').clientHeight].join();
+const plainOn = () => plains.size > 0 && plains.has(plainKey());
+function plainSync(page) {
+  const el = $('#plain'), k = R.id && R.x ? plainKey(page) : '', p = plains.get(k), b = $('#top .bulb'); b?.classList.toggle('lit', !!p); b?.classList.toggle('busy', plainWork.has(k)); b?.setAttribute('aria-pressed', !!p); $('#plainOff').hidden = !p;
+  if (!p) { if (!el.hidden) { el.hidden = true; el.replaceChildren(); el._k = ''; } return; } const kk = k + plainAt(); if (el._k === kk) return; el._k = kk; el.hidden = false; drawPlain(el, p); fitPlain(el, p);
+}
+function drawPlain(el, p) {
+  el.className = 'plain flowc' + (flow.classList.contains('just') ? ' just' : '') + (p.tight && p.at === plainAt() ? ' tight' : ''); if (R.mode === 'book') { el.style.cssText = flow.style.cssText; } else { el.style.cssText = ''; const w = $('#view').clientWidth; el.style.setProperty('--cw', (twoUp() || (w > 900 && w > innerHeight) ? (w - 4 * P.m) / 2 : Math.max(200, w - 2 * P.m)) + 'px'); }
+  if (p.fs && p.at === plainAt()) el.style.fontSize = p.fs; el.replaceChildren(...p.blocks.map((b) => b.fig ? R.spans.find((f) => f.tagName === 'FIGURE' && f._pos[0] === b.fig[0] && f._pos[1] === b.fig[1])?.cloneNode(true) || '' : h(b.head ? 'h3' : 'p', {}, b.t))); return el;
+}
+function fitPlain(el, p) { // never longer than the page itself: the letters shrink a little if they must
+  const base = parseFloat(getComputedStyle(el).fontSize), fits = () => el.scrollWidth <= el.clientWidth + 2 && el.scrollHeight <= el.clientHeight + 2; const at = plainAt(); if (p.fs && p.at === at) return; p.fs = ''; p.at = at; el.classList.remove('tight'); for (let k = 1; k > .3 && !fits(); k -= .03) { if (k < .85) el.classList.add('tight'); p.fs = (base * k).toFixed(1) + 'px'; el.style.fontSize = p.fs; } p.tight = el.classList.contains('tight');
+}
+async function plainBlocks() { // what stands on the screen, piece by piece; pictures and tables stay as they are
+  if (R.mode === 'page') { const { rows, text } = await R.x.raw(R.pos.p), s = rows.map((q) => q.size).sort((a, b) => a - b)[rows.length >> 1] || 11, o = []; let was = null; for (const q of rows) { if (!q.t.trim()) continue; const head = q.size > s * 1.18 && q.t.length < 90, gap = was && (q.y - was.y > was.size * 1.9 || q.y < was.y - 20); if (!was || gap || head !== o.at(-1).head) o.push({ head, t: '' }); o.at(-1).t += q.t.trim() + ' '; was = q; } return { blocks: o.map((b) => ({ ...b, t: b.t.replace(/([a-z])- (?=[a-z])/g, '$1').replace(/\s+/g, ' ').trim() })).filter((b) => b.t), text }; }
+  const by = new Map(), lines = linesNow(), seen = new Map(); for (const q of lines) seen.set(q.n, (seen.get(q.n) || 0) + 1);
+  const L = book.getBoundingClientRect(), all = [...seen.keys()].sort((a, b) => a - b), cut = (n, side) => { const t = R.spans[n]._t; let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1, [x, i] = nodeAt(R.spans[n], m), l = charLeft(x, i); l != null && l >= side ? hi = m : lo = m + 1; } return lo; };
+  all.forEach((n, i) => { const s = R.spans[n]; let el = s; while (el.parentNode && el.parentNode !== flow) el = el.parentNode; const fig = s.closest('figure'); if (fig) { by.set(fig, { fig: fig._pos }); return; } const from = i ? 0 : cut(n, L.left), to = i === all.length - 1 ? cut(n, L.right) : undefined; if (!by.has(el)) by.set(el, { head: /^H\d$/.test(el.tagName), t: '', el }); by.get(el).t += s._t.slice(from, to); });
+  for (const f of flow.querySelectorAll('figure')) { const q = f.getBoundingClientRect(); if (q.width && q.left < L.right - 1 && q.right > L.left + 1 && !by.has(f)) by.set(f, { fig: f._pos }); }
+  const o = [...by].sort(([a], [b]) => a.compareDocumentPosition(b) & 4 ? -1 : 1).map(([, v]) => v).filter((b) => b.fig || (b.t = b.t.replace(/\s+/g, ' ').trim())); return { blocks: o };
+}
+async function plainTap() {
+  const k = plainKey(); if (!R.x || !k) return; if (plains.delete(k)) { plainSync(); readySoon(); return; } if (plainWork.has(k)) return; plainWork.set(k, 1); plainSync();
+  const id = R.id, done = () => { plainWork.delete(k); if (R.id) plainSync(); }, AI = await import('./ai.js').catch(() => null); if (!AI || R.id !== id || plainKey() !== k) return done(); if (AI.hasConsent() !== true) return done(), sheet('This page in simple words', h('p', {}, 'The words of the page are sent to Google Gemini, which writes them again in simple words. You are asked this only once.'), h('button', { class: 'btn', style: 'width:100%', onclick: () => { AI.setConsent(true); closeSheet(); plainTap(); } }, 'Allow'));
+  clearSel(); const got = await plainBlocks().catch(() => null); if (!got || R.id !== id || plainKey() !== k) return done(); const { blocks } = got, words = blocks.filter((b) => !b.fig); if (words.reduce((n, b) => n + b.t.length, 0) < 60) return done(), toast('There are too few words on this page');
+  try {
+    const b = S.books.get(id), parts = [[]]; let n = 0; for (const w of words) { const s = (w.head ? '# ' : '') + w.t; for (let i = 0; i < s.length; i += 5400) { const c = s.slice(i, i + 5400); if (n + c.length > 5600) { parts.push([]); n = 0; } parts.at(-1).push(c); n += c.length + 2; } }
+    const said = (await Promise.all(parts.map(async (l) => { const text = l.join('\n\n'), old = await AI.getCached(S, 'rewrite', '', b?.title, text); if (old) return old.text; const r = await AI.streamExplain({ mode: 'rewrite', text, title: b?.title, author: b?.author }); await AI.putCached(S, 'rewrite', '', b?.title, text, r.text, r.left); return r.text; }))).join('\n\n');
+    const l = said.replace(/\*\*/g, '').split(/\n\s*\n|\n(?=# )/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).map((t) => ({ head: /^#+ /.test(t), t: t.replace(/^#+ /, '') })); if (!l.length) throw { code: 'busy' };
+    let out = l; if (blocks.length !== words.length) { // pictures keep their place, also when the paragraphs are cut differently
+      out = []; const len = (x) => x.t.length + 1, all = words.reduce((n, x) => n + len(x), 0), now = l.reduce((n, x) => n + len(x), 0), same = l.length === words.length; let at = 0, was = 0, n = 0;
+      const upTo = (share) => { while (at < l.length && (same ? at < share : (n + len(l[at]) / 2) / now <= share)) { n += len(l[at]); out.push(l[at++]); } }; let seen = 0;
+      for (const x of blocks) if (x.fig) { upTo(same ? seen : was / all); out.push({ fig: x.fig }); } else { was += len(x); seen++; } out.push(...l.slice(at)); }
+    plains.set(k, { blocks: out }); if (plains.size > 60) plains.delete(plains.keys().next().value);
+  } catch (e) { toast({ offline: 'There is no internet right now.', auth: 'Connect Google Drive first: it is also the key to Gemini.', limit: 'The free limit for today is used up. It works again tomorrow.' }[e?.code] || 'The page could not be rewritten just now. Tap the bulb again.'); }
+  plainWork.delete(k); if (R.id) { plainSync(); dropReady(); readySoon(); }
+}
+addEventListener('resize', () => { if (plainOn()) setTimeout(() => R.id && plainSync(), 150); });
+$('#plainOff').onclick = () => { if (plainOn()) plainTap(); };
 async function understandSheet(selectedText = '', sel = null) {
   if (!R.id || !R.x) return;
   const [U, BM] = await Promise.all([getUnd(), import('./bookmind.js')]);
@@ -1415,8 +1459,8 @@ window.__explain = async (text, m = {}) => {
 };
 function chrome() {
   $('#listen').replaceChildren(ib(R.speak ? 'stop' : 'play', R.speak ? 'Stop listening' : 'Listen', listen, R.speak ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'), R.speak ? h('button', { class: 'chip', 'aria-label': 'Sleep timer', onclick: napNext }, nap === 'ch' ? 'Stops at chapter end' : nap ? `Stops in ${nap} min` : 'Sleep timer') : null); [...$('#listen').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
-  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('bulb', 'Understand this page', () => understandSheet()), ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark, 'mk'), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
-  [...$('#top').childNodes].forEach((n) => n.nodeType === 3 && n.remove()); ribbon();
+  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('bulb', 'This page in simple words', plainTap, 'bulb'), ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark, 'mk'), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
+  [...$('#top').childNodes].forEach((n) => n.nodeType === 3 && n.remove()); ribbon(); plainSync();
 }
 // the first word of page n of the section on screen (halving the search: pages follow each other in the text)
 function edge(n) {
@@ -1439,7 +1483,7 @@ function showPopup(at, ...kids) {
   const box = $('#def'); box.replaceChildren(...kids); box.hidden = false; box.scrollTop = 0;
   const v = $('#rd').getBoundingClientRect(), ios = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), up = at.top - v.top - 14, down = v.bottom - at.bottom - 100, above = !(ios && down > 150) && (up > 190 || up > down);
   box.style.maxHeight = Math.min(260, Math.max(90, above ? up : down)) + 'px'; const bw = box.offsetWidth, bh = box.offsetHeight;
-  box.style.left = Math.max(8, Math.min(v.width - bw - 8, (at.left + at.right) / 2 - v.left - bw / 2)) + 'px'; box.style.top = (above ? at.top - v.top - bh - 8 : at.bottom - v.top + (ios ? 26 : 8)) + 'px';
+  box.style.left = Math.max(8, Math.min(v.width - bw - 8, (at.left + at.right) / 2 - v.left - bw / 2)) + 'px'; box.style.top = (above ? at.top - v.top - bh - 8 : at.bottom - v.top + (ios ? 26 : hasSel() ? 32 : 8)) + 'px';
 }
 
 /* gestures in book view */
@@ -1456,13 +1500,16 @@ let drag = null;
 book.addEventListener('pointerdown', (e) => { if (!e.isPrimary || e.button) return; drag = { x: e.clientX, y: e.clientY, t: Date.now(), sel: hasSel(), id: e.pointerId, mouse: e.pointerType === 'mouse' };
   // Android selects a word on press and hold; do it here if the browser did not
   // A finger that slides a little while it presses is still pressing: a page that began to turn goes back flat and the word is picked
-  const d = drag; if (!d.mouse) setTimeout(() => { if (drag !== d || hasSel() || (d.on && (d.far > 34 || Date.now() - d.last < 120))) return;
+  const d = drag; if (!d.mouse) setTimeout(() => { if (drag !== d || (d.on ? d.far > 34 || Date.now() - d.last < 120 : d.far > 24)) return;
+    if (plainOn()) { d.word = true; return toast('To mark words, tap the bulb and get the original page back'); }
     if (d.on) { d.on = false; d.ctrl?.cancel(); d.ctrl = null; snapping = 0; book.scrollLeft = R.page * R.W; } d.word = true;
-    if (R.grow) clearSel(); const pic = e.target.closest?.('figure')?._b; if (pic?.whole && !pic.rows?.some((r) => r.t.length > 1)) { drag = null; R.pos = { p: pic.p, o: 0 }; return scanSheet(); }
-    const at = document.caretRangeFromPoint?.(d.x, d.y); if (!at || at.startContainer.nodeType !== 3 || !flow.contains(at.startContainer)) return; const s = getSelection(); s.collapse(at.startContainer, at.startOffset); s.modify('move', 'backward', 'word'); s.modify('extend', 'forward', 'word'); d.base = selRange(); }, 620); });
+    if (R.grow || hasSel()) clearSel(); const pic = e.target.closest?.('figure')?._b; if (pic?.whole && !pic.rows?.some((r) => r.t.length > 1)) { drag = null; R.pos = { p: pic.p, o: 0 }; return scanSheet(); }
+    d.lines = linesNow(); d.base = wordNear(d.x, d.y, d.lines); if (d.base) { choose(d.base, d.base); if (P.haptic) try { navigator.vibrate?.(8); } catch { /* fine */ } } }, 430); });
+// Android's own selecting stays out of the page: it differs from phone to phone, moves the page and drops words. The app chooses the words itself.
+book.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
 book.addEventListener('pointermove', (e) => {
   if (!drag || e.pointerId !== drag.id || drag.mouse) return;
-  if (drag.word) { const c = document.caretRangeFromPoint(e.clientX, e.clientY); if (hasSel() && c?.startContainer.nodeType === 3 && flow.contains(c.startContainer)) { const l = charLeft(c.startContainer, c.startOffset), b = book.getBoundingClientRect(); if (l == null || (l >= b.left && l < b.right)) getSelection().extend(c.startContainer, c.startOffset); } return; }
+  if (drag.word) { if (drag.base && (drag.slid ||= Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 10)) choose(drag.base, wordNear(e.clientX, e.clientY, drag.lines)); return; }
   if (hasSel()) return;
   const dx = e.clientX - drag.x, dy = e.clientY - drag.y, far = Math.hypot(dx, dy); if (Math.abs(far - (drag.was || 0)) > 3) { drag.was = far; drag.last = Date.now(); } drag.far = Math.max(drag.far || 0, far);
   if (!drag.on) {
@@ -1473,12 +1520,12 @@ book.addEventListener('pointermove', (e) => {
       drag.dir = dir;
       const st = Tmod ? Tmod.effectiveStyle(P.turn) : 'none', from = R.page, to = from + dir;
       if (st !== 'none' && to >= 0 && to < R.pages) { // into another chapter it turns on letting go
-        const o = sheets(dir, st); if (o.back) o.front = Tmod.snapBook(book, flow, to, R.W, null); else if (o.two) o.rear = Tmod.snapBook(book, flow, to, R.W, dir > 0 ? 'left' : 'right');
-        snapping = Date.now() + 6e4; book.scrollLeft = to * R.W;
+        const o = sheets(dir, st); if (o.back) o.front = pageCopy(to, null); else if (o.two) o.rear = pageCopy(to, dir > 0 ? 'left' : 'right');
+        snapping = Date.now() + 6e4; book.scrollLeft = to * R.W; plainSync(to);
         const grabY = Math.max(0.05, Math.min(0.95, (e.clientY - book.getBoundingClientRect().top) / (book.clientHeight || 1)));
         drag.ctrl = Tmod.startTurn({ view: $('#view'), style: st, dir, ...o, grabY,
           onCommit: () => { hapticTick(); turnTo(to, false); },
-          onCancel: () => { snapping = Date.now() + 80; book.scrollLeft = from * R.W; readySoon(); } });
+          onCancel: () => { snapping = Date.now() + 80; book.scrollLeft = from * R.W; plainSync(); readySoon(); } });
       }
     } else return;
   }
@@ -1496,7 +1543,7 @@ const up = (e) => {
     letGo(d, d.ctrl, dx, dt, R.W); return;
   }
   if (d.on) { if (Math.abs(dx) > 40) { const s = Math.sign(-dx); if (R.page + s < 0 && R.k === 0) turnTo(0, true); else turn(s); } else turnTo(R.page, true); return; }
-  if (d.sel) { if (Date.now() - d.t < 300) setTimeout(() => { if (!hasSel()) clearSel(); }, 0); return; }
+  if (d.sel) { if (Math.hypot(dx, dy) < 12) d.mouse ? setTimeout(() => { if (!hasSel()) clearSel(); }, 0) : clearSel(); return; }
   if (Date.now() - d.t > 450 || Math.hypot(dx, dy) > 12 || hasSel()) return;
   if (R.grow) { const c = spotAt(e.clientX, e.clientY); if (c) growTo(...c); return; }
   if (!$('#def').hidden) { hideDef(); return; }
@@ -1511,7 +1558,7 @@ addEventListener('keydown', (e) => { if (!R.id || !$('#sheet').hidden || /INPUT|
 
 /* highlights and notes */
 const hasSel = () => { const s = getSelection(); return s && !s.isCollapsed && flow.contains(s.anchorNode); };
-function clearSel() { $('#sel').hidden = true; pick = null; if (R.grow) { R.grow = null; queueMicrotask(paintMarks); } svg.querySelectorAll('.pick').forEach((x) => x.remove()); hideDef(); const s = getSelection(); if (s && flow.contains(s.anchorNode)) s.removeAllRanges(); }
+function clearSel() { $('#sel').hidden = true; hideEnds(); pulling = null; $('#rd').classList.remove('choosing'); pick = null; if (R.grow) { R.grow = null; queueMicrotask(paintMarks); } svg.querySelectorAll('.pick').forEach((x) => x.remove()); hideDef(); const s = getSelection(); if (s && flow.contains(s.anchorNode)) s.removeAllRanges(); }
 function nodeAt(span, off) { const w = document.createTreeWalker(span, 4); let n, l = null; while ((n = w.nextNode())) { l = n; if (off < n.length) return [n, off]; off -= n.length; } return [l, l ? l.length : 0]; }
 const charLeft = (n, i) => { const r = document.createRange(); r.setStart(n, Math.min(i, Math.max(0, n.length - 1))); r.setEnd(n, Math.min(n.length, i + 1)); const c = r.getClientRects(); return c.length ? c[c.length - 1].left : null; };
 // a selection dragged past the edge would run on to the end of the chapter: it stops at the page on the screen
@@ -1528,7 +1575,7 @@ const nodeEnd = (span, off) => { const [n, i] = nodeAt(span, off - 1); return [n
 // Letters of scripts that put spaces between words: a passage always takes in whole words of these
 const LETTER = /[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{Script=Devanagari}\p{Script=Arabic}\p{M}\p{N}'’]/u;
 const textSpan = (n, d) => { for (n += d; R.spans[n]; n += d) if (R.spans[n]._t) return n; return -1; };
-function wholeWords(a, i, z, j) { // span and letter where it begins, span and letter where it ends
+function wordEnds(a, i, z, j) { // span and letter where it begins, span and letter where it ends
   const T = R.spans, t = (n) => T[n]._t;
   while (a < z || i < j) { if (i >= t(a).length) { const n = textSpan(a, 1); if (n < 0 || n > z) break; a = n; i = 0; } else if (/\s/.test(t(a)[i])) i++; else break; }
   while (z > a || j > i) { if (j <= 0) { const n = textSpan(z, -1); if (n < a) break; z = n; j = t(z).length; } else if (/\s/.test(t(z)[j - 1])) j--; else break; }
@@ -1536,18 +1583,25 @@ function wholeWords(a, i, z, j) { // span and letter where it begins, span and l
   const kin = (n, m) => m >= 0 && T[n].parentNode === T[m].parentNode, inside = (l, r) => { const x = l.at(-1) || '', y = r[0] || ''; return (LETTER.test(x) && LETTER.test(y)) || (/\d[.,:]$/.test(l) && /\d/.test(y)) || (/\d$/.test(l) && /^([.,:]\d|%)/.test(r)); };
   for (let k = 0; k < 40; k++) { if (i > 0) { if (!inside(t(a).slice(0, i), t(a).slice(i))) break; i--; } else { const n = textSpan(a, -1); if (!kin(a, n) || !inside(t(n), t(a))) break; a = n; i = t(n).length - 1; } }
   for (let k = 0; k < 40; k++) { if (j < t(z).length) { if (!inside(t(z).slice(0, j), t(z).slice(j))) break; j++; } else { const n = textSpan(z, 1); if (!kin(z, n) || !inside(t(z), t(n))) break; z = n; j = 1; } }
+  return [a, i, z, j];
+}
+function wholeWords(...e) {
+  const [a, i, z, j] = wordEnds(...e), T = R.spans, t = (n) => T[n]._t;
   let q = ''; for (let n = a; n <= z; n++) if (T[n]._t) q += t(n).slice(n === a ? i : 0, n === z ? j : undefined);
   return q.trim() ? { p: T[a]._pos[0], o: T[a]._pos[1] + i, p2: T[z]._pos[0], o2: T[z]._pos[1] + j, q: q.trim().slice(0, 4000) } : null;
 }
 // Android drops the word that was pressed as soon as the finger slides backwards from it: it is remembered until the finger is off and the handles are used
 let pressed = null; document.addEventListener('contextmenu', (e) => { if (!book.contains(e.target)) return; if (drag && !drag.mouse) pressed = { word: null }; else if (pressed) pressed.off = true; }, true);
-function selRange() {
+function selLetters() {
   if (!hasSel()) return null; const r = getSelection().getRangeAt(0); let a = -1, z = -1, ai = 0, zj = 0;
   for (let n = 0; n < R.spans.length; n++) { const s = R.spans[n]; if (!s._t || !r.intersectsNode(s)) continue; const t = document.createRange(); t.selectNodeContents(s); let i = 0, j = s._t.length;
     if (s.contains(r.startContainer)) { t.setEnd(r.startContainer, r.startOffset); i = t.toString().length; t.selectNodeContents(s); }
     if (s.contains(r.endContainer)) { t.setEnd(r.endContainer, r.endOffset); j = t.toString().length; }
     if (j <= i) continue; if (a < 0) { a = n; ai = i; } z = n; zj = j; }
-  if (a < 0) return null; const w = pressed?.word; if (pressed && !w) pressed.word = [R.spans, a, ai, z, zj]; else if (w && w[0] === R.spans) { if (w[1] < a || (w[1] === a && w[2] < ai)) [, a, ai] = w; if (w[3] > z || (w[3] === z && w[4] > zj)) [, , , z, zj] = w; }
+  return a < 0 ? null : [a, ai, z, zj];
+}
+function selRange() {
+  const l = selLetters(); if (!l) return null; let [a, ai, z, zj] = l; const w = pressed?.word; if (pressed && !w) pressed.word = [R.spans, a, ai, z, zj]; else if (w && w[0] === R.spans) { if (w[1] < a || (w[1] === a && w[2] < ai)) [, a, ai] = w; if (w[3] > z || (w[3] === z && w[4] > zj)) [, , , z, zj] = w; }
   return wholeWords(a, ai, z, zj);
 }
 // A passage that runs on to the next page: its beginning is kept, the page turns, and a tap on the last word ends it
@@ -1569,9 +1623,56 @@ function spotAt(x, y) { // which letter of which span is under the finger
 }
 // The bar stands where the chosen words are not, so the last lines of a page can be reached too
 function seat() {
-  const el = $('#sel'); if (el.hidden) return; el.querySelector('.more').hidden = R.mode === 'page' || (R.k >= R.x.count - 1 && R.page >= R.pages - 1); const v = $('#rd').getBoundingClientRect(), all = R.mode === 'page' ? [...svg.querySelectorAll('.pick')].map((x) => x.getBoundingClientRect()) : R.grow ? [...flow.querySelectorAll('mark.grow')].flatMap((x) => [...x.getClientRects()]) : hasSel() ? [...getSelection().getRangeAt(0).getClientRects()] : [];
+  const el = $('#sel'); if (el.hidden) return; placeEnds(); el.querySelector('.more').hidden = R.mode === 'page' || (R.k >= R.x.count - 1 && R.page >= R.pages - 1); const v = $('#rd').getBoundingClientRect(), all = R.mode === 'page' ? [...svg.querySelectorAll('.pick')].map((x) => x.getBoundingClientRect()) : R.grow ? [...flow.querySelectorAll('mark.grow')].flatMap((x) => [...x.getClientRects()]) : hasSel() ? [...getSelection().getRangeAt(0).getClientRects()] : [];
   const on = all.filter((q) => q.width && q.right > v.left + 1 && q.left < v.right - 1); el.classList.remove('moving'); if (!on.length) return; const need = el.offsetHeight + 24;
   el.classList.toggle('up', Math.max(...on.map((q) => q.bottom)) > v.bottom - need && Math.min(...on.map((q) => q.top)) > v.top + need);
+}
+/* choosing words with the finger: always whole words, always the line nearest to the finger, always on this page */
+function linesNow() { // every piece of a line on the screen
+  const b = book.getBoundingClientRect(), o = [], T = R.spans; let lo = 0, hi = T.length; const last = (s) => { const c = s.getClientRects(); return c.length ? c[c.length - 1].right : null; };
+  while (lo < hi) { let m = (lo + hi) >> 1, q = m, x = null; while (q < hi && (x = last(T[q])) === null) q++; if (q >= hi) hi = m; else if (x > b.left + 1) hi = m; else lo = q + 1; }
+  let past = 0; for (let n = Math.max(0, lo - 40); n < T.length && past < 40; n++) { if (!T[n]._t?.trim()) continue; let on = false, right = false; for (const q of T[n].getClientRects()) { if (q.left >= b.right - 1) right = true; if (q.width && q.right > b.left + 1 && q.left < b.right - 1) { on = true; o.push({ n, l: q.left, r: q.right, t: q.top, b: q.bottom }); } } past = on ? 0 : right ? past + 1 : past; }
+  return o;
+}
+const SIGN = /[\p{L}\p{M}\p{N}]/u;
+function letterIn(n, x, y) { // the letter of this span under (or nearest to) a place on its line
+  const w = document.createTreeWalker(R.spans[n], 4), g = document.createRange(); let t, at = 0, best = 0, far = 1e9;
+  while ((t = w.nextNode())) { for (let i = 0; i < t.length; i++) { g.setStart(t, i); g.setEnd(t, i + 1); for (const q of g.getClientRects()) { const d = Math.max(0, q.top - y, y - q.bottom) * 40 + Math.max(0, q.left - x, x - q.right); if (d < far) { far = d; best = at + i; } if (!d) return best; } } at += t.length; }
+  return best;
+}
+function wordNear(x, y, lines) { // [span, letter, span, letter]: first and last letter of the word nearest to the finger
+  const b = book.getBoundingClientRect(), mid = b.left + b.width / 2, side = twoUp() ? lines.filter((q) => (q.l + q.r) / 2 < mid === x < mid) : lines; let r = null, far = 1e9;
+  for (const q of side.length ? side : lines) { const d = Math.max(0, q.t - y, y - q.b) * 40 + Math.max(0, q.l - x, x - q.r); if (d < far) { far = d; r = q; } } if (!r) return null;
+  const t = R.spans[r.n]._t; let i = Math.min(t.length - 1, letterIn(r.n, Math.max(r.l + .5, Math.min(r.r - .5, x)), (r.t + r.b) / 2)), k = i; while (k >= 0 && !SIGN.test(t[k])) k--; if (k < 0) { k = i; while (k < t.length && !SIGN.test(t[k])) k++; } if (k >= t.length) k = i; if (/\s/.test(t[k])) return null;
+  return wordEnds(r.n, k, r.n, k + 1);
+}
+function choose(p, q) { // from one word to another, whichever comes first
+  if (!p || !q || !R.spans[p[0]] || !R.spans[q[0]]) return; const less = (a, i, z, j) => a < z || (a === z && i < j), [a, i] = less(p[0], p[1], q[0], q[1]) ? p : q, [z, j] = less(p[2], p[3], q[2], q[3]) ? [q[2], q[3]] : [p[2], p[3]];
+  getSelection().setBaseAndExtent(...nodeAt(R.spans[a], i), ...nodeEnd(R.spans[z], j)); book.scrollLeft = R.page * R.W;
+}
+// the two handles under a chosen passage, in Book view and on the original page
+let pulling = null; const ends = ['a', 'z'].map((k) => { const e = h('div', { class: 'hd ' + k, hidden: true, role: 'slider', 'aria-label': k === 'a' ? 'Start of the passage' : 'End of the passage' }); $('#view').append(e); return e; });
+function hideEnds() { ends.forEach((e) => { e.hidden = true; }); }
+function placeEnds() {
+  const v = $('#view').getBoundingClientRect(), l = (R.mode === 'page' ? [...svg.querySelectorAll('.pick')].map((x) => x.getBoundingClientRect()) : hasSel() && !R.grow ? [...getSelection().getRangeAt(0).getClientRects()] : []).filter((q) => q.width > .5 && q.right > v.left && q.left < v.right); if (!l.length) return hideEnds();
+  const f = l[0], z = l[l.length - 1]; for (const [e, x, y] of [[ends[0], f.left - 34, f.bottom], [ends[1], z.right - 10, z.bottom]]) { e.hidden = false; e.style.left = x - v.left + 'px'; e.style.top = Math.min(y - v.top, v.height - 26) + 'px'; }
+}
+ends.forEach((el, side) => {
+  el.addEventListener('touchstart', (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false });
+  el.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation(); if (pulling) return; const r = el.getBoundingClientRect(), tip = { x: r.left + (side ? 10 : 34), y: r.top - 9 }, o = { id: e.pointerId, side, dx: tip.x + (side ? -2 : 2) - e.clientX, dy: tip.y - e.clientY };
+    if (R.mode === 'page') { if (!pick) return; const t = pick.raw.text; let u = side ? pick.a : pick.b, v = u; if (side) while (v < pick.b && !/\s/.test(t[v])) v++; else while (u > pick.a && !/\s/.test(t[u - 1])) u--; o.fix = [u, v]; } else { const g = selEnds(); if (!g) return; o.lines = linesNow(); o.fix = side ? wordEnds(g[0], g[1], g[0], g[1] + 1) : wordEnds(g[2], g[3] - 1, g[2], g[3]); }
+    pulling = o; try { el.setPointerCapture(e.pointerId); } catch { /* fine */ } $('#rd').classList.add('choosing'); hideDef();
+  });
+  el.addEventListener('pointermove', (e) => {
+    const o = pulling; if (!o || o.id !== e.pointerId) return; const x = e.clientX + o.dx, y = e.clientY + o.dy;
+    if (R.mode === 'page') { const w = pick && pageWord(x, y); if (w) { pick.a = Math.min(o.fix[0], w[0]); pick.b = Math.max(o.fix[1], w[1]); showPick(); } return; }
+    choose(o.fix, wordNear(x, y, o.lines)); placeEnds();
+  });
+  for (const t of ['pointerup', 'pointercancel']) el.addEventListener(t, (e) => { if (!pulling || pulling.id !== e.pointerId) return; pulling = null; $('#rd').classList.remove('choosing'); R.mode === 'page' ? showPick() : settle(); });
+});
+function selEnds() { // where the chosen passage begins and ends, in spans and letters
+  return selLetters();
 }
 let held = null;
 function addHl(c, u, keep) {
@@ -1582,9 +1683,9 @@ function addHl(c, u, keep) {
 const press = (e) => e.preventDefault(); // keep the selection while a button is pressed
 $('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'dot ' + c, 'aria-label': 'Highlight ' + l, onpointerdown: press, onmousedown: press, onclick: () => addHl(c) })), h('button', { class: 't', style: 'text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:#d1382c;text-underline-offset:4px;font-size:19px', 'aria-label': 'Underline', onpointerdown: press, onmousedown: press, onclick: () => addHl('r', true) }, 'U'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const id = addHl('y', false, true); if (id) noteSheet(id, true); } }, 'Note'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const r = R.grow || selRange() || held; clearSel(); if (r?.q) understandSheet(r.q, r); } }, 'Explain'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (R.grow || selRange() || held)?.q; clearSel(); if (q) copy(q); } }, 'Copy'), h('button', { class: 't more', 'aria-label': 'Go on to the next page', onpointerdown: press, onmousedown: press, onclick: () => growSel().catch(() => toast('The next page could not be opened')) }, icon('next')));
 let selT; const settle = () => {
-  if (R.mode === 'page') return; if (drag?.word) { selT = setTimeout(settle, 90); return; } // the finger is still choosing
+  if (R.mode === 'page') return; if (drag?.word || pulling) { selT = setTimeout(settle, 90); return; } // the finger is still choosing
   if (R.id && R.mode === 'book') fitSel(); const r = R.id && R.mode === 'book' ? selRange() : null; if (!r && R.grow) return; if (r) { held = r; if (R.grow) R.grow = null; }
-  $('#sel').hidden = !r; if (r) { $('#rd').classList.add('clean'); seat(); defineSel(r); } else if (R.mode === 'book') hideDef();
+  $('#sel').hidden = !r; if (!r) hideEnds(); if (r) { $('#rd').classList.add('clean'); seat(); defineSel(r); } else if (R.mode === 'book') hideDef();
 };
 document.addEventListener('selectionchange', () => { clearTimeout(selT); if (pressed?.off || !hasSel()) pressed = null; else if (pressed && !pressed.word) selRange(); if (!$('#sel').hidden && R.mode === 'book' && hasSel()) $('#sel').classList.add('moving'); selT = setTimeout(settle, 180); });
 
@@ -1620,11 +1721,15 @@ async function showPick() {
   for (const [x, y, w, ht] of rects(raw, m)) { const e = document.createElementNS(ns, 'rect'); e.setAttribute('x', x); e.setAttribute('y', y); e.setAttribute('width', w); e.setAttribute('height', ht); e.setAttribute('class', 'pick'); svg.append(e); }
   held = { ...m, q: raw.text.slice(a, b) }; $('#sel').hidden = false; $('#rd').classList.add('clean'); seat();
 }
-function stretch(cx, cy) { // drag after holding: extend to the word under the finger
-  if (!pick) return; const b = stage.getBoundingClientRect(), x = (cx - b.left) / b.width * R.pw, y = (cy - b.top) / b.height * R.ph, { raw } = pick; let r = null, best = 1e9;
-  for (const q of raw.rows) { const d = Math.abs(y - (q.y - q.size * .35)) + Math.max(0, q.x0 - x, x - q.x1) * .5; if (d < best) { best = d; r = q; } } if (!r) return;
+function pageWord(cx, cy) { // the word of the original page nearest to the finger: where it begins and ends in the text
+  const b = stage.getBoundingClientRect(), x = (cx - b.left) / b.width * R.pw, y = (cy - b.top) / b.height * R.ph, { raw } = pick; let r = null, best = 1e9;
+  for (const q of raw.rows) { if (!q.t.trim()) continue; const d = Math.max(0, q.y - q.size - y, y - q.y - q.size * .35) * 12 + Math.max(0, q.x0 - x, x - q.x1); if (d < best) { best = d; r = q; } } if (!r) return;
   let i = 0; for (const [k, l, px, w] of r.map) if (x >= px) i = k + letterAt(r.t.slice(k, k + l), (x - px) / (w || 1)); let u = i, v = i; while (u > 0 && r.t[u - 1] !== ' ') u--; while (v < r.t.length && r.t[v] !== ' ') v++;
-  pick.a = Math.min(pick.from, r.o + u); pick.b = Math.max(pick.to, r.o + v); if (pick.b - pick.a > pick.to - pick.from) hideDef(); showPick();
+  return [r.o + u, r.o + v];
+}
+function stretch(cx, cy) { // drag after holding: extend to the word under the finger
+  if (!pick) return; const w = pageWord(cx, cy); if (!w) return;
+  pick.a = Math.min(pick.from, w[0]); pick.b = Math.max(pick.to, w[1]); if (pick.b - pick.a > pick.to - pick.from) hideDef(); showPick();
 }
 async function defineAt(cx, cy) { // hold a word on the original page
   const raw = await R.x.raw(R.pos.p).catch(() => null), b = stage.getBoundingClientRect(); if (!raw || R.mode !== 'page') return; const x = (cx - b.left) / b.width * R.pw, y = (cy - b.top) / b.height * R.ph;
@@ -1891,7 +1996,7 @@ orig.addEventListener('touchmove', (e) => { if (hold) { if (pick) stretch(e.touc
 orig.addEventListener('touchend', (e) => { if (pinch && !e.touches.length) { setTimeout(() => pinch = null, 50); showPage(); } });
 function zoomTo(z, fx, fy, cx, cy) { R.z = Math.max(1, Math.min(5, z)); size(); const r = stage.getBoundingClientRect(); orig.scrollLeft += r.left + fx * r.width - cx; orig.scrollTop += r.top + fy * r.height - cy; }
 orig.addEventListener('pointerdown', (e) => { if (!e.isPrimary || drawing() || (e.pointerType === 'pen' ? R.tool : R.penOn)) return; const d = tp = { x: e.clientX, y: e.clientY, t: Date.now() };
-  setTimeout(async () => { if (tp !== d || pinch || d.scrolled || (d.far || 0) > 24) return; tp = null; clearSel(); hold = true; await d.ctrl?.cancel(); if (hold) defineAt(d.x, d.y); }, 520); });
+  setTimeout(async () => { if (tp !== d || pinch || d.scrolled || (d.far || 0) > 24) return; tp = null; if (plainOn()) return toast('To mark words, tap the bulb and get the original page back'); clearSel(); hold = true; await d.ctrl?.cancel(); if (hold) defineAt(d.x, d.y); }, 520); });
 let hold = false; for (const t of ['pointerup', 'pointercancel']) orig.addEventListener(t, (e) => { if (t === 'pointerup' || e.pointerType !== 'touch') setTimeout(() => hold = false, 0); });
 // Android may stop telling where the finger is (pointercancel) while it still rests on the glass: only touchend says that it left
 for (const t of ['touchend', 'touchcancel']) orig.addEventListener(t, (e) => { if (!e.touches.length) setTimeout(() => { hold = false; tp = null; }, 0); });
@@ -1915,7 +2020,7 @@ orig.addEventListener('pointermove', (e) => {
     const W = orig.clientWidth || 390;
     pace(tp, e); tp.ctrl.set(carried(tp.dir, dx, W));
   }
-}); orig.addEventListener('scroll', () => { if (tp) tp.moved = tp.scrolled = true; }); orig.addEventListener('contextmenu', (e) => e.preventDefault());
+}); orig.addEventListener('scroll', () => { if (pick) placeEnds(); if (tp) tp.moved = tp.scrolled = true; }); orig.addEventListener('contextmenu', (e) => e.preventDefault());
 const swipe = (e) => { if (!tp || drawing() || pinch) return; const dx = e.clientX - tp.x, dy = e.clientY - tp.y, t = Math.max(1, Date.now() - tp.t), ctrl = tp.ctrl, was = tp; tp = null;
   if (ctrl) {
     letGo(was, ctrl, dx, t, orig.clientWidth || 390); return;
@@ -1951,9 +2056,9 @@ S.boot().then(() => {
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { if ((R.id || window.__learnActive?.()) && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { const b = S.books.get(R.id), id = R.id || 'course'; Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(id, (e) => { e.m++; if (!R.id) { e.k = 'c'; e.t = 'Course'; e.shelf = 'Course'; } if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
 setInterval(() => { if (!document.hidden) syncNow(); }, 6e4); // about once a minute while visible
-window.__ns = { More, more, brighten, R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf };
+window.__ns = { More, more, brighten, R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf, plainTap, plains };
 window.__turnDone = () => Tmod?.finishNow();
-window.__back = () => { if (!$('#sheet').hidden) { if (sheetBack) { const f = sheetBack; sheetBack = null; f(); } else closeSheet(); } else if (!$('#def').hidden) clearSel(); else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
+window.__back = () => { if (!$('#sheet').hidden) { if (sheetBack) { const f = sheetBack; sheetBack = null; f(); } else closeSheet(); } else if (!$('#def').hidden || (R.id && !$('#sel').hidden)) clearSel(); else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushJob = null, pushAgain = false;
 addEventListener('offline', () => { if (!R.id) syncBar(); }); addEventListener('online', () => { if (!R.id) syncBar(); syncNow(); setTimeout(pushAll, 1500); });

@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
   /** Android is short of memory, or the app went to the background: let go of what can be made again, so Android does not close the book. */
   @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (ready && level >= 10) js("window.__trim&&__trim()"); }
   void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
-  @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); hideBars(); if (root != null) root.post(this::hideBars); if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
+  @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); hideBars(); if (root != null) { root.post(this::hideBars); root.postDelayed(this::hideBars, 700); root.postDelayed(this::hideBars, 2500); } if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
   @Override protected void onPause() { hidden = true; super.onPause(); }
   @Override protected void onStop() { super.onStop(); if (!isChangingConfigurations() && cover == null) leftAt = android.os.SystemClock.elapsedRealtime(); }
 

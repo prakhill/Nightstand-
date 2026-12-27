@@ -108,7 +108,7 @@ steps('Working capital', ('Continue reading', False)); time.sleep(5); sh('am for
 # home button straight after marking: saved without closing the book
 y2 = min(H - H // 8, y + H // 5)
 press(x, y2, lambda: 'Highlight Yellow' in texts(), 'hold'); tap('Highlight Yellow'); sh('input keyevent 3'); check('saved when leaving the app', wait(lambda: all(k in pdf() for k in (b'/Squiggly', b'/Underline')), 60, 3))
-sh('am start -W -n ' + A); texts('Working capital'); ok = press(x, y, lambda: find('Done', True, nodes())); shot('tap-mark'); check('tapping a mark opens it', ok and tap('Done', 3, exact=True)); wait(lambda: not find('Done', True, nodes()))
+sh('am start -W -n ' + A); texts('Working capital'); check('full screen after the home button', wait(bars_hidden)); ok = press(x, y, lambda: find('Done', True, nodes())); shot('tap-mark'); check('tapping a mark opens it', ok and tap('Done', 3, exact=True)); wait(lambda: not find('Done', True, nodes()))
 ok = press(W // 2, H // 2, lambda: 'Original page' in texts()); shot('menu'); check('menu opens', ok and tap('Original page')); time.sleep(5); shot('original')
 sh(f'input stylus swipe {W // 2} {y} {min(W - 20, W // 2 + W // 5)} {min(H - 20, y + H // 15)} 600'); time.sleep(2); shot('s-pen'); print('S Pen bar', 'Eraser' in texts()); tap('Stop drawing', 1)
 sh(f'input swipe {W * 8 // 10} {H // 2} {W * 2 // 10} {H // 2} 150'); time.sleep(4); shot('original-page-2'); tap('Page', 1)
@@ -191,10 +191,9 @@ else:
     # Slow swipe to capture mid-turn screenshot
     W, H = map(int, re.findall(r'(\d+)x(\d+)', sh('wm size'))[-1]); before = texts()
     sh(f'input swipe {int(W*.85)} {int(H*.6)} {int(W*.2)} {int(H*.55)} 1500 &'); time.sleep(0.7); shot('midturn'); check('a finger turns the page', wait(lambda: texts() != before, 20)); shot('after-turn'); sh('settings put global animator_duration_scale 0')
-    if not (press(W // 2, H // 2, lambda: 'Understand this page' in texts()) and tap('Understand this page', 4)): check('Understand this page is in the menu', False)
+    if not (press(W // 2, H // 2, lambda: 'This page in simple words' in texts()) and tap('This page in simple words', 4)): check('the bulb is at the top of the page', False)
     else:
-        t = texts('Key sentences'); shot('understand')
-        check('Understand sheet shows Key sentences', 'Key sentences' in t or 'picture' in t)
+        t = texts('sent to Google Gemini'); shot('bulb'); check('the bulb asks once before anything is sent', 'sent to Google Gemini' in t)
 
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
