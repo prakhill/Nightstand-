@@ -711,12 +711,12 @@ async function openLink(u, loggedHtml, loggedUrl) {
 window.__link = async (t) => { const { linkIn } = await getArt(); const u = linkIn(t); u ? openLink(u) : sheet('No link in that', h('p', {}, 'Nightstand can open a web page when you share its link. In your browser, use Share while the article is open.')); };
 /* what was read, and how much of it is left */
 const span = (m) => m < 1 ? '0 min' : m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)} h${Math.round(m % 60) ? ` ${Math.round(m % 60)} min` : ''}`;
-let _stats, statsReq = 0, statsMore = false;
-function statsSheet(only = '', showAll = false) {
+let _stats, statsReq = 0;
+function statsSheet() {
   const req = ++statsReq;
   (_stats ||= import('./stats.js')).then((M) => {
     if (req !== statsReq) return;
-    M.renderStats({ S, Cloud, h, sheet, closeSheet, openBook, pctOf, span, day, kindOf, categoryOf, deviceRows, connectSheet, onClose: (f) => { onClose = f; }, connected: File.cloud.connected(), only, showAll, more: statsMore, setMore: (v) => { statsMore = v; }, reopen: (o, a) => statsSheet(o, a) });
+    M.renderStats({ S, Cloud, h, sheet, closeSheet, openBook, pctOf, span, day, kindOf, categoryOf, deviceRows, connectSheet, onClose: (f) => { onClose = f; }, connected: File.cloud.connected() });
     sheetKind = 'stats';
   }).catch((e) => { console.warn(e); toast('Could not load reading stats'); });
 }

@@ -38,6 +38,7 @@ async function device(name, size = { width: 390, height: 800 }, signed = true) {
   await c.route(/googleapis\.com/, async (r) => { const q = r.request(); if (q.url().startsWith(HOME)) return r.fallback(); if (q.method() === 'OPTIONS') return down ? r.abort('internetdisconnected') : r.fulfill({ status: 204, headers: { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*,authorization', 'access-control-allow-methods': '*' } }); if (down) return r.abort('internetdisconnected'); r.fulfill(drive(q.method(), q.url(), q.postDataBuffer(), q.headers())); });
   const p = await c.newPage(); p.on('pageerror', (e) => errs.push(name + ': ' + e.message)); p.on('console', (m) => { if (m.type() === 'error' && !/404|429|Failed to load/.test(m.text())) errs.push(name + ' console: ' + m.text().slice(0, 300)); }); await p.goto(HOME); await p.waitForFunction(() => window.__ns?.S.booted); p.setDefaultTimeout(15000); return p;
 }
+const stOpen = async (p, k) => { await p.waitForSelector('#sheet .st-line'); await p.click(`#sheet [data-k=${k}] .st-line`); await p.waitForSelector(`#sheet [data-k=${k}] .st-body > *`); }; // opens one line of the stats page
 const btn = (p, t) => p.locator('#sheet button', { hasText: t }).first(), idle = (p) => p.waitForFunction(() => { const s = __ns.S; return ![...s.books.values()].some((b) => (b.chg || 0) > b.drive.saved && !b.drive.off) && !__ns.Cloud.state.busy; }, null, { timeout: 20000 });
 const open = async (p, file) => { await p.evaluate(async (f) => { __ns.R.id && __back(); }, 0); await p.click('#add'); await btn(p, 'Google Drive').click(); await p.locator('#sheet button.it', { hasText: file }).first().click(); }, shown = (p) => p.waitForFunction(() => __ns.R.x && document.querySelector('#wait').hidden && (__ns.R.sec || __ns.R.mode === 'page'), null, { timeout: 20000 });
 const back = async (p) => { await p.evaluate(() => { while (__ns.R.id) __back(); }); await p.waitForTimeout(100); }, mark = (p, n = 6, line = 1) => p.evaluate(([k, line]) => { const s = __ns.R.spans.filter((x) => x._t)[line], r = document.createRange(), t = document.createTreeWalker(s, 4).nextNode(); r.setStart(t, 0); r.setEnd(t, k); getSelection().removeAllRanges(); getSelection().addRange(r); }, [n, line]).then(() => p.waitForTimeout(400)).then(() => p.click('#sel .dot.y'));
@@ -248,8 +249,8 @@ async pen() { // a tablet with an S Pen
 },
 async stats() {
   const a = await device('A'), b = await device('B');
-  await a.click('#libStats'); await a.waitForSelector('#sheet .tiles');
-  const emptyT = await a.locator('#sheet').innerText();
+  await a.click('#libStats'); await stOpen(a, 'when');
+  let emptyT = await a.locator('#sheet').innerText(); check('nothing read: no Gemini line', !emptyT.includes('Gemini')); await stOpen(a, 'all'); emptyT += await a.locator('#sheet').innerText();
   check('stats with nothing read', emptyT.includes('Nothing here yet') && /Counted since \d+ \w+ 20\d\d/.test(emptyT) && emptyT.includes('Read for an hour'));
   await a.evaluate(() => __back());
 
@@ -267,19 +268,19 @@ async stats() {
     C.noteRead('old', (e) => { e.d = 1; e.t = 'Old piece'; e.k = 'a'; e.kind = 'article'; });
     C.noteRead('pap1', (e) => { e.m = 25; e.t = 'Attention Paper'; e.k = 'b'; e.kind = 'paper'; e.shelf = 'AI'; });
   });
-  await a.click('#libStats'); await a.waitForSelector('#sheet .tiles'); await shot(a, '13-stats');
+  await a.click('#libStats'); await stOpen(a, 'all'); await shot(a, '13-stats');
   const t = (await a.locator('#sheet').innerText()).replace(/\s+/g, ' ');
   check('percent read, left, pages and time', /40% read, 60% left · 60 of 100 pages left · about 1 h to go · read for 40 min/.test(t), t);
   check('books and articles are counted apart', /1 book finished of 4, 2 started/.test(t) && /1 article finished of 2, 1 started/.test(t), t);
   check('minutes', /10 min today 2 days in a row/.test(t) && /40 min in all 30 min in 7 days/.test(t), t);
-  await btn(a, 'Articles').click(); const u = await a.locator('#sheet').innerText();
+  await a.locator('#sheet .st-body .seg button', { hasText: 'Articles' }).click(); const u = await a.locator('#sheet').innerText();
   check('only articles', u.includes('Art piece') && !u.includes('Half book'));
   await a.evaluate(() => __back());
   // Removed book & paper still counted via kind/shelf in readLog
   await a.evaluate(() => { __ns.S.removeBook('old'); __ns.S.removeBook('pap1'); });
-  await a.click('#libStats'); await a.waitForSelector('#sheet .tiles');
+  await a.click('#libStats'); await stOpen(a, 'all');
   check('a finished article still counts after it is removed', /1\s+article finished/.test(await a.locator('#sheet').innerText()) && (await a.locator('#sheet').innerText()).includes('Finished and removed (1)'));
-  await btn(a, 'More').click();
+  await stOpen(a, 'what'); check('one line open at a time', await a.locator('#sheet .st-body:visible').count() === 1);
   const moreT = (await a.locator('#sheet').innerText()).replace(/\s+/g, ' ');
   check('removed paper and its topic still count', /Papers\s+1 · 25 min/.test(moreT) && moreT.includes('Topics you read most') && /AI\s+25 min/.test(moreT), moreT);
   await a.evaluate(() => __back());
@@ -309,7 +310,7 @@ async stats() {
     const h = JSON.parse(localStorage.getItem('ns-hours')); h[__ns.Cloud.device] = Array(24).fill(0); h[__ns.Cloud.device][22] = 10; localStorage.setItem('ns-hours', JSON.stringify(h));
   });
   await sync(b); await sync(a);
-  await b.click('#libStats'); await b.waitForSelector('#sheet .tiles');
+  await b.click('#libStats'); await stOpen(b, 'all');
   check('the same numbers on the other device without doubling', /read for 40 min/.test(await b.locator('#sheet').innerText()) && await b.evaluate(() => { const h = __ns.Cloud.hours(), aId = Object.keys(h).find((k) => k !== __ns.Cloud.device); return h[aId][22] === 70 && h[__ns.Cloud.device][22] === 10 && __ns.Cloud.sess()[aId].n === 2 && __ns.Cloud.pace()[aId].p === 1; }));
   await b.evaluate(() => __back());
   const w = log.length; for (let i = 0; i < 2; i++) { await sync(a); await sync(b); }
@@ -343,7 +344,7 @@ async stats() {
   check('leap day streak, New Year week, and best-week ties are exact', mathOk);
 
   // Tap year calendar square & verify line updates
-  await a.click('#libStats'); await a.waitForSelector('#sheet .st-cal');
+  await a.click('#libStats'); await stOpen(a, 'weeks'); await a.waitForSelector('#sheet .st-cal');
   const noteBefore = await a.locator('#sheet .st-wide .st-note').first().innerText();
   await a.locator('#sheet .st-cal rect.st-c4, #sheet .st-cal rect.st-c3, #sheet .st-cal rect.st-c2, #sheet .st-cal rect.st-c1').first().click({ force: true });
   const noteAfter = await a.locator('#sheet .st-wide .st-note').first().innerText();
@@ -382,30 +383,20 @@ async stats() {
     return performance.now() - t0;
   });
   check('5 years of data and 500 books open under 100 ms', openMs < 100, `${openMs.toFixed(1)} ms`);
-  await perf.waitForSelector('#sheet .st-cal');
-  await perf.click('#sheet .st-more');
-  await perf.waitForTimeout(450);
-  const ov390 = await perf.evaluate(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; });
-  check('no horizontal overflow at 390 px', ov390);
-  await shot(perf, 'stats-390-light');
-  await perf.evaluate(() => { const s = document.querySelector('#sheet'); s.scrollTop = s.querySelector('.st-more').offsetTop - 10; });
-  await perf.waitForTimeout(450);
-  await shot(perf, 'stats-390-more-light');
-  await perf.evaluate(() => { document.documentElement.dataset.paper = 'night'; document.querySelector('#sheet').scrollTop = 0; });
-  await perf.waitForTimeout(100);
-  await shot(perf, 'stats-390-dark');
-  await perf.setViewportSize({ width: 800, height: 1340 });
-  await perf.evaluate(() => { document.documentElement.dataset.paper = 'paper'; document.querySelector('#sheet').scrollTop = 0; });
-  await perf.waitForTimeout(150);
-  const ov800 = await perf.evaluate(() => { const s = document.querySelector('#sheet'); return s.scrollWidth <= s.clientWidth + 1; });
-  check('no horizontal overflow at 800x1340', ov800);
-  await shot(perf, 'stats-800-light');
-  await perf.evaluate(() => { const s = document.querySelector('#sheet'); s.scrollTop = s.querySelector('.st-more').offsetTop - 10; });
-  await perf.waitForTimeout(150);
-  await shot(perf, 'stats-800-more-light');
-  await perf.evaluate(() => { document.documentElement.dataset.paper = 'night'; document.querySelector('#sheet').scrollTop = 0; });
-  await perf.waitForTimeout(100);
-  await shot(perf, 'stats-800-dark');
+  await perf.evaluate(() => __ns.S.save('marks', 'cfg-goal', { t: 'cfg', book: '-', week: 1, month: 4, year: 30 }));
+  const view = (p) => p.evaluate(() => { const s = document.querySelector('#sheet'), r = [...s.querySelectorAll('.st-line')].map((x) => x.getBoundingClientRect()); return { wide: s.scrollWidth <= s.clientWidth + 1, fits: s.scrollHeight <= s.clientHeight + 1, charts: s.querySelectorAll('svg.st-svg').length, lines: r.length, tall: r.every((x) => x.height >= 48 && x.height < 64) }; });
+  for (const [w, hh] of [[390, 844], [800, 1340]]) {
+    await perf.setViewportSize({ width: w, height: hh });
+    for (const paper of ['paper', 'night']) {
+      await perf.evaluate((x) => { __back(); document.documentElement.dataset.paper = x; __ns.statsSheet(); }, paper); await perf.waitForSelector('#sheet .st-line'); await perf.waitForTimeout(450);
+      const v = await view(perf); if (paper === 'paper') check(`the first screen is calm and fits without scrolling at ${w} px`, v.wide && v.fits && !v.charts && v.lines === 5 && v.tall, JSON.stringify(v));
+      await shot(perf, `stats-${w}-${paper}`);
+    }
+    await perf.evaluate(() => { __back(); document.documentElement.dataset.paper = 'paper'; __ns.statsSheet(); });
+    for (const k of ['when', 'weeks', 'what', 'ai', 'all']) { await stOpen(perf, k); const t0 = await perf.locator(`#sheet [data-k=${k}] .st-line`).boundingBox(); await perf.waitForTimeout(420); check(`${k}: opens on screen, nothing sticks out at ${w} px`, (await view(perf)).wide && t0.y >= 0 && t0.y < hh, JSON.stringify(t0)); await shot(perf, `stats-${w}-${k}`); }
+    await perf.locator('#sheet .st-body .seg button', { hasText: 'Articles' }).click(); check(`choosing Articles keeps the line open at ${w} px`, await perf.locator('#sheet [data-k=all] .st-body').isVisible());
+  }
+  await perf.click('#sheet [data-k=all] .st-line'); check('a second tap closes the line', await perf.locator('#sheet .st-body:visible').count() === 0);
 },
 async safety() { // each of these once lost something or never settled
   const a = await device('A'), b = await device('B'), writes = () => log.filter((l) => /^PATCH/.test(l)).length, still = async (n) => { for (let i = 0; i < 2; i++) { await sync(a); await sync(b); } const w = writes(); for (let i = 0; i < 2; i++) { await sync(a); await sync(b); } await a.waitForTimeout(300); check(n, writes() === w, `${writes() - w} writes`); };
@@ -426,7 +417,7 @@ async devices() { // devices list, sign-out mark, removal tombstone, 15-min thro
   await a.click('#sync'); const dsText = await a.locator('#sheet').innerText();
   check('Drive sheet shows This device, other device, and truthful sign-out note', dsText.includes('This device') && dsText.includes('POCO M2 Pro') && /active/.test(dsText) && /does not sign it out/.test(dsText) && /Google Account/.test(dsText), dsText.slice(0, 400));
   await a.evaluate(() => __back());
-  await a.click('#libStats'); await a.waitForSelector('#sheet .tiles'); check('Stats page shows Devices line', (await a.locator('#sheet').innerText()).includes('Devices: This device')); await a.evaluate(() => __back());
+  await a.click('#libStats'); await stOpen(a, 'all'); check('Stats page shows Devices line', (await a.locator('#sheet').innerText()).includes('Devices: This device')); await a.evaluate(() => __back());
   // No needless rewriting of library.json within 15 minutes
   const w0 = log.filter((l) => /^PATCH/.test(l)).length;
   for (let i = 0; i < 3; i++) { await sync(a); await sync(b); }
@@ -630,7 +621,7 @@ async speed() { // generous limits to catch big regressions without flaking on a
   t0 = performance.now(); await a.fill('#find', 'Speed Book 299'); await a.waitForFunction(() => document.querySelectorAll('#grid .bk').length === 1);
   check('library search over 300 books finds off-window book fast', performance.now() - t0 < 1500);
   await a.fill('#find', '');
-  t0 = performance.now(); await a.click('#libStats'); await a.waitForSelector('#sheet .tiles'); const stMs = performance.now() - t0; await a.evaluate(() => __back());
+  t0 = performance.now(); await a.click('#libStats'); await a.waitForSelector('#sheet .st-line'); const stMs = performance.now() - t0; await a.evaluate(() => __back());
   t0 = performance.now(); await a.click('#libNotes'); await a.waitForSelector('#sheet .it'); const ntMs = performance.now() - t0; await a.evaluate(() => __back());
   check('stats and notes sheets open fast on 300 books / 900 marks', stMs < 2000 && ntMs < 2000, `stats=${Math.round(stMs)}ms notes=${Math.round(ntMs)}ms`);
   // Open book, turn page, search, and relaunch straight into last book via snapshot
@@ -1674,7 +1665,7 @@ async course() {
   await a.evaluate(() => __back()); // course home
   await a.evaluate(() => __back()); // library
   await a.click('#libStats');
-  await a.waitForSelector('#sheet .tiles');
+  await stOpen(a, 'all');
   const stTxt = await a.locator('#sheet').innerText();
   check('statsSheet works cleanly with course reading minutes', stTxt.includes('Your reading') && !stTxt.includes('undefined'));
   await a.evaluate(() => __back());
@@ -1706,12 +1697,12 @@ async goal() { // how many books in a week, month, year: counted from real finis
   const st = await a.evaluate(async () => { const { goalState } = await import('./stats.js'), D = (...x) => +new Date(...x), f = [D(2027, 0, 1, 0, 0), D(2026, 11, 31, 23, 59), D(2026, 11, 28, 0, 0), D(2026, 11, 27, 23, 59), D(2026, 0, 1, 0, 0), D(2025, 11, 31, 23, 59)], g = { week: 2, month: 3, year: 12 }, r = (...x) => goalState(g, f, new Date(...x)).map((q) => q.done + '/' + q.n + ':' + q.days).join(' '); return { sun: r(2026, 11, 27, 22), mon: r(2026, 11, 28, 0, 1), last: r(2026, 11, 31, 23, 59), none: goalState({ week: 0 }, f, new Date()).length, bad: goalState({ year: 'x' }, f, new Date()).length }; });
   // the week of 28 Dec 2026 runs into January 2027, the month and the year do not
   check('weeks start on Monday, months and years end at midnight', st.sun === '1/2:1 3/3:5 4/12:5' && st.mon === '3/2:7 3/3:4 4/12:4' && st.last === '3/2:4 3/3:1 4/12:1' && st.none === 0 && st.bad === 0, JSON.stringify(st));
-  const open = (p) => p.evaluate(() => __ns.statsSheet()).then(() => p.waitForSelector('#sheet .st-goal')), txt = (p) => p.locator('#sheet .st-goal').innerText();
-  await open(a); check('no goal yet: it asks', (await txt(a)).includes('How many books'));
-  await btn(a, 'Set a goal').click(); await btn(a, 'Cancel').click(); check('Cancel leaves no goal', (await txt(a)).includes('How many books')); await btn(a, 'Set a goal').click(); const plus = (n) => a.locator(`#sheet [aria-label="${n}: more"]`);
+  const open = (p) => p.evaluate(() => __ns.statsSheet()).then(() => p.waitForSelector('#sheet .st-goal')).then(async () => { if (await p.locator('#sheet .st-gl').count()) await p.click('#sheet .st-gl'); }), txt = (p) => p.locator('#sheet .st-goal').innerText();
+  await open(a); check('no goal yet: it asks', (await txt(a)).includes('Set a reading goal'));
+  await btn(a, 'Set a reading goal').click(); await btn(a, 'Cancel').click(); check('Cancel leaves no goal', (await txt(a)).includes('Set a reading goal')); await btn(a, 'Set a reading goal').click(); const plus = (n) => a.locator(`#sheet [aria-label="${n}: more"]`);
   for (let i = 0; i < 3; i++) await plus('A month').click(); await a.fill('#sheet [aria-label="A year, number of books"]', '12'); await plus('A week').click(); await a.locator('#sheet [aria-label="A week: fewer"]').click(); await a.locator('#sheet [aria-label="A week: fewer"]').click();
-  await shot(a, 'goal-edit-390'); await btn(a, 'Save').click(); await a.waitForTimeout(200);
-  let t = await txt(a); check('the goal is shown', t.includes('0 of 3 books') && t.includes('0 of 12 books') && !t.includes('This week'), t);
+  await shot(a, 'goal-edit-390'); await btn(a, 'Save').click(); await a.waitForTimeout(200); await a.evaluate(() => __back()); await a.waitForTimeout(100);
+  await open(a);  let t = await txt(a); check('the goal is shown', t.includes('0 of 3 books') && t.includes('0 of 12 books') && !t.includes('This week'), t);
   await a.evaluate(() => { __ns.Cloud.noteRead('gone1', (e) => { e.m = 60; e.d = Date.now(); e.t = 'A finished book'; e.k = 'b'; }); __ns.Cloud.noteRead('gone2', (e) => { e.d = Date.now(); e.t = 'An article'; e.k = 'a'; }); __back(); });
   await open(a); t = await txt(a); check('a finished book counts, an article does not', t.includes('1 of 3 books') && t.includes('1 of 12 books') && t.includes('2 books to go'), t); await shot(a, 'goal-390');
   const wide = await a.evaluate(() => document.querySelector('#sheet').scrollWidth <= document.querySelector('#sheet').clientWidth + 1); check('nothing sticks out', wide);
@@ -1977,7 +1968,7 @@ export async function aiToken(fresh) {
 
   // the same Gemini, for the reading numbers: counted by the app, asked only on a tap, kept for the day
   await a.evaluate(() => { const [id, b] = [...__ns.S.books][0]; __ns.Cloud.noteRead(id, (e) => { e.m = 40; e.t = b.title; e.k = 'b'; }); for (let i = 0; i < 40; i++) __ns.Cloud.addMinute(new Date().toLocaleDateString('en-CA')); });
-  await a.evaluate(() => __ns.statsSheet());
+  await a.evaluate(() => __ns.statsSheet()); await stOpen(a, 'ai');
   const nCalls = aiCalls.length, sb = btn(a, 'What does my reading say about me?');
   await sb.waitFor(); await a.waitForTimeout(150);
   check('opening the stats sends nothing to Gemini', aiCalls.length === nCalls);
@@ -1985,7 +1976,7 @@ export async function aiToken(fresh) {
   const stB = aiCalls.at(-1).body;
   check('a tap sends the counted numbers only', stB.mode === 'stats' && stB.text.includes('In all ') && !stB.about && !stB.before, JSON.stringify(stB).slice(0, 500));
   await shot(a, 'stats-gemini-390');
-  await a.evaluate(() => { __back(); }); await a.evaluate(() => __ns.statsSheet());
+  await a.evaluate(() => { __back(); }); await a.evaluate(() => __ns.statsSheet()); await stOpen(a, 'ai');
   await a.waitForSelector('#sheet .st-ai .ai-ans strong');
   check('the answer is kept, not asked again', aiCalls.length === nCalls + 1);
   await a.evaluate(() => __back());

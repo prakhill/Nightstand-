@@ -297,22 +297,6 @@ export function computeStats(ctx, now = new Date()) {
   };
 }
 
-function buildLead(d, span) {
-  const parts = [];
-  if (d.hourTotal >= MIN_HONEST && d.bestHour >= 0 && d.activeDays >= 5 && d.bestDow >= 0) {
-    parts.push(`You read most at ${fmtHour(d.bestHour)}, mostly on ${DAY_FULL[d.bestDow]}s.`);
-  } else if (d.hourTotal >= MIN_HONEST && d.bestHour >= 0) {
-    parts.push(`You read most at ${fmtHour(d.bestHour)}.`);
-  } else if (d.activeDays >= 5 && d.bestDow >= 0) {
-    parts.push(`You read mostly on ${DAY_FULL[d.bestDow]}s.`);
-  }
-  if (d.bestWeek && d.bestWeek.m > 0) {
-    const tie = d.bestWeekTies > 1 ? ` (tied with ${d.bestWeekTies - 1} ${d.bestWeekTies === 2 ? 'other' : 'others'})` : '';
-    parts.push(`Your best week was ${fmtWeekRange(d.bestWeek.mon, d.refY)}, ${span(d.bestWeek.m)}${tie}.`);
-  }
-  return parts.length ? parts.join(' ') : 'Once you start reading, your patterns and best weeks will appear here.';
-}
-
 function barChart({ items, height = 108, padB = 22, padT = 8, aria, hint, onFmt, peak = -1, labels = [], h }) {
   const W = 320, plotH = height - padT - padB, n = items.length;
   const max = items.reduce((a, x) => Math.max(a, x.v), 0) || 1;
@@ -459,21 +443,21 @@ export function goalState(goal, finDates, now) {
   return GOALS.map(([k, label]) => { const n = Math.floor(Number(goal?.[k]) || 0), [a, b] = span[k]; return { k, label, n, done: finDates.filter((x) => x >= +a && x < +b).length, days: Math.round((+b - +new Date(y, m, t)) / 864e5) }; }).filter((g) => g.n > 0);
 }
 function goalCard({ h, S }, d) {
-  const box = h('div', { class: 'st-card st-goal' }), books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
+  const box = h('div', { class: 'st-goal' }), books = (n) => `${n} ${n === 1 ? 'book' : 'books'}`;
   const saved = () => S.marks.get('cfg-goal') || {};
-  const head = (btn) => h('div', { class: 'st-ch' }, h('b', {}, 'Reading goal'), btn);
+  let wide = false;
   const show = () => {
     const l = goalState(saved(), d.finDates, new Date());
-    if (!l.length) return box.replaceChildren(head(null), h('p', { class: 'dim', style: 'margin:0 0 10px' }, 'How many books do you want to finish in a week, a month or a year?'), h('button', { class: 'btn q', style: 'width:100%', onclick: edit }, 'Set a goal'));
-    box.replaceChildren(head(h('button', { class: 'chip', onclick: edit }, 'Change')), ...l.map((g) => {
-      const bar = h('i', { class: 'anim' }), left = g.n - g.done, every = g.days / left; bar.style.width = Math.min(100, Math.round(g.done / g.n * 100)) + '%';
+    if (!l.length) return box.replaceChildren(h('button', { class: 'st-link', onclick: edit }, 'Set a reading goal'));
+    box.replaceChildren(h('button', { class: 'st-gl', 'aria-expanded': String(wide), onclick: () => { wide = !wide; show(); box.querySelector('.st-gl').focus({ preventScroll: true }); } }, ...l.map((g) => {
+      const bar = h('i'), left = g.n - g.done, every = g.days / left; bar.style.width = Math.min(100, Math.round(g.done / g.n * 100)) + '%';
       const note = left <= 0 ? (left < 0 ? `Goal reached, and ${books(-left)} more` : 'Goal reached') : `${books(left)} to go, ${g.days === 1 ? 'last day' : g.days + ' days left'}` + (left > 1 && every >= 2 ? `: about one every ${Math.floor(every)} days` : '');
-      return h('div', { class: 'st-sp' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, g.label), h('b', {}, `${g.done} of ${books(g.n)}`)), h('div', { class: 'bar' }, bar), h('small', { class: 'dim' }, note));
-    }), h('p', { class: 'dim', style: 'font-size:13px;margin:10px 0 0' }, 'Books count on the day you finish them. Articles do not count.'));
+      return h('span', { class: 'st-sp' }, h('span', { class: 'row' }, h('span', { class: 'grow' }, g.label), h('span', { class: 'dim' }, `${g.done} of ${books(g.n)}`)), h('span', { class: 'bar' }, bar), wide ? h('small', { class: 'dim' }, note) : null);
+    })), ...(wide ? [h('p', { class: 'dim', style: 'font-size:13px;margin:8px 0' }, 'Books count on the day you finish them. Articles do not count.'), h('button', { class: 'chip', onclick: edit }, 'Change')] : []));
   };
   const edit = () => {
     const g = Object.fromEntries(GOALS.map(([k]) => [k, Math.floor(Number(saved()[k]) || 0)]));
-    box.replaceChildren(head(null), ...GOALS.map(([k, , label, max]) => {
+    box.replaceChildren(h('b', {}, 'Books to finish'), ...GOALS.map(([k, , label, max]) => {
       const out = h('input', { type: 'number', inputMode: 'numeric', min: '0', max: String(max), placeholder: '0', 'aria-label': `${label}, number of books`, style: 'width:72px;text-align:center', oninput: () => { g[k] = Math.max(0, Math.min(max, Math.floor(Number(out.value)) || 0)); }, onfocus: () => out.select() }), step = (n) => { g[k] = Math.max(0, Math.min(max, g[k] + n)); out.value = g[k] || ''; }; step(0);
       return h('div', { class: 'row', style: 'gap:6px;margin:6px 0' }, h('span', { class: 'grow' }, label), h('button', { class: 'chip st-step', 'aria-label': `${label}: fewer`, onclick: () => step(-1) }, '\u2212'), out, h('button', { class: 'chip st-step', 'aria-label': `${label}: more`, onclick: () => step(1) }, '+'));
     }), h('div', { class: 'row', style: 'gap:10px;margin-top:10px' }, h('button', { class: 'btn q grow', onclick: show }, 'Cancel'), h('button', { class: 'btn grow', onclick: async (e) => { e.currentTarget.disabled = true; await S.save('marks', 'cfg-goal', { t: 'cfg', book: '-', ...g }); show(); } }, 'Save')));
@@ -499,7 +483,7 @@ function geminiCard(ctx, d) {
     }
   };
   if (said?.text === text) show(said.A, said.t);
-  return h('div', { class: 'st-card st-ai' }, box, note, btn, info);
+  return h('div', { class: 'st-ai' }, box, note, btn, info);
 }
 
 function weekDiffText(cur, prev, span) {
@@ -510,107 +494,104 @@ function weekDiffText(cur, prev, span) {
 }
 
 export function renderStats(ctx, cached = null) {
-  const { h, sheet, closeSheet, openBook, span, deviceRows, connected, only = '', showAll = false, more = false, setMore, reopen } = ctx;
-  const d = cached || computeStats(ctx);
-  const redraw = (o = only, a = showAll, m = more) => { setMore?.(m); const box = document.querySelector('#sheet'), top = box?.scrollTop || 0; renderStats({ ...ctx, only: o, showAll: a, more: m }, d); if (box) box.scrollTop = top; }; // stays where you were
+  const { h, sheet, closeSheet, openBook, span, deviceRows, connected } = ctx;
+  const d = cached || computeStats(ctx), c = d.counts, days = (n) => `${n} ${n === 1 ? 'day' : 'days'}`;
+  const grid = (...k) => h('div', { class: 'st-grid' }, ...k);
+  const habitRow = (lbl, val, note) => h('div', { class: 'st-row' }, h('div', {}, h('span', {}, lbl), note ? h('small', { class: 'dim' }, note) : null), h('b', {}, val));
 
-  // Insight tiles strip (4 calm tiles)
-  const kpi = (val, lbl, sub) => h('div', {}, h('b', {}, val), h('span', {}, lbl), h('small', { class: 'dim' }, sub));
-  const kpis = h('div', { class: 'st-kpis' },
-    kpi(span(d.thisWeek), 'This week', weekDiffText(d.thisWeek, d.lastWeek, span)),
-    kpi(`${d.longest} ${d.longest === 1 ? 'day' : 'days'}`, 'Longest run', d.curStreak ? `Now: ${d.curStreak} ${d.curStreak === 1 ? 'day' : 'days'}` : 'Not active today'),
-    kpi(d.bestDay ? span(d.bestDay.m) : '—', 'Best day', d.bestDay ? `${fmtDay(d.bestDay.dt, d.refY)}${d.bestDayTies > 1 ? ` (+${d.bestDayTies - 1} tied)` : ''}` : 'No reading yet'),
-    kpi(d.activeDays ? span(d.avgDay) : '—', 'Daily average', d.activeDays ? 'per reading day' : 'No reading yet'),
-  );
+  // ---- What each line opens; its charts are only made then ----
+  const when = () => {
+    let hoursKids;
+    if (d.hourTotal < MIN_HONEST) {
+      hoursKids = [h('p', { class: 'dim st-empty' }, `Read for an hour to see the times you usually read${d.hourTotal > 0 ? ` (${Math.round(d.hourTotal)} min so far)` : ''}.`)];
+    } else {
+      const items = d.hourSum.map((v, i) => ({ v, h: i }));
+      const labels = [{ x: 10, t: '12a', anchor: 'start' }, { x: 86, t: '6a' }, { x: 166, t: '12p' }, { x: 246, t: '6p' }, { x: 314, t: '11p', anchor: 'end' }];
+      const pct = (v) => `${Math.round((v / d.hourTotal) * 100)}%`;
+      const [svg, note] = barChart({
+        items, peak: d.bestHour, labels, h,
+        aria: `Reading by hour of day. Most at ${fmtHour(d.bestHour)} with ${span(d.hourSum[d.bestHour])}.`,
+        hint: `Peak hour: ${fmtHour(d.bestHour)} (${span(d.hourSum[d.bestHour])}). Tap a bar.`,
+        onFmt: (it) => `${fmtHour(it.h)}: ${it.v ? span(it.v) : 'no reading'}`,
+      });
+      hoursKids = [svg, note, h('p', { class: 'st-periods dim' }, `Morning ${pct(d.periods.morning)} · Afternoon ${pct(d.periods.afternoon)} · Evening ${pct(d.periods.evening)} · Night ${pct(d.periods.night)}`)];
+    }
+    const hoursCard = card(h, '', 'Hours of the day', `Counted since ${d.sinceLabel}`, ...hoursKids);
 
-  // Card: When you read (24 bars, honest gate at 60 min)
-  let hoursKids;
-  if (d.hourTotal < MIN_HONEST) {
-    hoursKids = [h('p', { class: 'dim st-empty' }, `Read for an hour to see the times you usually read${d.hourTotal > 0 ? ` (${Math.round(d.hourTotal)} min so far)` : ''}.`)];
-  } else {
-    const items = d.hourSum.map((v, i) => ({ v, h: i }));
-    const labels = [{ x: 10, t: '12a', anchor: 'start' }, { x: 86, t: '6a' }, { x: 166, t: '12p' }, { x: 246, t: '6p' }, { x: 314, t: '11p', anchor: 'end' }];
-    const pct = (v) => `${Math.round((v / d.hourTotal) * 100)}%`;
-    const [svg, note] = barChart({
-      items, peak: d.bestHour, labels, h,
-      aria: `Reading by hour of day. Most at ${fmtHour(d.bestHour)} with ${span(d.hourSum[d.bestHour])}.`,
-      hint: `Peak hour: ${fmtHour(d.bestHour)} (${span(d.hourSum[d.bestHour])}). Tap a bar for details.`,
-      onFmt: (it) => `${fmtHour(it.h)}: ${it.v ? span(it.v) : 'no reading'}`,
-    });
-    hoursKids = [svg, note, h('p', { class: 'st-periods dim' }, `Morning ${pct(d.periods.morning)} · Afternoon ${pct(d.periods.afternoon)} · Evening ${pct(d.periods.evening)} · Night ${pct(d.periods.night)}`)];
-  }
-  const hoursCard = card(h, '', 'When you read', `Counted since ${d.sinceLabel}`, ...hoursKids);
+    // Card: Day of the week (averages, not totals!)
+    let dowKids;
+    if (!d.total) {
+      dowKids = [h('p', { class: 'dim st-empty' }, 'Read on a few days to see your weekly pattern.')];
+    } else {
+      const step = 320 / 7;
+      const items = DAY_SHORT.map((name, i) => ({ v: d.dowAvg[i], name, full: DAY_FULL[i], sum: d.dowSum[i], n: d.dowCount[i] }));
+      const labels = DAY_SHORT.map((t, i) => ({ x: i * step + step / 2, t }));
+      const [svg, note] = barChart({
+        items, peak: d.bestDow, labels, h,
+        aria: `Average reading per day of the week since ${fmtDay(d.firstDt, d.refY)}. Highest on ${DAY_FULL[d.bestDow]}s, ${span(d.dowAvg[d.bestDow])} on average.`,
+        hint: `Average per day since ${fmtDay(d.firstDt, d.refY)}. Tap a bar.`,
+        onFmt: (it) => `${it.full}s: ${span(it.v)} avg (${span(it.sum)} across ${it.n})`,
+      });
+      dowKids = [svg, note];
+    }
+    const dowCard = card(h, '', 'Day of the week', 'Average per day', ...dowKids);
+    return [grid(hoursCard, dowCard)];
+  };
 
-  // Card: Day of the week (averages, not totals!)
-  let dowKids;
-  if (!d.total) {
-    dowKids = [h('p', { class: 'dim st-empty' }, 'Read on a few days to see your weekly pattern.')];
-  } else {
-    const step = 320 / 7;
-    const items = DAY_SHORT.map((name, i) => ({ v: d.dowAvg[i], name, full: DAY_FULL[i], sum: d.dowSum[i], n: d.dowCount[i] }));
-    const labels = DAY_SHORT.map((t, i) => ({ x: i * step + step / 2, t }));
-    const [svg, note] = barChart({
-      items, peak: d.bestDow, labels, h,
-      aria: `Average reading per day of the week since ${fmtDay(d.firstDt, d.refY)}. Highest on ${DAY_FULL[d.bestDow]}s, ${span(d.dowAvg[d.bestDow])} on average.`,
-      hint: `Average per day since ${fmtDay(d.firstDt, d.refY)}. Tap a bar for details.`,
-      onFmt: (it) => `${it.full}s: ${span(it.v)} avg (${span(it.sum)} across ${it.n})`,
-    });
-    dowKids = [svg, note];
-  }
-  const dowCard = card(h, '', 'Day of the week', 'Average per day', ...dowKids);
+  const weeks = () => {
+    let weekKids;
+    if (!d.total) {
+      weekKids = [h('p', { class: 'dim st-empty' }, 'Your last 12 weeks will appear once you start reading.')];
+    } else {
+      const step = 320 / 12, peak12 = d.last12Weeks.reduce((b, w, i, a) => w.m > (b < 0 ? 0 : a[b].m) ? i : b, -1);
+      const items = d.last12Weeks.map((w) => ({ v: w.m, mon: w.mon }));
+      const labels = [
+        { x: step / 2 + 2, t: fmtWeekShort(d.last12Weeks[0].mon), anchor: 'start' },
+        { x: 6 * step + step / 2, t: fmtWeekShort(d.last12Weeks[6].mon) },
+        { x: 12 * step - 2, t: 'Now', anchor: 'end' },
+      ];
+      const [svg, note] = barChart({
+        items, peak: peak12, labels, h,
+        aria: `Weekly reading for the last 12 weeks. Best week ever was ${fmtWeekRange(d.bestWeek.mon, d.refY)}, ${span(d.bestWeek.m)}.`,
+        hint: `Tap a bar.`,
+        onFmt: (it) => `${fmtWeekRange(it.mon, d.refY)}: ${it.v ? span(it.v) : 'no reading'}`,
+      });
+      weekKids = [svg, note];
+    }
+    const bestWkSub = d.bestWeek ? `Best: ${fmtWeekRange(d.bestWeek.mon, d.refY)}, ${span(d.bestWeek.m)}${d.bestWeekTies > 1 ? ` (tied)` : ''}` : '';
+    const weekCard = card(h, '', 'Week by week', bestWkSub, ...weekKids);
 
-  // Card: Week by week (last 12 Monday-start weeks)
-  let weekKids;
-  if (!d.total) {
-    weekKids = [h('p', { class: 'dim st-empty' }, 'Your last 12 weeks will appear once you start reading.')];
-  } else {
-    const step = 320 / 12, peak12 = d.last12Weeks.reduce((b, w, i, a) => w.m > (b < 0 ? 0 : a[b].m) ? i : b, -1);
-    const items = d.last12Weeks.map((w) => ({ v: w.m, mon: w.mon }));
-    const labels = [
-      { x: step / 2 + 2, t: fmtWeekShort(d.last12Weeks[0].mon), anchor: 'start' },
-      { x: 6 * step + step / 2, t: fmtWeekShort(d.last12Weeks[6].mon) },
-      { x: 12 * step - 2, t: 'Now', anchor: 'end' },
-    ];
-    const [svg, note] = barChart({
-      items, peak: peak12, labels, h,
-      aria: `Weekly reading for the last 12 weeks. Best week ever was ${fmtWeekRange(d.bestWeek.mon, d.refY)}, ${span(d.bestWeek.m)}.`,
-      hint: `Tap a week to see its dates and minutes.`,
-      onFmt: (it) => `${fmtWeekRange(it.mon, d.refY)}: ${it.v ? span(it.v) : 'no reading'}`,
-    });
-    weekKids = [svg, note];
-  }
-  const bestWkSub = d.bestWeek ? `Best: ${fmtWeekRange(d.bestWeek.mon, d.refY)}, ${span(d.bestWeek.m)}${d.bestWeekTies > 1 ? ` (tied)` : ''}` : '';
-  const weekCard = card(h, '', 'Week by week', bestWkSub, ...weekKids);
+    // Card: Month by month (last 12 months) — paired beside Week by week for a balanced 2-col layout
+    let monKids;
+    if (!d.total) monKids = [h('p', { class: 'dim st-empty' }, 'Your monthly totals will appear here.')];
+    else {
+      const step = 320 / 12, peakM = d.last12Months.reduce((b, x, i, a) => x.m > (b < 0 ? 0 : a[b].m) ? i : b, -1);
+      const labels = [0, 3, 6, 9, 11].map((i) => ({ x: i === 0 ? 4 : i === 11 ? 316 : i * step + step / 2, t: MON_SHORT[d.last12Months[i].dt.getMonth()], anchor: i === 0 ? 'start' : i === 11 ? 'end' : 'middle' }));
+      const [svg, note] = barChart({
+        items: d.last12Months.map((x) => ({ v: x.m, dt: x.dt })), peak: peakM, labels, h,
+        aria: 'Reading minutes for each of the last 12 months.',
+        hint: 'Tap a bar.',
+        onFmt: (it) => `${MON_FULL[it.dt.getMonth()]} ${it.dt.getFullYear()}: ${it.v ? span(it.v) : 'no reading'}`,
+      });
+      monKids = [svg, note];
+    }
+    const monthCard = card(h, '', 'Month by month', 'Last 12 months', ...monKids);
 
-  // Card: Month by month (last 12 months) — paired beside Week by week for a balanced 2-col layout
-  let monKids;
-  if (!d.total) monKids = [h('p', { class: 'dim st-empty' }, 'Your monthly totals will appear here.')];
-  else {
-    const step = 320 / 12, peakM = d.last12Months.reduce((b, x, i, a) => x.m > (b < 0 ? 0 : a[b].m) ? i : b, -1);
-    const labels = [0, 3, 6, 9, 11].map((i) => ({ x: i === 0 ? 4 : i === 11 ? 316 : i * step + step / 2, t: MON_SHORT[d.last12Months[i].dt.getMonth()], anchor: i === 0 ? 'start' : i === 11 ? 'end' : 'middle' }));
-    const [svg, note] = barChart({
-      items: d.last12Months.map((x) => ({ v: x.m, dt: x.dt })), peak: peakM, labels, h,
-      aria: 'Reading minutes for each of the last 12 months.',
-      hint: 'Tap a month to see minutes.',
-      onFmt: (it) => `${MON_FULL[it.dt.getMonth()]} ${it.dt.getFullYear()}: ${it.v ? span(it.v) : 'no reading'}`,
-    });
-    monKids = [svg, note];
-  }
-  const monthCard = card(h, '', 'Month by month', 'Last 12 months', ...monKids);
+    // Card: Year calendar (single SVG, HTML month labels stay crisp at 11px at every width)
+    const cal = yearCalendar(d, span, h);
+    const calCard = card(h, 'st-wide', 'Year calendar', cal.legend, cal.mRow, cal.svg, cal.note);
+    const facts = d.total ? h('div', { class: 'st-facts' },
+      habitRow('Best day', span(d.bestDay.m), `${fmtDay(d.bestDay.dt, d.refY)}${d.bestDayTies > 1 ? ` (+${d.bestDayTies - 1} tied)` : ''}`),
+      habitRow('Longest run', days(d.longest), d.curStreak ? `Now: ${days(d.curStreak)}` : 'Not active today'),
+      habitRow('Daily average', span(d.avgDay), 'per reading day')) : null;
+    return [facts, grid(weekCard, monthCard, calCard)];
+  };
 
-  // Card: Year calendar (single SVG, HTML month labels stay crisp at 11px at every width)
-  const cal = yearCalendar(d, span, h);
-  const calCard = card(h, 'st-wide', 'Year calendar', cal.legend, cal.mRow, cal.svg, cal.note);
-
-  // Folded "More" section
-  const moreBtn = h('button', { class: 'chip st-more', 'aria-expanded': String(more), onclick: () => redraw(only, showAll, !more) }, more ? 'Less' : 'More');
-  let moreGrid = null;
-  if (more) {
+  const what = () => {
     // Topics you read most (top 6)
     const topicKids = d.topics.length ? topicChart(d.topics, span, h) : [h('p', { class: 'dim st-empty' }, 'Read sorted books to see your top topics.')];
 
     // Habits: average sitting, pages/hour, present book left
-    const habitRow = (lbl, val, note) => h('div', { class: 'st-row' }, h('div', {}, h('span', {}, lbl), note ? h('small', { class: 'dim' }, note) : null), h('b', {}, val));
     const sitVal = d.sessM >= MIN_HONEST && d.sessN > 0 ? span(d.avgSitting) : '—';
     const sitNote = d.sessM >= MIN_HONEST ? `${d.sessN} ${d.sessN === 1 ? 'sitting' : 'sittings'} · Counted since ${d.sinceLabel}` : `Counted since ${d.sinceLabel} · Read for an hour (${Math.round(d.sessM)} min so far)`;
     const paceVal = d.paceM >= MIN_HONEST && d.paceP > 0 ? `${Math.round(d.pagesPerHour)}/h` : '—';
@@ -648,17 +629,10 @@ export function renderStats(ctx, cached = null) {
       });
       finKids = [svg, note];
     }
+    return [grid(card(h, '', 'Topics you read most', 'Top 6 by time', ...topicKids), card(h, '', 'Books finished per month', 'Known dates only', ...finKids), habitsCard, splitCard)];
+  };
 
-    moreGrid = h('div', { class: 'st-grid' },
-      card(h, '', 'Topics you read most', 'Top 6 by time', ...topicKids),
-      card(h, '', 'Books finished per month', 'Known dates only', ...finKids),
-      habitsCard,
-      splitCard,
-    );
-  }
-
-  // ---- Existing "Your reading" section below, kept in exact same order and wording ----
-  const c = d.counts;
+  let only = '', showAll = false;
   const tile = (n, l, s) => h('div', {}, h('b', {}, n), h('span', {}, l), h('small', { class: 'dim' }, s));
   const row = ({ id, b, pct, art, m }) => {
     const bar = h('i', { class: 'anim' }); bar.style.width = pct + '%';
@@ -668,38 +642,60 @@ export function renderStats(ctx, cached = null) {
       b.title, h('div', { class: 'bar' }, bar),
       h('small', {}, [`${pct}% read, ${100 - pct}% left`, rest ? `${rest} of ${b.pages} ${b.pages === 1 ? 'page' : 'pages'} left` : `${b.pages} ${b.pages === 1 ? 'page' : 'pages'}`, left >= 1 ? `about ${span(left)} to go` : '', m ? `read for ${span(m)}` : '', art ? b.site : ''].filter(Boolean).join(' · ')));
   };
-  const l = d.all.filter((x) => !only || x.art === (only === 'a')).sort((x, y) => (y.b.opened || y.b.added) - (x.b.opened || x.b.added));
-  const lim = showAll ? 9999 : 40;
-  const part = (name, k) => k.length ? [
-    h('div', { class: 'lab' }, `${name} (${k.length})`),
-    h('div', { class: 'cols' }, ...k.slice(0, lim).map(row)),
-    k.length > lim ? h('button', { class: 'chip', style: 'margin-top:10px', onclick: () => reopen ? redraw(only, true, more) : null }, `Show all ${k.length}`) : null,
-  ] : [];
-  const old = d.past.filter((x) => !only || x.k === only);
-  const { others, stateOf } = deviceRows(false);
-  const devLine = connected || others.length ? h('p', { class: 'dim', style: 'margin:12px 0 0;font-size:14px' }, 'Devices: ', ['This device', ...others.map(([, x]) => `${x.name || x.model || 'Device'} (${stateOf(x)})`)].join(' · ')) : null;
+  const everything = () => {
+    const again = (o, a) => { only = o; showAll = a; const box = document.querySelector('#sheet'), top = box?.scrollTop || 0; put('all'); if (box) box.scrollTop = top; };
+    const l = d.all.filter((x) => !only || x.art === (only === 'a')).sort((x, y) => (y.b.opened || y.b.added) - (x.b.opened || x.b.added)), lim = showAll ? 9999 : 40;
+    const part = (name, k) => k.length ? [
+      h('div', { class: 'lab' }, `${name} (${k.length})`),
+      h('div', { class: 'cols' }, ...k.slice(0, lim).map(row)),
+      k.length > lim ? h('button', { class: 'chip', style: 'margin-top:10px', onclick: () => again(only, true) }, `Show all ${k.length}`) : null,
+    ] : [];
+    const old = d.past.filter((x) => !only || x.k === only), { others, stateOf } = deviceRows(false);
+    return [
+      h('div', { class: 'tiles' },
+        tile(c[0][0], c[0][0] === 1 ? 'book finished' : 'books finished', `of ${c[0][1]}, ${c[0][2]} started`),
+        tile(c[1][0], c[1][0] === 1 ? 'article finished' : 'articles finished', `of ${c[1][1]}, ${c[1][2]} started`),
+        tile(span(d.today), 'today', d.curStreak > 1 ? `${d.curStreak} days in a row` : `${span(d.last7)} in 7 days`),
+        tile(span(d.total), 'in all', d.curStreak > 1 ? `${span(d.last7)} in 7 days` : 'since you started')),
+      h('div', { class: 'seg', style: 'margin-top:16px' }, ...[['', 'All'], ['b', 'Books'], ['a', 'Articles']].map(([k, n]) => h('button', { class: k === only ? 'on' : '', onclick: () => again(k, false) }, n))),
+      ...part('Reading now', l.filter((x) => x.pct > 0 && x.pct < 100)),
+      ...part('Finished', l.filter((x) => x.pct >= 100)),
+      ...part('Not started', l.filter((x) => !x.pct)),
+      old.length ? h('div', { class: 'lab' }, `Finished and removed (${old.length})`) : null,
+      ...old.map((x) => h('div', { class: 'it' }, x.t || 'Book')),
+      l.length || old.length ? null : h('p', { class: 'dim' }, only === 'a' ? 'No articles yet. In your browser, tap Share and choose Nightstand.' : 'Nothing here yet.'),
+      connected || others.length ? h('p', { class: 'dim', style: 'margin:14px 0 0;font-size:14px' }, 'Devices: ', ['This device', ...others.map(([, x]) => `${x.name || x.model || 'Device'} (${stateOf(x)})`)].join(' · ')) : null,
+    ];
+  };
+
+  // ---- The page: one number, the goal, and a few closed lines, each with its short answer ----
+  const usual = [d.hourTotal >= MIN_HONEST && d.bestHour >= 0 ? fmtHour(d.bestHour) : '', d.activeDays >= 5 && d.bestDow >= 0 ? DAY_FULL[d.bestDow] + 's' : ''].filter(Boolean).join(', ');
+  let shut = null; // stops a Gemini answer still being written when its line closes
+  const secs = [
+    ['when', 'When you read', usual && 'mostly ' + usual, when],
+    ['weeks', 'Weeks and months', d.bestWeek ? `best week ${span(d.bestWeek.m)}` : '', weeks],
+    ['what', 'What you read', d.topics.length ? `mostly ${d.topics[0].name}` : '', what],
+    ...(d.total ? [['ai', 'What Gemini sees', 'ask it', () => [geminiCard({ ...ctx, onClose: (f) => { shut = f; ctx.onClose?.(f); } }, d)]]] : []),
+    ['all', 'All books and articles', c[0][0] ? `${c[0][0]} ${c[0][0] === 1 ? 'book' : 'books'} finished` : '', everything],
+  ];
+  const els = new Map(), put = (k) => els.get(k).body.replaceChildren(...els.get(k).make().filter(Boolean));
+  const toggle = (k) => {
+    const me = els.get(k), box = document.querySelector('#sheet'), y = me.btn.getBoundingClientRect().top, opening = me.body.hidden;
+    shut?.(); shut = null;
+    for (const [n, e] of els) { const on = n === k && opening; e.btn.setAttribute('aria-expanded', String(on)); e.body.hidden = !on; if (!on) e.body.replaceChildren(); }
+    if (opening) put(k);
+    if (box) box.scrollTop += me.btn.getBoundingClientRect().top - y; // the tapped line stays under the finger
+  };
+  const lines = secs.map(([k, name, ans, make]) => {
+    const btn = h('button', { class: 'st-line', 'aria-expanded': 'false', onclick: () => toggle(k) }, h('span', { class: 'st-n' }, name), h('span', { class: 'st-a dim' }, ans), h('i', { class: 'st-v', 'aria-hidden': 'true' })), body = h('div', { class: 'st-body', hidden: true });
+    els.set(k, { btn, body, make }); return h('div', { class: 'st-sec', 'data-k': k }, btn, body);
+  });
 
   sheet('Your reading',
-    h('p', { class: 'st-lead' }, buildLead(d, span)),
-    kpis,
+    h('p', { class: 'st-big' }, h('b', {}, span(d.thisWeek)), ' this week'),
+    h('p', { class: 'dim st-under' }, !d.total ? 'Your reading time will show here.' : [weekDiffText(d.thisWeek, d.lastWeek, span), d.curStreak > 1 ? `${d.curStreak} days in a row` : ''].filter(Boolean).join(' · ')),
     goalCard(ctx, d),
-    d.total ? geminiCard(ctx, d) : null,
-    h('div', { class: 'st-grid' }, hoursCard, dowCard, weekCard, monthCard, calCard),
-    moreBtn,
-    moreGrid,
-    h('div', { class: 'tiles' },
-      tile(c[0][0], c[0][0] === 1 ? 'book finished' : 'books finished', `of ${c[0][1]}, ${c[0][2]} started`),
-      tile(c[1][0], c[1][0] === 1 ? 'article finished' : 'articles finished', `of ${c[1][1]}, ${c[1][2]} started`),
-      tile(span(d.today), 'today', d.curStreak > 1 ? `${d.curStreak} days in a row` : `${span(d.last7)} in 7 days`),
-      tile(span(d.total), 'in all', d.curStreak > 1 ? `${span(d.last7)} in 7 days` : 'since you started')),
-    devLine,
-    h('div', { class: 'seg', style: 'margin-top:16px' }, ...[['', 'All'], ['b', 'Books'], ['a', 'Articles']].map(([k, n]) => h('button', { class: k === only ? 'on' : '', onclick: () => redraw(k, false, more) }, n))),
-    ...part('Reading now', l.filter((x) => x.pct > 0 && x.pct < 100)),
-    ...part('Finished', l.filter((x) => x.pct >= 100)),
-    ...part('Not started', l.filter((x) => !x.pct)),
-    old.length ? h('div', { class: 'lab' }, `Finished and removed (${old.length})`) : null,
-    ...old.map((x) => h('div', { class: 'it' }, x.t || 'Book')),
-    l.length || old.length ? null : h('p', { class: 'dim' }, only === 'a' ? 'No articles yet. In your browser, tap Share and choose Nightstand.' : 'Nothing here yet.'));
+    h('div', { class: 'st-lines' }, ...lines));
   const sh = document.querySelector('#sheet');
   if (sh) sh.classList.add('full');
 }

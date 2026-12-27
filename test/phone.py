@@ -93,7 +93,7 @@ if not tap('Rename', 6, exact=True): print('OFFER', texts()[:600])
 time.sleep(4); names = sh('ls /sdcard/Download/Books/Finance'); check('the real file has a new name', names.strip().endswith('.pdf') and 'Two.pdf' not in names); print('NAME', names.strip())
 sh('am force-stop in.prateek.nightstand'); sh('am start -W -n ' + A); time.sleep(8); new = re.sub(r'\.pdf$', '', names.strip()); t = texts(new.split(' - ')[0]); shot('after-rename-restart'); check('the book is still there under its new name', len(new) > 3 and new.split(' - ')[0] in t); check('no made-up author in the name', new == 'Reading the Statements')
 
-tap('Your reading'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', bool(re.search(r'\d+% read, \d+% left', t))); check('a goal can be set', tap('Set a goal', 4) and tap('A year: more', 3) and tap('Save', 3, exact=True) and 'of 1 book' in texts('of 1 book')); shot('goal'); sh('input keyevent 4'); time.sleep(1)
+tap('Your reading'); shot('stats'); tap('All books and articles'); t = texts('% read'); shot('reading'); check('the reading page shows what is left', bool(re.search(r'\d+% read, \d+% left', t))); tap('All books and articles'); check('a goal can be set', tap('Set a reading goal', 4) and tap('A year: more', 3) and tap('Save', 3, exact=True) and 'of 1 book' in texts('of 1 book')); shot('goal'); sh('input keyevent 4'); time.sleep(1)
 
 # background sync foreground service: turn on, hide for >5 min, prove service runs & tick reached hidden page, turn off & prove stop
 sh('pm grant in.prateek.nightstand android.permission.POST_NOTIFICATIONS')
