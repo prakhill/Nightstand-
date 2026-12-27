@@ -24,11 +24,33 @@ const pack = (b, k) => {
 };
 export const days = () => ls('ns-days', {});
 export function addMinute(day) { const d = days(), m = d[device] ||= {}; m[day] = (m[day] || 0) + 1; put('ns-days', d); }
+const normHours = (a) => Array.from({ length: 24 }, (_, i) => Math.max(0, Number(a?.[i]) || 0));
+export const hours = () => ls('ns-hours', {});
+export function addHour(hr = new Date().getHours()) { const h = hours(), a = normHours(h[device]), i = ((hr | 0) % 24 + 24) % 24; a[i]++; h[device] = a; put('ns-hours', h); }
+const SESS_GAP = 15 * 60 * 1000;
+export const sess = () => ls('ns-sess', {});
+export function noteSess(now = Date.now()) { const s = sess(), cur = s[device] ||= { n: 0, m: 0 }, last = Number(ls('ns-sess-at', 0)) || 0; if (!last || now - last >= SESS_GAP || now < last) cur.n = (cur.n || 0) + 1; cur.m = (cur.m || 0) + 1; put('ns-sess', s); put('ns-sess-at', now); }
+export const pace = () => ls('ns-pace', {});
+let lastTurn = null;
+export function noteTurn(id, now = Date.now()) {
+  if (!id || (typeof document !== 'undefined' && document.hidden)) { lastTurn = null; return; }
+  const prev = lastTurn; lastTurn = { id, at: now };
+  if (!prev || prev.id !== id) return;
+  const dt = now - prev.at; if (dt < 5000 || dt > 600000) return;
+  const p = pace(), cur = p[device] ||= { p: 0, m: 0 };
+  cur.p = (cur.p || 0) + 1; cur.m = Math.round(((cur.m || 0) + dt / 60000) * 100) / 100; put('ns-pace', p);
+}
 
 // how long each book was read, per device, and when it was finished
 export const readLog = () => ls('ns-read', {});
 export function noteRead(id, f) { const l = readLog(), m = l[device] ||= {}; f(m[id] ||= { m: 0 }); put('ns-read', l); }
-export function moveRead(from, to) { const l = readLog(), m = l[device], x = m?.[from]; if (!x) return; const y = m[to] ||= { m: 0 }; m[to] = { ...x, ...y, m: (x.m || 0) + (y.m || 0) }; delete m[from]; put('ns-read', l); }
+export function moveRead(from, to) {
+  const l = readLog(), m = l[device], x = m?.[from]; if (!x) return;
+  const y = m[to] ||= { m: 0 }, d = x.d && y.d ? Math.max(x.d, y.d) : (x.d || y.d);
+  m[to] = { ...x, ...y, m: (x.m || 0) + (y.m || 0), ...(d ? { d } : {}) };
+  for (const k of ['t', 'k', 'kind', 'shelf']) if (!m[to][k] && x[k]) m[to][k] = x[k];
+  delete m[from]; put('ns-read', l);
+}
 
 // synced Read later wish list (newest change wins, deletions are tombstones), dismissed recs, and cached book ratings
 export const wish = () => ls('ns-wish', {});
@@ -49,8 +71,12 @@ export const ratings = () => ls('ns-ratings', {});
 export function setRating(bookId, data) { const r = ratings(); r[bookId] = { ...data, at: Date.now() }; put('ns-ratings', r); S.ontouch(); }
 export function moveRating(from, to) { const r = ratings(); if (!r[from]) return; if (!r[to] || (r[from].at || 0) > (r[to].at || 0)) r[to] = r[from]; delete r[from]; put('ns-ratings', r); }
 
+const KNOWN_TOP = new Set(['v', 'books', 'marks', 'gone', 'days', 'read', 'hours', 'sess', 'pace', 'devices', 'folders', 'colors', 'queue', 'wish', 'dismissed', 'ratings']);
 function build(outNow) {
-  const o = { v: 1, books: {}, marks: {}, gone: Object.fromEntries(S.gone), days: days(), read: readLog(), devices: {} }, dead = (k, at) => (S.gone.get(k) || 0) >= at;
+  const o = { ...(known.extra || {}), v: 1, books: {}, marks: {}, gone: Object.fromEntries(S.gone), days: days(), read: readLog(), devices: {} }, dead = (k, at) => (S.gone.get(k) || 0) >= at;
+  const hrs = hours(); if (Object.keys(hrs).length) { o.hours = {}; for (const [v, a] of Object.entries(hrs)) o.hours[v] = normHours(a); }
+  const ss = sess(); if (Object.keys(ss).length) o.sess = ss;
+  const pc = pace(); if (Object.keys(pc).length) o.pace = pc;
   for (const [id, b] of Object.entries(known.books || {})) if (!S.books.has(id) && !dead('books/' + id, stamp(b))) o.books[id] = b; // seen on another device only
   for (const [id, m] of Object.entries(known.marks || {})) if (o.books[m.book] && !dead('marks/' + id, m.updated || 0)) o.marks[id] = m;
   for (const [id, b] of S.books) { const k = known.books?.[id], p = pack(b, k); if ((k?.posAt || 0) > (b.posAt || 0)) { for (const x of PLACE) delete p[x]; Object.assign(p, pickKeys(k, PLACE)); } o.books[id] = p; } // never send an older place than the one already shared
@@ -94,8 +120,26 @@ async function merge(r, reading) {
     const l = S.marks.get(id); if (!l || (l.updated || 0) < (m.updated || 0)) { await S.save0('marks', id, m, true); news++; }
   }
   if (r.days) { const d = days(); for (const [v, m] of Object.entries(r.days)) for (const [k, n] of Object.entries(m)) (d[v] ||= {})[k] = Math.max(d[v][k] || 0, n); put('ns-days', d); }
-  // R5: take the larger minutes per book instead of replacing a device's whole log
-  if (r.read) { const l = readLog(); for (const [v, m] of Object.entries(r.read)) { const dst = l[v] ||= {}; for (const [bid, x] of Object.entries(m || {})) { const cur = dst[bid] ||= { m: 0 }; cur.m = Math.max(cur.m || 0, x.m || 0); if (x.d && (!cur.d || x.d > cur.d)) { cur.d = x.d; if (x.t) cur.t = x.t; if (x.k) cur.k = x.k; } } } put('ns-read', l); }
+  if (r.hours) { const h = hours(); for (const [v, a] of Object.entries(r.hours)) if (Array.isArray(a)) { const cur = normHours(h[v]); for (let i = 0; i < 24; i++) cur[i] = Math.max(cur[i], Math.max(0, Number(a[i]) || 0)); h[v] = cur; } put('ns-hours', h); }
+  if (r.sess) { const s = sess(); for (const [v, x] of Object.entries(r.sess)) if (x && typeof x === 'object') { const cur = s[v] ||= { n: 0, m: 0 }; cur.n = Math.max(cur.n || 0, Number(x.n) || 0); cur.m = Math.max(cur.m || 0, Number(x.m) || 0); } put('ns-sess', s); }
+  if (r.pace) { const p = pace(); for (const [v, x] of Object.entries(r.pace)) if (x && typeof x === 'object') { const cur = p[v] ||= { p: 0, m: 0 }; cur.p = Math.max(cur.p || 0, Number(x.p) || 0); cur.m = Math.max(cur.m || 0, Number(x.m) || 0); } put('ns-pace', p); }
+  // R5: take the larger minutes per book instead of replacing a device's whole log; preserve kind/shelf/t/k deterministically across old/new versions
+  if (r.read) {
+    const l = readLog();
+    for (const [v, m] of Object.entries(r.read)) {
+      const dst = l[v] ||= {};
+      for (const [bid, x] of Object.entries(m || {})) {
+        if (!x || typeof x !== 'object') continue;
+        const cur = dst[bid] ||= { m: 0 }, prevM = cur.m || 0, nextM = x.m || 0, prevD = cur.d || 0, nextD = x.d || 0;
+        cur.m = Math.max(prevM, nextM);
+        if (nextD && (!prevD || nextD > prevD)) { cur.d = nextD; if (x.t) cur.t = x.t; if (x.k) cur.k = x.k; }
+        else { if (x.t && (!cur.t || (nextD === prevD && x.t > cur.t))) cur.t = x.t; if (x.k && (!cur.k || (nextD === prevD && x.k > cur.k))) cur.k = x.k; }
+        for (const f of ['kind', 'shelf']) if (x[f] && (!cur[f] || nextM > prevM || (nextM === prevM && (nextD > prevD || (nextD === prevD && x[f] > cur[f]))))) cur[f] = x[f];
+      }
+    }
+    put('ns-read', l);
+  }
+  for (const [k, v] of Object.entries(r)) if (!KNOWN_TOP.has(k) && v !== undefined) (known.extra ||= {})[k] = v;
   const f = S.marks.get('cfg-folders'); if (r.folders && r.folders.at > (f?.updated || 0)) { await S.save0('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: [...(f?.folders || []).filter((x) => !isDrive(x.uri)), ...r.folders.list], updated: r.folders.at }, true); news++; }
   const cl = S.marks.get('cfg-colors'); if (r.colors && r.colors.at > (cl?.updated || 0)) { await S.save0('marks', 'cfg-colors', { t: 'cfg', book: '-', map: r.colors.map || {}, updated: r.colors.at }, true); news++; }
   const qu = S.marks.get('cfg-queue'); if (r.queue && r.queue.at > (qu?.updated || 0)) { await S.save0('marks', 'cfg-queue', { t: 'cfg', book: '-', list: r.queue.list || [], updated: r.queue.at }, true); news++; }
@@ -154,7 +198,7 @@ export function sync(reading, changed, outNow = false) {
           const now = await G.shelf.find(); if (now.map((f) => f.md5Checksum).join() !== sum) continue; // another device wrote meanwhile: take that in first
           const w = await G.shelf.write(files[0]?.id, mine); for (const f of files.slice(1)) await G.shelf.drop(f.id); put('ns-shelf', w.sha);
         } else put('ns-shelf', sum);
-        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, text: mine };
+        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, ...(known.extra ? { extra: known.extra } : {}), text: mine };
         put('ns-devices', o.devices); await S.putFile('library', known); if (!again || outNow) break;
       }
       state.at = Date.now(); put('ns-synced', state.at); state.err = null; return true;

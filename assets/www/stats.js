@@ -1,0 +1,628 @@
+// Reading insights for "Your reading": computed once per open, calm single-accent SVGs,
+// strict local calendar days (no +86400000 ms math), and honest "Counted since" gating.
+const SVG_NS = 'http://www.w3.org/2000/svg';
+export const STATS_SINCE = '2026-12-27';
+export const SINCE_LABEL = '27 Dec 2026';
+export const MIN_HONEST = 60;
+
+const MON_FULL = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const MON_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAY_FULL = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const DAY_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const KIND_NAMES = [['book', 'Books'], ['article', 'Articles'], ['paper', 'Papers'], ['document', 'Documents']];
+
+const parseDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12, 0, 0, 0); };
+const fmtKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12, 0, 0, 0);
+const addMonths = (d, n) => new Date(d.getFullYear(), d.getMonth() + n, 1, 12, 0, 0, 0);
+const monIdx = (d) => (d.getDay() + 6) % 7; // Mon=0 .. Sun=6
+const mondayOf = (d) => addDays(d, -monIdx(d));
+const monthKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+const dayDiff = (a, b) => Math.round((Date.UTC(b.getFullYear(), b.getMonth(), b.getDate()) - Date.UTC(a.getFullYear(), a.getMonth(), a.getDate())) / 864e5);
+const fmtHour = (h) => h === 0 ? '12 am' : h < 12 ? `${h} am` : h === 12 ? '12 pm' : `${h - 12} pm`;
+const fmtDay = (d, refY) => `${d.getDate()} ${MON_SHORT[d.getMonth()]}${d.getFullYear() !== refY ? ' ' + d.getFullYear() : ''}`;
+const fmtDayLong = (d, refY) => `${DAY_SHORT[monIdx(d)]} ${fmtDay(d, refY)}`;
+const fmtWeekRange = (mon, refY) => {
+  const sun = addDays(mon, 6), y1 = mon.getFullYear(), y2 = sun.getFullYear();
+  if (y1 !== y2) return `${mon.getDate()} ${MON_SHORT[mon.getMonth()]} ${y1}–${sun.getDate()} ${MON_SHORT[sun.getMonth()]} ${y2}`;
+  const yr = y2 !== refY ? ' ' + y2 : '';
+  if (mon.getMonth() === sun.getMonth()) return `${mon.getDate()}–${sun.getDate()} ${MON_FULL[sun.getMonth()]}${yr}`;
+  return `${mon.getDate()} ${MON_SHORT[mon.getMonth()]}–${sun.getDate()} ${MON_SHORT[sun.getMonth()]}${yr}`;
+};
+const fmtWeekShort = (mon) => `${mon.getDate()} ${MON_SHORT[mon.getMonth()]}`;
+const clip = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+
+function sv(tag, attrs = {}, text) {
+  const e = document.createElementNS(SVG_NS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (text != null) e.textContent = text;
+  return e;
+}
+
+export function computeStats(ctx, now = new Date()) {
+  const { S, Cloud, pctOf, kindOf, categoryOf } = ctx;
+  const todayDt = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12, 0, 0, 0);
+  const todayKey = fmtKey(todayDt), refY = todayDt.getFullYear();
+
+  // Merge per-device reading days
+  const sum = {};
+  for (const m of Object.values(Cloud.days?.() || {})) {
+    if (!m || typeof m !== 'object') continue;
+    for (const [k, n] of Object.entries(m)) {
+      const v = Number(n) || 0;
+      if (v > 0 && DAY_RE.test(k)) sum[k] = (sum[k] || 0) + v;
+    }
+  }
+
+  // Rolling 7-day total (matches legacy tile exactly)
+  let last7 = 0;
+  for (let i = 0; i < 7; i++) last7 += sum[fmtKey(addDays(todayDt, -i))] || 0;
+  const today = sum[todayKey] || 0;
+
+  // Single chronological pass over active days
+  const keys = Object.keys(sum).filter((k) => sum[k] > 0).sort();
+  let total = 0, bestDay = null, bestDayTies = 0, longest = 0, run = 0, prevDt = null;
+  const dowSum = [0, 0, 0, 0, 0, 0, 0];
+  const weeksMap = new Map(), monthsMap = new Map();
+  let firstDt = null;
+
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i], m = sum[k], dt = parseDay(k);
+    if (!firstDt) firstDt = dt;
+    total += m;
+    dowSum[monIdx(dt)] += m;
+    if (!bestDay || m > bestDay.m) { bestDay = { k, dt, m }; bestDayTies = 1; }
+    else if (m === bestDay.m) { bestDay = { k, dt, m }; bestDayTies++; }
+
+    const mon = mondayOf(dt), wk = fmtKey(mon);
+    const wEnt = weeksMap.get(wk);
+    if (wEnt) wEnt.m += m; else weeksMap.set(wk, { k: wk, mon, m });
+
+    const mk = monthKey(dt);
+    monthsMap.set(mk, (monthsMap.get(mk) || 0) + m);
+
+    if (prevDt && dayDiff(prevDt, dt) === 1) run++;
+    else run = 1;
+    if (run > longest) longest = run;
+    prevDt = dt;
+  }
+
+  // Current streak (matches app.js reading())
+  let curStreak = 0, sd = todayDt;
+  if (!sum[fmtKey(sd)]) sd = addDays(sd, -1);
+  while (sum[fmtKey(sd)] > 0) { curStreak++; sd = addDays(sd, -1); }
+
+  // Weekday counts since first reading day (O(1) calendar math, DST-safe)
+  const dowCount = [0, 0, 0, 0, 0, 0, 0], dowAvg = [0, 0, 0, 0, 0, 0, 0];
+  let bestDow = -1;
+  if (firstDt && dayDiff(firstDt, todayDt) >= 0) {
+    const spanDays = dayDiff(firstDt, todayDt) + 1;
+    const full = Math.floor(spanDays / 7), rem = spanDays % 7, fw = monIdx(firstDt);
+    for (let w = 0; w < 7; w++) {
+      dowCount[w] = full + (((w - fw + 7) % 7) < rem ? 1 : 0);
+      dowAvg[w] = dowCount[w] ? dowSum[w] / dowCount[w] : 0;
+      if (dowAvg[w] > 0 && (bestDow < 0 || dowAvg[w] > dowAvg[bestDow])) bestDow = w;
+    }
+  } else {
+    for (let w = 0; w < 7; w++) {
+      dowAvg[w] = dowSum[w];
+      if (dowAvg[w] > 0 && (bestDow < 0 || dowAvg[w] > dowAvg[bestDow])) bestDow = w;
+    }
+  }
+
+  // Best week ever (deterministic tie-break: latest week wins, count ties honestly)
+  let bestWeek = null, bestWeekTies = 0;
+  for (const w of weeksMap.values()) {
+    if (!bestWeek || w.m > bestWeek.m) { bestWeek = w; bestWeekTies = 1; }
+    else if (w.m === bestWeek.m) { bestWeekTies++; if (w.k > bestWeek.k) bestWeek = w; }
+  }
+
+  // Last 12 Monday-start weeks
+  const thisMon = mondayOf(todayDt), lastMon = addDays(thisMon, -7);
+  const last12Weeks = [];
+  for (let i = 11; i >= 0; i--) {
+    const mon = addDays(thisMon, -i * 7), wk = fmtKey(mon);
+    last12Weeks.push({ k: wk, mon, m: weeksMap.get(wk)?.m || 0 });
+  }
+  const thisWeek = weeksMap.get(fmtKey(thisMon))?.m || 0;
+  const lastWeek = weeksMap.get(fmtKey(lastMon))?.m || 0;
+
+  // Last 12 calendar months
+  const thisMonthDt = new Date(todayDt.getFullYear(), todayDt.getMonth(), 1, 12);
+  const last12Months = [];
+  for (let i = 11; i >= 0; i--) {
+    const md = addMonths(thisMonthDt, -i), mk = monthKey(md);
+    last12Months.push({ k: mk, dt: md, m: monthsMap.get(mk) || 0 });
+  }
+
+  // Year calendar: 53 weeks ending on this week's Sunday (only up to today is active)
+  const calStart = addDays(thisMon, -52 * 7);
+  const calCells = [];
+  let calMax = 0;
+  for (let col = 0; col < 53; col++) {
+    for (let row = 0; row < 7; row++) {
+      const dt = addDays(calStart, col * 7 + row), k = fmtKey(dt);
+      const future = dayDiff(todayDt, dt) > 0;
+      const m = future ? 0 : (sum[k] || 0);
+      if (m > calMax) calMax = m;
+      calCells.push({ col, row, k, dt, m, future });
+    }
+  }
+
+  // Hours (synced per device)
+  const hourSum = new Array(24).fill(0);
+  let hourTotal = 0;
+  for (const a of Object.values(Cloud.hours?.() || {})) {
+    if (!Array.isArray(a)) continue;
+    for (let i = 0; i < 24; i++) {
+      const v = Math.max(0, Number(a[i]) || 0);
+      hourSum[i] += v; hourTotal += v;
+    }
+  }
+  let bestHour = -1, bestHourTies = 0;
+  for (let i = 0; i < 24; i++) {
+    if (hourSum[i] > 0) {
+      if (bestHour < 0 || hourSum[i] > hourSum[bestHour]) { bestHour = i; bestHourTies = 1; }
+      else if (hourSum[i] === hourSum[bestHour]) bestHourTies++;
+    }
+  }
+  const periods = { morning: 0, afternoon: 0, evening: 0, night: 0 };
+  for (let i = 0; i < 24; i++) {
+    if (i >= 5 && i < 12) periods.morning += hourSum[i];
+    else if (i >= 12 && i < 17) periods.afternoon += hourSum[i];
+    else if (i >= 17 && i < 21) periods.evening += hourSum[i];
+    else periods.night += hourSum[i];
+  }
+
+  // Sittings & pace (synced per device)
+  let sessN = 0, sessM = 0;
+  for (const x of Object.values(Cloud.sess?.() || {})) {
+    if (!x || typeof x !== 'object') continue;
+    sessN += Math.max(0, Number(x.n) || 0);
+    sessM += Math.max(0, Number(x.m) || 0);
+  }
+  let paceP = 0, paceM = 0;
+  for (const x of Object.values(Cloud.pace?.() || {})) {
+    if (!x || typeof x !== 'object') continue;
+    paceP += Math.max(0, Number(x.p) || 0);
+    paceM += Math.max(0, Number(x.m) || 0);
+  }
+  const avgSitting = sessN > 0 ? sessM / sessN : 0;
+  const pagesPerHour = paceM > 0 ? (paceP / paceM) * 60 : 0;
+
+  // Merge readLog across devices (preserve kind & shelf even without finish date)
+  const log = {};
+  for (const m of Object.values(Cloud.readLog?.() || {})) {
+    if (!m || typeof m !== 'object') continue;
+    for (const [id, x] of Object.entries(m)) {
+      if (!x || typeof x !== 'object') continue;
+      const o = log[id] ||= { m: 0 };
+      o.m += x.m || 0;
+      if (x.d && (!o.d || x.d > o.d)) { o.d = x.d; if (x.t) o.t = x.t; if (x.k) o.k = x.k; }
+      else { if (x.t && !o.t) o.t = x.t; if (x.k && !o.k) o.k = x.k; }
+      if (x.kind && !o.kind) o.kind = x.kind;
+      if (x.shelf && !o.shelf) o.shelf = x.shelf;
+    }
+  }
+
+  // Live books + removed entries
+  const all = [], split = { book: { n: 0, m: 0 }, article: { n: 0, m: 0 }, paper: { n: 0, m: 0 }, document: { n: 0, m: 0 } };
+  const topicsMap = new Map(), finByMonth = new Map();
+  let finNoDate = 0, currentBook = null, finKnownTotal = 0;
+
+  for (const [id, b] of S.books) {
+    const pct = pctOf(b), art = !!b.web, ent = log[id], m = ent?.m || 0, fin = !!(b.done || ent?.d);
+    all.push({ id, b, pct, art, m, fin });
+    const kd = kindOf ? kindOf(b) : (art ? 'article' : 'book');
+    const sp = split[kd] || split.book;
+    sp.n++; sp.m += m;
+    const tp = (categoryOf ? categoryOf(b) : '') || b.topic || '';
+    if (tp && m > 0) topicsMap.set(tp, (topicsMap.get(tp) || 0) + m);
+    if (kd === 'book' && fin) {
+      if (ent?.d > 100000000000) { // real epoch ms, not placeholder 1
+        const fd = new Date(ent.d), mk = monthKey(fd);
+        finByMonth.set(mk, (finByMonth.get(mk) || 0) + 1);
+        finKnownTotal++;
+      } else finNoDate++;
+    }
+    if (!fin && pct > 0 && pct < 100) {
+      const ord = b.opened || b.posAt || b.added || 0;
+      if (!currentBook || ord > currentBook.ord) currentBook = { id, b, pct, m, ord };
+    }
+  }
+
+  const past = [];
+  for (const [id, x] of Object.entries(log)) {
+    if (S.books.has(id)) continue;
+    if (x.d) past.push(x);
+    const kd = x.kind || (x.k === 'a' ? 'article' : 'book');
+    if (x.d || x.m > 0) {
+      const sp = split[kd] || split.book;
+      sp.n++; sp.m += x.m || 0;
+    }
+    if (x.shelf && x.m > 0) topicsMap.set(x.shelf, (topicsMap.get(x.shelf) || 0) + x.m);
+    if (kd === 'book' && x.d) {
+      if (x.d > 100000000000) {
+        const fd = new Date(x.d), mk = monthKey(fd);
+        finByMonth.set(mk, (finByMonth.get(mk) || 0) + 1);
+        finKnownTotal++;
+      } else finNoDate++;
+    }
+  }
+
+  const topics = [...topicsMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6).map(([name, m]) => ({ name, m }));
+  const finishedMonths = last12Months.map(({ k, dt }) => ({ k, dt, n: finByMonth.get(k) || 0 }));
+
+  // Present book honest remaining-time estimate
+  let leftEst = null;
+  if (currentBook) {
+    const { b, m } = currentBook;
+    if (m >= 5 && (b.pct || 0) >= 0.05) leftEst = m * (1 - b.pct) / b.pct;
+    else if (paceM >= MIN_HONEST && paceP > 0 && b.pages) {
+      const rest = Math.max(1, Math.round((1 - (b.pct || 0)) * b.pages));
+      leftEst = rest / (paceP / paceM);
+    }
+  }
+
+  // Legacy counts (kept exact for existing tiles & tests)
+  const count = (art) => {
+    const l = all.filter((x) => x.art === art), gone = past.filter((x) => (x.k === 'a') === art).length;
+    return [l.filter((x) => x.fin).length + gone, l.length + gone, l.filter((x) => !x.fin && x.pct > 0).length];
+  };
+
+  return {
+    refY, todayKey, todayDt, today, last7, total, activeDays: keys.length,
+    avgDay: keys.length ? total / keys.length : 0, firstDt,
+    bestDay, bestDayTies, longest, curStreak,
+    dowSum, dowCount, dowAvg, bestDow,
+    bestWeek, bestWeekTies, last12Weeks, thisWeek, lastWeek,
+    last12Months, calCells, calMax,
+    hourSum, hourTotal, bestHour, bestHourTies, periods,
+    sessN, sessM, avgSitting, paceP, paceM, pagesPerHour,
+    all, past, counts: [count(false), count(true)],
+    split, topics, finishedMonths, finKnownTotal, finNoDate,
+    currentBook, leftEst,
+  };
+}
+
+function buildLead(d, span) {
+  const parts = [];
+  if (d.hourTotal >= MIN_HONEST && d.bestHour >= 0 && d.total > 0 && d.bestDow >= 0) {
+    parts.push(`You read most at ${fmtHour(d.bestHour)}, mostly on ${DAY_FULL[d.bestDow]}s.`);
+  } else if (d.hourTotal >= MIN_HONEST && d.bestHour >= 0) {
+    parts.push(`You read most at ${fmtHour(d.bestHour)}.`);
+  } else if (d.total > 0 && d.bestDow >= 0) {
+    parts.push(`You read mostly on ${DAY_FULL[d.bestDow]}s.`);
+  }
+  if (d.bestWeek && d.bestWeek.m > 0) {
+    const tie = d.bestWeekTies > 1 ? ` (tied with ${d.bestWeekTies - 1} ${d.bestWeekTies === 2 ? 'other' : 'others'})` : '';
+    parts.push(`Your best week was ${fmtWeekRange(d.bestWeek.mon, d.refY)}, ${span(d.bestWeek.m)}${tie}.`);
+  }
+  return parts.length ? parts.join(' ') : 'Once you start reading, your patterns and best weeks will appear here.';
+}
+
+function barChart({ items, height = 108, padB = 22, padT = 8, aria, hint, onFmt, peak = -1, labels = [], h }) {
+  const W = 320, plotH = height - padT - padB, n = items.length;
+  const max = items.reduce((a, x) => Math.max(a, x.v), 0) || 1;
+  const step = W / n, gap = n > 16 ? 2 : 6, bw = Math.max(3, step - gap);
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${height}`, class: 'st-svg', role: 'img', 'aria-label': aria });
+  svg.append(sv('line', { x1: 0, y1: padT + plotH, x2: W, y2: padT + plotH, class: 'st-ax' }));
+
+  const bars = [], note = h('p', { class: 'st-note dim', 'aria-live': 'polite' }, hint);
+  items.forEach((it, i) => {
+    const x = i * step + gap / 2;
+    const bh = it.v > 0 ? Math.max(2.5, (it.v / max) * plotH) : 0;
+    const y = padT + plotH - bh;
+    const isPeak = i === peak && it.v > 0;
+    const b = sv('rect', { x: x.toFixed(1), y: y.toFixed(1), width: bw.toFixed(1), height: bh.toFixed(1), rx: n > 16 ? 1.5 : 3, class: 'st-b' + (isPeak ? ' pk' : '') });
+    if (it.v > 0) b.style.animationDelay = `${Math.min(i * 12, 160)}ms`;
+    const hit = sv('rect', { x: (i * step).toFixed(1), y: 0, width: step.toFixed(1), height: padT + plotH, fill: 'transparent', class: 'st-hit', 'data-i': i });
+    svg.append(b, hit);
+    bars.push(b);
+  });
+
+  for (const lb of labels) {
+    svg.append(sv('text', { x: lb.x.toFixed(1), y: height - 5, 'font-size': 11, 'text-anchor': lb.anchor || 'middle', class: 'st-tx' }, lb.t));
+  }
+
+  let sel = -1;
+  svg.addEventListener('click', (e) => {
+    const hit = e.target.closest?.('[data-i]');
+    const i = hit ? +hit.getAttribute('data-i') : Math.max(0, Math.min(n - 1, Math.floor(((e.clientX - svg.getBoundingClientRect().left) / (svg.getBoundingClientRect().width || 1)) * n)));
+    if (sel >= 0) bars[sel]?.classList.remove('on');
+    sel = i;
+    bars[i]?.classList.add('on');
+    note.textContent = onFmt(items[i], i);
+  });
+
+  return [svg, note];
+}
+
+function topicChart(topics, span, h) {
+  const W = 320, rowH = 26, padT = 2, height = padT + topics.length * rowH;
+  const barX = 92, barW = 148; // leaves 80px on right for e.g. "168 h 16 min" without overlap
+  const max = topics[0]?.m || 1;
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${height}`, class: 'st-svg', role: 'img', 'aria-label': `Top topics you read most: ${topics.map((t) => `${t.name} ${span(t.m)}`).join(', ')}.` });
+  const bars = [], note = h('p', { class: 'st-note dim', 'aria-live': 'polite' }, 'Tap a topic for exact time.');
+  topics.forEach((t, i) => {
+    const y = padT + i * rowH, bw = Math.max(4, (t.m / max) * barW);
+    svg.append(sv('text', { x: 0, y: y + 16, 'font-size': 11, class: 'st-tx' }, clip(t.name, 14)));
+    svg.append(sv('rect', { x: barX, y: y + 6, width: barW, height: 12, rx: 3, class: 'st-tr' }));
+    const b = sv('rect', { x: barX, y: y + 6, width: bw.toFixed(1), height: 12, rx: 3, class: 'st-h' + (i === 0 ? ' pk' : '') });
+    b.style.animationDelay = `${i * 25}ms`;
+    svg.append(b, sv('text', { x: W, y: y + 16, 'font-size': 11, 'text-anchor': 'end', class: 'st-tx' }, span(t.m)));
+    svg.append(sv('rect', { x: 0, y, width: W, height: rowH, fill: 'transparent', class: 'st-hit', 'data-i': i }));
+    bars.push(b);
+  });
+  let sel = -1;
+  svg.addEventListener('click', (e) => {
+    const hit = e.target.closest?.('[data-i]');
+    const i = hit ? +hit.getAttribute('data-i') : Math.max(0, Math.min(topics.length - 1, Math.floor(((e.clientY - svg.getBoundingClientRect().top) / (svg.getBoundingClientRect().height || 1)) * topics.length)));
+    if (sel >= 0) bars[sel]?.classList.remove('on');
+    sel = i; bars[i]?.classList.add('on');
+    note.textContent = `${topics[i].name}: ${span(topics[i].m)}`;
+  });
+  return [svg, note];
+}
+
+function yearCalendar(d, span, h) {
+  const W = 318, stepX = 6, stepY = 7.4, sq = 4.9, height = Math.ceil(7 * stepY);
+  const cells = d.calCells, max = d.calMax;
+  const level = (m) => {
+    if (!m || !max) return 0;
+    const r = m / max;
+    return r < 0.25 ? 1 : r < 0.5 ? 2 : r < 0.75 ? 3 : 4;
+  };
+  const svg = sv('svg', { viewBox: `0 0 ${W} ${height}`, class: 'st-svg st-cal', role: 'img', 'aria-label': `Year calendar showing ${d.activeDays} reading ${d.activeDays === 1 ? 'day' : 'days'} and ${span(d.total)} in all. Darker squares mean more reading.` });
+
+  // HTML month row keeps labels crisp at 11px on both 390px and 800x1340
+  const mRow = h('div', { class: 'st-months dim', 'aria-hidden': 'true' });
+  let lastMon = -1, lastCol = -10, mIdx = 0;
+  for (let col = 0; col < 53; col++) {
+    const dt = cells[col * 7].dt, mn = dt.getMonth();
+    if (mn !== lastMon && col - lastCol >= 3 && col <= 49) {
+      const sp = h('span', { class: mIdx++ % 2 ? 'alt' : '' }, MON_SHORT[mn]);
+      sp.style.left = ((col * stepX) / W * 100).toFixed(1) + '%';
+      mRow.append(sp);
+      lastMon = mn; lastCol = col;
+    }
+  }
+
+  const rects = [];
+  for (let i = 0; i < cells.length; i++) {
+    const c = cells[i], lv = c.future ? -1 : level(c.m);
+    const r = sv('rect', {
+      x: (c.col * stepX + 0.5).toFixed(1), y: (c.row * stepY + 1).toFixed(1),
+      width: sq, height: sq, rx: 1.2,
+      class: lv < 0 ? 'st-c0 fut' : 'st-c' + lv, 'data-i': i,
+    });
+    svg.append(r); rects.push(r);
+  }
+
+  const note = h('p', { class: 'st-note dim', 'aria-live': 'polite' }, 'Tap a square to see that day and minutes.');
+  let sel = -1;
+  svg.addEventListener('click', (e) => {
+    const hit = e.target.closest?.('[data-i]');
+    let i = hit ? +hit.getAttribute('data-i') : -1;
+    if (i < 0) {
+      const box = svg.getBoundingClientRect();
+      const sx = ((e.clientX - box.left) / (box.width || 1)) * W;
+      const sy = ((e.clientY - box.top) / (box.height || 1)) * height;
+      const col = Math.max(0, Math.min(52, Math.floor(sx / stepX)));
+      const row = Math.max(0, Math.min(6, Math.floor(sy / stepY)));
+      i = col * 7 + row;
+    }
+    const c = cells[i]; if (!c) return;
+    if (sel >= 0) rects[sel]?.classList.remove('on');
+    sel = i; rects[i]?.classList.add('on');
+    note.textContent = c.future ? `${fmtDayLong(c.dt, d.refY)}: ahead` : `${fmtDayLong(c.dt, d.refY)}: ${c.m ? span(c.m) : 'no reading'}`;
+  });
+
+  const legend = h('span', { class: 'st-leg dim', 'aria-hidden': 'true' }, 'Less', h('i', { class: 'l0' }), h('i', { class: 'l1' }), h('i', { class: 'l2' }), h('i', { class: 'l3' }), h('i', { class: 'l4' }), 'More');
+  return { mRow, svg, note, legend };
+}
+
+const card = (h, cls, title, sub, ...kids) => h('div', { class: 'st-card' + (cls ? ' ' + cls : '') },
+  h('div', { class: 'st-ch' }, h('b', {}, title), sub ? (typeof sub === 'string' ? h('span', { class: 'dim st-sub' }, sub) : sub) : null),
+  ...kids.filter(Boolean));
+
+function weekDiffText(cur, prev, span) {
+  if (!prev) return cur ? 'none last week' : 'no reading yet';
+  const diff = cur - prev;
+  if (Math.abs(diff) < 1) return `same as last week (${span(prev)})`;
+  return `${diff > 0 ? '+' : '−'}${span(Math.abs(diff))} vs last week`;
+}
+
+export function renderStats(ctx, cached = null) {
+  const { h, sheet, closeSheet, openBook, span, deviceRows, connected, only = '', showAll = false, more = false, setMore, reopen } = ctx;
+  const d = cached || computeStats(ctx);
+  const redraw = (o = only, a = showAll, m = more) => { setMore?.(m); renderStats({ ...ctx, only: o, showAll: a, more: m }, d); };
+
+  // Insight tiles strip (4 calm tiles)
+  const kpi = (val, lbl, sub) => h('div', {}, h('b', {}, val), h('span', {}, lbl), h('small', { class: 'dim' }, sub));
+  const kpis = h('div', { class: 'st-kpis' },
+    kpi(span(d.thisWeek), 'This week', weekDiffText(d.thisWeek, d.lastWeek, span)),
+    kpi(`${d.longest} ${d.longest === 1 ? 'day' : 'days'}`, 'Longest run', d.curStreak ? `Now: ${d.curStreak} ${d.curStreak === 1 ? 'day' : 'days'}` : 'Not active today'),
+    kpi(d.bestDay ? span(d.bestDay.m) : '—', 'Best day', d.bestDay ? `${fmtDay(d.bestDay.dt, d.refY)}${d.bestDayTies > 1 ? ` (+${d.bestDayTies - 1} tied)` : ''}` : 'No reading yet'),
+    kpi(d.activeDays ? span(d.avgDay) : '—', 'Daily average', d.activeDays ? 'per reading day' : 'No reading yet'),
+  );
+
+  // Card: When you read (24 bars, honest gate at 60 min)
+  let hoursKids;
+  if (d.hourTotal < MIN_HONEST) {
+    hoursKids = [h('p', { class: 'dim st-empty' }, `Read for an hour to see the times you usually read${d.hourTotal > 0 ? ` (${Math.round(d.hourTotal)} min so far)` : ''}.`)];
+  } else {
+    const items = d.hourSum.map((v, i) => ({ v, h: i }));
+    const labels = [{ x: 10, t: '12a', anchor: 'start' }, { x: 86, t: '6a' }, { x: 166, t: '12p' }, { x: 246, t: '6p' }, { x: 314, t: '11p', anchor: 'end' }];
+    const pct = (v) => `${Math.round((v / d.hourTotal) * 100)}%`;
+    const [svg, note] = barChart({
+      items, peak: d.bestHour, labels, h,
+      aria: `Reading by hour of day. Most at ${fmtHour(d.bestHour)} with ${span(d.hourSum[d.bestHour])}.`,
+      hint: `Peak hour: ${fmtHour(d.bestHour)} (${span(d.hourSum[d.bestHour])}). Tap a bar for details.`,
+      onFmt: (it) => `${fmtHour(it.h)}: ${it.v ? span(it.v) : 'no reading'}`,
+    });
+    hoursKids = [svg, note, h('p', { class: 'st-periods dim' }, `Morning ${pct(d.periods.morning)} · Afternoon ${pct(d.periods.afternoon)} · Evening ${pct(d.periods.evening)} · Night ${pct(d.periods.night)}`)];
+  }
+  const hoursCard = card(h, '', 'When you read', `Counted since ${SINCE_LABEL}`, ...hoursKids);
+
+  // Card: Day of the week (averages, not totals!)
+  let dowKids;
+  if (!d.total) {
+    dowKids = [h('p', { class: 'dim st-empty' }, 'Read on a few days to see your weekly pattern.')];
+  } else {
+    const step = 320 / 7;
+    const items = DAY_SHORT.map((name, i) => ({ v: d.dowAvg[i], name, full: DAY_FULL[i], sum: d.dowSum[i], n: d.dowCount[i] }));
+    const labels = DAY_SHORT.map((t, i) => ({ x: i * step + step / 2, t }));
+    const [svg, note] = barChart({
+      items, peak: d.bestDow, labels, h,
+      aria: `Average reading per day of the week since ${fmtDay(d.firstDt, d.refY)}. Highest on ${DAY_FULL[d.bestDow]}s, ${span(d.dowAvg[d.bestDow])} on average.`,
+      hint: `Average per day since ${fmtDay(d.firstDt, d.refY)}. Tap a bar for details.`,
+      onFmt: (it) => `${it.full}s: ${span(it.v)} avg (${span(it.sum)} across ${it.n})`,
+    });
+    dowKids = [svg, note];
+  }
+  const dowCard = card(h, '', 'Day of the week', 'Average per day', ...dowKids);
+
+  // Card: Week by week (last 12 Monday-start weeks)
+  let weekKids;
+  if (!d.total) {
+    weekKids = [h('p', { class: 'dim st-empty' }, 'Your last 12 weeks will appear once you start reading.')];
+  } else {
+    const step = 320 / 12, peak12 = d.last12Weeks.reduce((b, w, i, a) => w.m > (b < 0 ? 0 : a[b].m) ? i : b, -1);
+    const items = d.last12Weeks.map((w) => ({ v: w.m, mon: w.mon }));
+    const labels = [
+      { x: step / 2 + 2, t: fmtWeekShort(d.last12Weeks[0].mon), anchor: 'start' },
+      { x: 6 * step + step / 2, t: fmtWeekShort(d.last12Weeks[6].mon) },
+      { x: 12 * step - 2, t: 'Now', anchor: 'end' },
+    ];
+    const [svg, note] = barChart({
+      items, peak: peak12, labels, h,
+      aria: `Weekly reading for the last 12 weeks. Best week ever was ${fmtWeekRange(d.bestWeek.mon, d.refY)}, ${span(d.bestWeek.m)}.`,
+      hint: `Tap a week to see its dates and minutes.`,
+      onFmt: (it) => `${fmtWeekRange(it.mon, d.refY)}: ${it.v ? span(it.v) : 'no reading'}`,
+    });
+    weekKids = [svg, note];
+  }
+  const bestWkSub = d.bestWeek ? `Best: ${fmtWeekRange(d.bestWeek.mon, d.refY)}, ${span(d.bestWeek.m)}${d.bestWeekTies > 1 ? ` (tied)` : ''}` : '';
+  const weekCard = card(h, '', 'Week by week', bestWkSub, ...weekKids);
+
+  // Card: Month by month (last 12 months) — paired beside Week by week for a balanced 2-col layout
+  let monKids;
+  if (!d.total) monKids = [h('p', { class: 'dim st-empty' }, 'Your monthly totals will appear here.')];
+  else {
+    const step = 320 / 12, peakM = d.last12Months.reduce((b, x, i, a) => x.m > (b < 0 ? 0 : a[b].m) ? i : b, -1);
+    const labels = [0, 3, 6, 9, 11].map((i) => ({ x: i === 0 ? 4 : i === 11 ? 316 : i * step + step / 2, t: MON_SHORT[d.last12Months[i].dt.getMonth()], anchor: i === 0 ? 'start' : i === 11 ? 'end' : 'middle' }));
+    const [svg, note] = barChart({
+      items: d.last12Months.map((x) => ({ v: x.m, dt: x.dt })), peak: peakM, labels, h,
+      aria: 'Reading minutes for each of the last 12 months.',
+      hint: 'Tap a month to see minutes.',
+      onFmt: (it) => `${MON_FULL[it.dt.getMonth()]} ${it.dt.getFullYear()}: ${it.v ? span(it.v) : 'no reading'}`,
+    });
+    monKids = [svg, note];
+  }
+  const monthCard = card(h, '', 'Month by month', 'Last 12 months', ...monKids);
+
+  // Card: Year calendar (single SVG, HTML month labels stay crisp at 11px at every width)
+  const cal = yearCalendar(d, span, h);
+  const calCard = card(h, 'st-wide', 'Year calendar', cal.legend, cal.mRow, cal.svg, cal.note);
+
+  // Folded "More" section
+  const moreBtn = h('button', { class: 'chip st-more', 'aria-expanded': String(more), onclick: () => redraw(only, showAll, !more) }, more ? 'Less' : 'More');
+  let moreGrid = null;
+  if (more) {
+    // Topics you read most (top 6)
+    const topicKids = d.topics.length ? topicChart(d.topics, span, h) : [h('p', { class: 'dim st-empty' }, 'Read sorted books to see your top topics.')];
+
+    // Habits: average sitting, pages/hour, present book left
+    const habitRow = (lbl, val, note) => h('div', { class: 'st-row' }, h('div', {}, h('span', {}, lbl), note ? h('small', { class: 'dim' }, note) : null), h('b', {}, val));
+    const sitVal = d.sessM >= MIN_HONEST && d.sessN > 0 ? span(d.avgSitting) : '—';
+    const sitNote = d.sessM >= MIN_HONEST ? `${d.sessN} ${d.sessN === 1 ? 'sitting' : 'sittings'} · Counted since ${SINCE_LABEL}` : `Counted since ${SINCE_LABEL} · Read for an hour (${Math.round(d.sessM)} min so far)`;
+    const paceVal = d.paceM >= MIN_HONEST && d.paceP > 0 ? `${Math.round(d.pagesPerHour)}/h` : '—';
+    const paceNote = d.paceM >= MIN_HONEST && d.paceP > 0 ? `${d.paceP} pages timed · Counted since ${SINCE_LABEL}` : `Counted since ${SINCE_LABEL} · Timed reading: ${Math.round(d.paceM)} min of 60`;
+    const curTitle = d.currentBook ? clip(d.currentBook.b.title || 'Current book', 34) : 'No book started';
+    const curVal = d.currentBook ? (d.leftEst != null && d.leftEst >= 1 ? span(d.leftEst) : '—') : '—';
+    const curNote = d.currentBook ? (d.leftEst != null && d.leftEst >= 1 ? `${d.currentBook.pct}% done · about ${span(d.leftEst)} left` : 'Read a little more to estimate the time left.') : 'Open a book to track time remaining.';
+    const habitsCard = card(h, '', 'Reading habits', '',
+      habitRow('Average sitting', sitVal, sitNote),
+      habitRow('Pages per hour', paceVal, paceNote),
+      habitRow(`Present book: ${curTitle}`, curVal, curNote),
+    );
+
+    // Split: books / articles / papers (plus documents if present)
+    const splitItems = KIND_NAMES.filter(([k]) => k !== 'document' || d.split.document.n > 0);
+    const totalItems = splitItems.reduce((a, [k]) => a + d.split[k].n, 0) || 1;
+    const splitCard = card(h, '', 'What you read', 'Includes removed books',
+      ...splitItems.map(([k, lbl]) => {
+        const s = d.split[k], bar = h('i', { class: 'anim' }); bar.style.width = Math.round((s.n / totalItems) * 100) + '%';
+        return h('div', { class: 'st-sp' }, h('div', { class: 'row' }, h('span', { class: 'grow' }, lbl), h('small', { class: 'dim' }, `${s.n} · ${span(s.m)}`)), h('div', { class: 'bar' }, bar));
+      }));
+
+    // Books finished per month (known dates only!)
+    let finKids;
+    if (!d.finKnownTotal) {
+      finKids = [h('p', { class: 'dim st-empty' }, d.finNoDate ? `No finish dates recorded yet (${d.finNoDate} finished earlier without a date).` : 'No finish dates recorded yet. Books you finish will appear here.')];
+    } else {
+      const step = 320 / 12, peakF = d.finishedMonths.reduce((b, x, i, a) => x.n > (b < 0 ? 0 : a[b].n) ? i : b, -1);
+      const labels = [0, 3, 6, 9, 11].map((i) => ({ x: i === 0 ? 4 : i === 11 ? 316 : i * step + step / 2, t: MON_SHORT[d.finishedMonths[i].dt.getMonth()], anchor: i === 0 ? 'start' : i === 11 ? 'end' : 'middle' }));
+      const [svg, note] = barChart({
+        items: d.finishedMonths.map((x) => ({ v: x.n, dt: x.dt })), peak: peakF, labels, h,
+        aria: `Books finished per month over the last 12 months. ${d.finKnownTotal} with known finish dates.`,
+        hint: d.finNoDate ? `${d.finNoDate} older finished without a date. Tap a month for details.` : 'Tap a month to see how many finished.',
+        onFmt: (it) => `${MON_FULL[it.dt.getMonth()]} ${it.dt.getFullYear()}: ${it.v} ${it.v === 1 ? 'book' : 'books'} finished`,
+      });
+      finKids = [svg, note];
+    }
+
+    moreGrid = h('div', { class: 'st-grid' },
+      card(h, '', 'Topics you read most', 'Top 6 by time', ...topicKids),
+      card(h, '', 'Books finished per month', 'Known dates only', ...finKids),
+      habitsCard,
+      splitCard,
+    );
+  }
+
+  // ---- Existing "Your reading" section below, kept in exact same order and wording ----
+  const c = d.counts;
+  const tile = (n, l, s) => h('div', {}, h('b', {}, n), h('span', {}, l), h('small', { class: 'dim' }, s));
+  const row = ({ id, b, pct, art, m }) => {
+    const bar = h('i', { class: 'anim' }); bar.style.width = pct + '%';
+    const rest = b.done ? 0 : Math.max(1, Math.round((1 - (b.pct || 0)) * (b.pages || 1)));
+    const left = !pct || b.done ? 0 : m >= 5 && b.pct >= .05 ? m * (1 - b.pct) / b.pct : art ? rest * 1.4 : 0;
+    return h('button', { class: 'it', onclick: () => { closeSheet(); openBook(id); } },
+      b.title, h('div', { class: 'bar' }, bar),
+      h('small', {}, [`${pct}% read, ${100 - pct}% left`, rest ? `${rest} of ${b.pages} ${b.pages === 1 ? 'page' : 'pages'} left` : `${b.pages} ${b.pages === 1 ? 'page' : 'pages'}`, left >= 1 ? `about ${span(left)} to go` : '', m ? `read for ${span(m)}` : '', art ? b.site : ''].filter(Boolean).join(' · ')));
+  };
+  const l = d.all.filter((x) => !only || x.art === (only === 'a')).sort((x, y) => (y.b.opened || y.b.added) - (x.b.opened || x.b.added));
+  const lim = showAll ? 9999 : 40;
+  const part = (name, k) => k.length ? [
+    h('div', { class: 'lab' }, `${name} (${k.length})`),
+    h('div', { class: 'cols' }, ...k.slice(0, lim).map(row)),
+    k.length > lim ? h('button', { class: 'chip', style: 'margin-top:10px', onclick: () => reopen ? redraw(only, true, more) : null }, `Show all ${k.length}`) : null,
+  ] : [];
+  const old = d.past.filter((x) => !only || x.k === only);
+  const { others, stateOf } = deviceRows(false);
+  const devLine = connected || others.length ? h('p', { class: 'dim', style: 'margin:12px 0 0;font-size:14px' }, 'Devices: ', ['This device', ...others.map(([, x]) => `${x.name || x.model || 'Device'} (${stateOf(x)})`)].join(' · ')) : null;
+
+  sheet('Your reading',
+    h('p', { class: 'st-lead' }, buildLead(d, span)),
+    kpis,
+    h('div', { class: 'st-grid' }, hoursCard, dowCard, weekCard, monthCard, calCard),
+    moreBtn,
+    moreGrid,
+    h('div', { class: 'tiles' },
+      tile(c[0][0], c[0][0] === 1 ? 'book finished' : 'books finished', `of ${c[0][1]}, ${c[0][2]} started`),
+      tile(c[1][0], c[1][0] === 1 ? 'article finished' : 'articles finished', `of ${c[1][1]}, ${c[1][2]} started`),
+      tile(span(d.today), 'today', d.curStreak > 1 ? `${d.curStreak} days in a row` : `${span(d.last7)} in 7 days`),
+      tile(span(d.total), 'in all', d.curStreak > 1 ? `${span(d.last7)} in 7 days` : 'since you started')),
+    devLine,
+    h('div', { class: 'seg', style: 'margin-top:16px' }, ...[['', 'All'], ['b', 'Books'], ['a', 'Articles']].map(([k, n]) => h('button', { class: k === only ? 'on' : '', onclick: () => redraw(k, false, more) }, n))),
+    ...part('Reading now', l.filter((x) => x.pct > 0 && x.pct < 100)),
+    ...part('Finished', l.filter((x) => x.pct >= 100)),
+    ...part('Not started', l.filter((x) => !x.pct)),
+    old.length ? h('div', { class: 'lab' }, `Finished and removed (${old.length})`) : null,
+    ...old.map((x) => h('div', { class: 'it' }, x.t || 'Book')),
+    l.length || old.length ? null : h('p', { class: 'dim' }, only === 'a' ? 'No articles yet. In your browser, tap Share and choose Nightstand.' : 'Nothing here yet.'));
+  const sh = document.querySelector('#sheet');
+  if (sh) sh.classList.add('full');
+}
