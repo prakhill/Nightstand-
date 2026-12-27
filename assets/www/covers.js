@@ -1,5 +1,6 @@
 // Real covers for books (never articles, papers, or bills). Lazy-loaded; all network calls go through /_web.
 import { isBook } from './kinds.js';
+import { hasNonLatin, score } from './match.js';
 const RETRY_MS = 30 * 86400e3;
 const MAX_SYNC_BYTES = 61440; // 60 KB
 const BILL_RE = /\b(invoice|receipt|statement|bill|payslip|tax\s*return|form\s*16|it\s*return|boarding\s*pass|ticket|voucher|challan)\b/i;
@@ -10,26 +11,8 @@ export function isBookForCover(b) {
   return true;
 }
 
-const norm = (s) => String(s || '').toLowerCase().replace(/[\u2019\u2018']/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-const toks = (s) => norm(s).split(' ').filter((w) => w.length > 2 && !/^(the|and|for|with|from|edition|vol|volume|pdf|epub|book)$/.test(w));
-
-const ABOUT = /\b(summary|study guide|workbook|analysis|companion|cliffs?notes|sparknotes)\b/i; // books about the book
-const VAGUE = /^(one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|notes?|chapter|document|untitled|file|scan|copy|draft|final|report|test|part|unit|module|lecture|page|paper|download|new|\d+)$/;
 export function agrees(bookTitle, bookAuthor, candTitle, candAuthor) {
-  if (ABOUT.test(candTitle || '') && !ABOUT.test(bookTitle || '')) return false;
-  const bt = toks(bookTitle), ct = toks(candTitle);
-  if (!bt.length || !ct.length) return false;
-  const cSet = new Set(ct);
-  let hit = 0;
-  for (const w of bt) if (cSet.has(w)) hit++;
-  const ratio = hit / Math.min(bt.length, ct.length);
-  if (ratio < 0.6 || hit < Math.min(2, bt.length)) return false;
-  const ba = toks(bookAuthor), ca = new Set(toks(candAuthor));
-  if (ba.length && ca.size) return ba.some((w) => ca.has(w));
-  // no author to go by: only the same title will do, with or without its subtitle, and never a file that is just called "Three" or "Notes"
-  if (bt.length === 1 && VAGUE.test(bt[0])) return false;
-  const core = (s) => String(s).split(/[:(\u2013\u2014]| - /)[0], same = (a, b) => { const x = new Set(toks(a)), y = new Set(toks(b)), n = [...x].filter((w) => y.has(w)).length; return n > 0 && n / (x.size + y.size - n) >= 0.75; };
-  return [bookTitle, core(bookTitle)].some((a) => [candTitle, core(candTitle)].some((b) => same(a, b)));
+  return score({ title: bookTitle, author: bookAuthor }, { title: candTitle, author: candAuthor }) > 0;
 }
 
 // Check if a rendered PDF page 1 canvas looks like a real cover (mostly image/colour, little running text).
@@ -115,14 +98,23 @@ export async function validateAndScale(blob, maxW = 360) {
 export async function searchCandidates(title, author = '', isbn = '', limit = 8, first = false) {
   const out = [], seen = new Set(); let heard = 0;
   const add = (c) => { if (!seen.has(c.url) && out.length < limit) { seen.add(c.url); out.push(c); } };
+  const want = { title, author };
   // the covers a book shop shows: the edition people know, clean and sharp
-  const ap = await webJson(`https://itunes.apple.com/search?media=ebook&entity=ebook&limit=8&country=us&term=${encodeURIComponent((title.split(/[:(]/)[0] + ' ' + (author || '')).trim())}`);
-  if (ap) heard++;
-  for (const it of ap?.results || []) {
-    if (!/^https:\/\/[\w.-]+\.mzstatic\.com\//.test(it.artworkUrl100 || '') || !agrees(title, author, it.trackName, it.artistName)) continue;
-    add({ mode: 'ap', id: String(it.trackId), url: it.artworkUrl100.replace(/\/\d+x\d+bb\.(jpg|png)$/, '/600x600bb.jpg'), title: it.trackName, author: it.artistName });
-    if (out.length >= 4) break;
+  const term = (title.split(/[:(]/)[0] + ' ' + (author || '')).trim();
+  const apUrls = [`https://itunes.apple.com/search?media=ebook&entity=ebook&limit=10&country=us&term=${encodeURIComponent(term)}`];
+  if (hasNonLatin(term)) apUrls.push(`https://itunes.apple.com/search?media=ebook&entity=ebook&limit=10&country=in&term=${encodeURIComponent(term)}`);
+  const apHits = [];
+  for (const u of apUrls) {
+    const ap = await webJson(u);
+    if (ap) heard++;
+    for (const it of ap?.results || []) {
+      if (!/^https:\/\/[\w.-]+\.mzstatic\.com\//.test(it.artworkUrl100 || '')) continue;
+      const sc = score(want, { title: it.trackName, author: it.artistName, src: 'ap', hasCover: true });
+      if (sc > 0) apHits.push({ sc, mode: 'ap', id: String(it.trackId), url: it.artworkUrl100.replace(/\/\d+x\d+bb\.(jpg|png)$/, '/600x600bb.jpg'), title: it.trackName, author: it.artistName });
+    }
   }
+  apHits.sort((a, b) => b.sc - a.sc);
+  for (const c of apHits) { add(c); if (out.length >= 4) break; }
   if (isbn) {
     const clean = String(isbn).replace(/[^0-9X]/gi, '');
     if (clean.length === 10 || clean.length === 13) {
@@ -132,31 +124,18 @@ export async function searchCandidates(title, author = '', isbn = '', limit = 8,
   if (first && out.length) { out.heard = heard; return out; }
   const q = encodeURIComponent(title.trim());
   const aq = author ? '&author=' + encodeURIComponent(author.trim()) : '';
-  const ol = await webJson(`https://openlibrary.org/search.json?title=${q}${aq}&limit=8&fields=title,author_name,cover_i,isbn`);
+  const ol = await webJson(`https://openlibrary.org/search.json?title=${q}${aq}&limit=12&fields=title,author_name,cover_i,isbn,edition_count`);
   if (ol) heard++;
   if (ol?.docs?.length) {
+    const olHits = [];
     for (const d of ol.docs) {
-      const ca = (d.author_name || []).join(' ');
-      if (!agrees(title, author, d.title, ca)) continue;
-      if (d.cover_i) add({ mode: 'ol', id: String(d.cover_i), url: `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg?default=false`, title: d.title, author: ca });
+      if (!d.cover_i) continue;
+      const ca = (d.author_name || []).join(', ');
+      const sc = score(want, { title: d.title, author: d.author_name, editionCount: d.edition_count, src: 'ol', hasCover: true });
+      if (sc > 0) olHits.push({ sc, mode: 'ol', id: String(d.cover_i), url: `https://covers.openlibrary.org/b/id/${d.cover_i}-L.jpg?default=false`, title: d.title, author: ca });
     }
-  }
-  if (out.length < limit) {
-    const gq = encodeURIComponent(`intitle:${title.trim()}` + (author ? `+inauthor:${author.trim()}` : ''));
-    const gb = await webJson(`https://www.googleapis.com/books/v1/volumes?q=${gq}&maxResults=6`);
-    if (gb) heard++;
-    if (gb?.items?.length) {
-      for (const it of gb.items) {
-        const v = it.volumeInfo || {};
-        const ca = (v.authors || []).join(' ');
-        if (!agrees(title, author, v.title, ca)) continue;
-        const thumb = v.imageLinks?.thumbnail || v.imageLinks?.smallThumbnail;
-        if (thumb) {
-          const u = thumb.replace(/^http:/, 'https:').replace(/&edge=curl/g, '');
-          add({ mode: 'gb', id: it.id, url: u, title: v.title, author: ca });
-        }
-      }
-    }
+    olHits.sort((a, b) => b.sc - a.sc);
+    for (const c of olHits) add(c);
   }
   out.heard = heard;
   return out;

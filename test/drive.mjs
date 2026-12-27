@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'match'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -284,8 +284,8 @@ async names() {
   const N = await import('../assets/www/namer.js').catch(() => null); if (N) check('an author line is a name, not half a sentence', N.nameLike('Benjamin Graham') && N.nameLike('J. K. Rowling') && N.nameLike('Ludwig van Beethoven and A. B. Smith') && N.nameLike('BENJAMIN GRAHAM') && !N.nameLike('first-time analysts. When receivables grow faster') && !N.nameLike('Working capital is the money a business ties up')); if (N) check('no made-up author', N.formatLabel('Reading the Statements', '(anonymous)') === 'Reading the Statements' && N.formatLabel('Meditations', 'Marcus Aurelius') === 'Meditations - Marcus Aurelius'); // Correct book names: messy names, wrong ISBN, offline, junk PDF info, article/paper skipped, collision, refused rename, changed URI, Drive rename sync, Keep
   const a = await device('A'), b = await device('B');
   // Stand-in Open Library responses on /_web
-  PAGES.set('https://openlibrary.org/search.json?isbn=9780141439518&fields=title,author_name&limit=3', { url: 'https://openlibrary.org/search.json', type: 'application/json', body: Buffer.from(JSON.stringify({ docs: [{ title: 'Pride and Prejudice', author_name: ['Jane Austen'] }] })) });
-  PAGES.set('https://openlibrary.org/search.json?isbn=9780451524935&fields=title,author_name&limit=3', { url: 'https://openlibrary.org/search.json', type: 'application/json', body: Buffer.from(JSON.stringify({ docs: [{ title: 'Nineteen Eighty-Four', author_name: ['George Orwell'] }] })) });
+  PAGES.set('https://openlibrary.org/search.json?isbn=9780141439518&fields=title,author_name,edition_count,cover_i&limit=6', { url: 'https://openlibrary.org/search.json', type: 'application/json', body: Buffer.from(JSON.stringify({ docs: [{ title: 'Pride and Prejudice', author_name: ['Jane Austen'] }] })) });
+  PAGES.set('https://openlibrary.org/search.json?isbn=9780451524935&fields=title,author_name,edition_count,cover_i&limit=6', { url: 'https://openlibrary.org/search.json', type: 'application/json', body: Buffer.from(JSON.stringify({ docs: [{ title: 'Nineteen Eighty-Four', author_name: ['George Orwell'] }] })) });
   // 1. Unit checks via namer.js inside the browser
   const unit = await a.evaluate(async () => {
     const N = await import('./namer.js');
@@ -423,7 +423,7 @@ async discover() { // Discover: search, papers, synced Read later, For you, rati
   PAGES.set('re:^https://openlibrary\\.org/search\\.json', {
     type: 'application/json',
     body: Buffer.from(JSON.stringify({ docs: [
-      { key: '/works/OL10W', title: 'Security Analysis', author_name: ['Benjamin Graham'], first_publish_year: 1934, subject: ['Finance'] },
+      { key: '/works/OL10W', title: 'Security Analysis', author_name: ['Benjamin Graham'], first_publish_year: 1934, ratings_average: 4.5, ratings_count: 210, subject: ['Finance'] },
       { key: '/works/OL11W', title: 'Margin of Safety', author_name: ['Seth Klarman'], first_publish_year: 1991, ratings_average: 4.6, ratings_count: 320, subject: ['Finance', 'Investing'] },
       { key: '/works/OL12W', title: 'Common Stocks and Uncommon Profits', author_name: ['Philip Fisher'], first_publish_year: 1958, ratings_average: 4.4, ratings_count: 410, subject: ['Finance'] },
       { key: '/works/OL13W', title: 'Graham Extra Book', author_name: ['Benjamin Graham'], first_publish_year: 1937, subject: ['Finance'] },
@@ -524,11 +524,11 @@ async discover() { // Discover: search, papers, synced Read later, For you, rati
   check('Open the PDF here imports and opens the paper PDF', (await a.locator('#flow').innerText()).includes('Working capital'));
   await back(a);
 
-  // 6. Own-book rating lookup (labelled right, Google Books fallback, shown under cover & in book sheet)
+  // 6. Own-book rating lookup (Open Library only, no Google Books, shown under cover & in book sheet)
   await a.evaluate(() => __ns.bookSheet('b-fin'));
   await a.waitForFunction(() => document.querySelector('#sheet').innerText.includes('4.5'));
   const bsText = await a.locator('#sheet').innerText();
-  check('own book sheet shows rating with source label and See on Goodreads', bsText.includes('4.5') && bsText.includes('Google Books') && bsText.includes('See on Goodreads'), bsText.slice(0, 400));
+  check('own book sheet shows rating with Open Library label and See on Goodreads', bsText.includes('4.5') && bsText.includes('Open Library') && !bsText.includes('Google Books') && bsText.includes('See on Goodreads'), bsText.slice(0, 400));
   await a.evaluate(() => __back());
   check('rating shown small under cover in library', (await a.locator('#grid').innerText()).includes('★ 4.5'));
 
@@ -982,6 +982,232 @@ async shelves() {
   await a.evaluate(() => __ns.sortOnline({ gapMs: 0, max: 1 }));
   const olGot = await a.evaluate(() => ({ shelf: __ns.S.books.get('ol1')?.shelf, topic: __ns.S.books.get('ol1')?.topic }));
   check('Open Library subjects fill shelf/topic when connection returns', olGot.shelf === 'Technology' && olGot.topic === 'Hardware and chips', JSON.stringify(olGot));
+},
+async match() { // JOB D (match.js + namer.js + covers.js) & JOB B (parallel Apple + OL Discover search) using real trimmed responses
+  const FX = {
+    apBrowser: [
+      { trackId: 595184031, trackName: 'The Browser Book of Quotations', artistName: 'Robert Cottrell', releaseDate: '2012-01-20T08:00:00Z', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Publication/v4/45/11/5e/a/100x100bb.jpg', description: 'The 300 most intelligent amusing things ever said about any subject at any time', genres: ['Quotations', 'Books', 'Reference'] },
+      { trackId: 704802891, trackName: 'High Performance Browser Networking', artistName: 'Ilya Grigorik', releaseDate: '2013-09-11T07:00:00Z', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Publication6/v4/eb/4b/fd/a/100x100bb.jpg', description: 'How prepared are you to build fast and efficient web applications? This eloquent book provides what every web developer should know about the network.', genres: ['Internet', 'Books', 'Computers & Internet'] },
+      { trackId: 6444660449, trackName: 'Building Browser Extensions', artistName: 'Matt Frisbie', releaseDate: '2022-11-22T08:00:00Z', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/Publication112/v4/8b/96/d5/a/100x100bb.jpg', description: 'Web developers today have plenty of experience building web apps.&#xa0;This book provides a complete reference for modern browser extensions.', genres: ['Internet', 'Books'] },
+    ],
+    olBrowser: {
+      numFound: 800,
+      docs: [
+        { key: '/works/OL19547654W', title: "The Browser Hacker's Handbook", author_name: ['Wade Alcorn', 'Christian Frichot'], first_publish_year: 2014, cover_i: 8514009, number_of_pages_median: 648, subject: ['Hackers', 'Browsers (computer programs)'] },
+        { key: '/works/OL17581297W', title: 'High Performance Browser Networking', author_name: ['Ilya Grigorik'], first_publish_year: 2013, cover_i: 7863302, ratings_average: 5, ratings_count: 1, number_of_pages_median: 400, subject: ['Computer networks'] },
+        { key: '/works/OL1908787W', title: "Browser's Ecstasy", author_name: ["Geoffrey O'Brien"], first_publish_year: 2000, cover_i: 845041, ratings_average: 4, ratings_count: 1, number_of_pages_median: 157, subject: ['Literature', 'Books and reading'], first_sentence: ['A FEW MOMENTS EARLIER our talk had taken a peculiar turn.'] },
+      ],
+    },
+    olBrowserPage2: {
+      numFound: 800,
+      docs: [
+        { key: '/works/OL17581297W', title: 'High Performance Browser Networking', author_name: ['Ilya Grigorik'], first_publish_year: 2013, number_of_pages_median: 400, subject: ['Computer networks'] },
+        { key: '/works/OL9999999W', title: 'Web Browser Engineering', author_name: ['Pavel Panchekha'], first_publish_year: 2024, number_of_pages_median: 420, subject: ['Web browsers'] },
+      ],
+    },
+    apNotes: [
+      { trackId: 1282987854, trackName: 'Notes from the Underground', artistName: 'Fyodor Dostoevsky', releaseDate: '2017-09-01T07:00:00Z', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/a/100x100bb.jpg', description: 'In "Notes from Underground" by Fyodor Dostoyevsky.<br /><br />\nThe hero of the "underground" is a retired clerk.', genres: ['Classics', 'Books'] },
+      { trackId: 6444766022, trackName: 'Notes from Underground', artistName: 'Fyodor Dostoyevsky', releaseDate: '2022-01-01T00:00:00Z', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/b/100x100bb.jpg', description: 'Classic novella.', genres: ['Classics', 'Books'] },
+      { trackId: 1217889494, trackName: 'Notes from the underground', artistName: 'Feodor Dostoevsky', releaseDate: '2017-03-21T07:00:00Z', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/c/100x100bb.jpg', description: 'I am a sick man.', genres: ['Fiction & Literature', 'Books'] },
+    ],
+    olNotesBug: {
+      docs: [
+        { key: '/works/OL1W', title: 'Записки изъ подполья', author_name: ['Фёдор Михайлович Достоевский'], edition_count: 12 },
+        { key: '/works/OL2W', title: 'Dostoyevsky. Notes From Underground / White Nights / The Dream of a Ridiculous Man / Selections from The House of the Dead', author_name: ['Fyodor Dostoyevsky'], edition_count: 8 },
+        { key: '/works/OL3W', title: 'Notes from the Underground and Other Stories', author_name: ['Fyodor Dostoevsky'], edition_count: 5 },
+        { key: '/works/OL4W', title: "'Notes from the Underground' and 'the Gambler'", author_name: ['Fyodor Dostoevsky'], edition_count: 2 },
+      ],
+    },
+    apDune: [
+      { trackId: 597944491, trackName: 'Dune', artistName: 'Frank Herbert', releaseDate: '1975-09-01T07:00:00Z', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/d/100x100bb.jpg', description: '<b><b>Frank Herbert’s classic masterpiece.</b></b><br /><br />Set on <i>Arrakis</i>.<script>window.xss=1</script>', genres: ['Science Fiction', 'Books'], averageUserRating: 4.5, userRatingCount: 8379 },
+      { trackId: 1513813852, trackName: "Frank Herbert's Dune Saga Collection: Books 1 - 6", artistName: 'Frank Herbert', releaseDate: '2020-06-02T07:00:00Z', artworkUrl100: 'https://is1-ssl.mzstatic.com/image/thumb/e/100x100bb.jpg', description: '<b>Six novels</b>', genres: ['Science Fiction', 'Books'] },
+    ],
+    olDune: { numFound: 49549, docs: [{ key: '/works/OL893414W', title: 'Dune', author_name: ['Frank Herbert'], first_publish_year: 1965, number_of_pages_median: 604, ratings_average: 4.3, ratings_count: 477, subject: ['Science fiction'], first_sentence: ['A Beginning is the time for taking the most delicate care.'] }] },
+    apHindi: [{ trackId: 1600362911, trackName: 'Godan', artistName: 'Premchand', releaseDate: '2021-11-22T08:00:00Z', description: 'Premchand’s most outstanding novel of Indian village society.', genres: ['Classics', 'Books'] }],
+    olHindi: { numFound: 2, docs: [{ key: '/works/OL43311250W', title: 'प्रेमचंद कहानी', author_name: ['कमल केशोर गोयनका'], first_publish_year: 2010, subject: ['Short stories'] }] },
+  };
+
+  // 1. Pure unit tests on match.js & namer.js
+  const M = await import('../assets/www/match.js');
+  const N = await import('../assets/www/namer.js');
+  const u = {
+    notesEq: M.score({ title: 'Notes from Underground', author: 'Dostoevsky' }, { title: 'Notes from the Underground', author: 'Fyodor Dostoyevsky' }) > 0,
+    authorFold: M.authorsAgree('Dostoevsky', 'Fyodor Dostoyevsky') === 'match' && M.authorsAgree('Dostoievski', 'Dostoevskii') === 'match' && M.authorsAgree('Tolstoy, Leo', 'L. Tolstoi') === 'match',
+    authorList: M.authorsAgree('Fyodor Dostoevsky', 'Fyodor Dostoyevsky & Constance Garnett') === 'match',
+    herbertConflict: M.authorsAgree('Frank Herbert', 'Brian Herbert') === 'conflict' && M.score({ title: 'Dune', author: 'Frank Herbert' }, { title: 'Dune', author: 'Brian Herbert' }) === 0,
+    noCyrillic: M.score({ title: 'Notes from the Underground', author: 'Dostoevsky' }, { title: 'Записки изъ подполья', author: 'Фёдор Михайлович Достоевский' }) === 0,
+    noSlashList: M.score({ title: 'Notes from the Underground', author: 'Dostoevsky' }, { title: 'Dostoyevsky. Notes From Underground / White Nights / The Dream of a Ridiculous Man / Selections from The House of the Dead', author: 'Fyodor Dostoyevsky' }) === 0,
+    noOtherStories: M.score({ title: 'Notes from the Underground', author: 'Dostoevsky' }, { title: 'Notes from the Underground and Other Stories', author: 'Fyodor Dostoevsky' }) === 0,
+    noBoxSet: M.score({ title: 'Dune', author: 'Frank Herbert' }, { title: "Frank Herbert's Dune Saga Collection: Books 1 - 6", author: 'Frank Herbert' }) === 0,
+    noOmnibus: M.score({ title: 'Foundation', author: 'Isaac Asimov' }, { title: 'Foundation Omnibus 3-in-1', author: 'Isaac Asimov' }) === 0,
+    noSummary: M.score({ title: 'Dune', author: 'Frank Herbert' }, { title: 'Dune: Summary and Study Guide', author: 'SparkNotes' }) === 0,
+    volMismatch: M.score({ title: 'War and Peace', author: 'Leo Tolstoy' }, { title: 'War and Peace Volume 2', author: 'Leo Tolstoy' }) === 0,
+    volMatch: M.score({ title: 'War and Peace, Part II', author: 'Tolstoy' }, { title: 'War and Peace Part 2', author: 'Leo Tolstoi' }) > 0,
+    realCollOk: M.score({ title: 'Three Stories / Collected Tales', author: 'Alice Munro' }, { title: 'Three Stories / Collected Tales', author: 'Alice Munro' }) > 0,
+    cleanestWins: M.best([
+      { title: 'NOTES FROM THE UNDERGROUND (Enhanced Edition)', author: 'Fyodor Dostoyevsky', src: 'ol' },
+      { title: 'Notes from the Underground', author: 'Fyodor Dostoevsky', src: 'ap' },
+      { title: 'Notes from the Underground: A New Translation', author: 'Fyodor Dostoevsky & Constance Garnett', src: 'ol' },
+    ], { title: 'Notes from Underground', author: 'Dostoevsky' })?.title === 'Notes from the Underground',
+    htmlClean: M.cleanText('<b>Hello</b><br /><br />A&#xa0;B<script>x</script>') === 'Hello\n\nA B',
+    coverSkipsToc: N.guessCoverPdf([[{ t: 'Table of Contents', size: 22, y: 10 }, { t: 'Chapter 1 .... 12', size: 12, y: 40 }]]) === null,
+    coverSkipsMulti: N.guessCoverPdf([[
+      { t: 'Notes from Underground', size: 28, y: 20 },
+      { t: 'body', size: 10, y: 60 },
+      { t: 'White Nights', size: 28, y: 160 },
+      { t: 'body', size: 10, y: 200 },
+      { t: 'The Gambler', size: 28, y: 300 },
+    ]]) === null,
+    sameRight: M.sameRightName('Notes from the Underground - Fyodor Dostoevsky', 'Notes from Underground', 'Dostoyevsky'),
+    missingAuthNotSame: !M.sameRightName('Notes from the Underground', 'Notes from the Underground', 'Fyodor Dostoevsky'),
+  };
+  check('match.js & namer.js rules (exact bug, folding, refusals, volumes, collections, HTML, cover PDF)', Object.values(u).every(Boolean), JSON.stringify(u));
+
+  // 2. Browser tests: exact rename bug, old cache ignored, already-right title, wrongly-renamed book recovered from file text
+  const a = await device('M');
+  // Seed poison into old ns-ol-cache and verify namer ignores it completely
+  await a.evaluate(() => localStorage.setItem('ns-ol-cache', JSON.stringify({
+    'https://openlibrary.org/search.json?title=Notes+from+the+Underground&author=Dostoevsky&fields=title,author_name,edition_count,cover_i&limit=12': { docs: [{ title: 'BAD OLD CACHE / Story 2 / Story 3', author_name: ['Dostoevsky'] }] },
+  })));
+  await a.route('**/_web*', async (r) => {
+    const rawU = new URL(r.request().url()).searchParams.get('u') || '';
+    const json = (o) => r.fulfill({ status: 200, headers: { 'Content-Type': 'application/octet-stream', 'X-Type': 'application/json' }, body: JSON.stringify(o) });
+    if (/openlibrary\.org\/search\.json/.test(rawU) && /Notes/i.test(rawU)) return json(FX.olNotesBug);
+    if (/itunes\.apple\.com\/search/.test(rawU) && /Notes/i.test(rawU)) return json({ results: FX.apNotes });
+    return r.fulfill({ status: 404, headers: { 'X-Err': 'web' }, body: '' });
+  });
+  const rn = await a.evaluate(async () => {
+    const N = await import('./namer.js');
+    const makePdf = (text, meta = {}) => ({ epub: false, numPages: 1, getMetadata: async () => ({ info: meta }), getPage: async () => ({}) });
+    const makeX = (text) => ({ raw: async () => ({ rows: [], text }) });
+    const txt = '# Notes from the Underground\n\nBy Fyodor Dostoevsky.\n\nI am a sick man. I am a spiteful man.';
+    // Already wrongly renamed book: must recover from file text, NOT book.title
+    const wrongBook = { title: 'Dostoyevsky. Notes From Underground / White Nights / The Dream of a Ridiculous Man', drive: { title: 'scan01.pdf' } };
+    const r1 = await N.findName(wrongBook, makePdf(txt), makeX(txt));
+    // Already right title with clean filename: suggest nothing
+    const rightBook = { title: 'Notes from the Underground - Fyodor Dostoevsky', drive: { title: 'Notes from the Underground - Fyodor Dostoevsky.pdf' } };
+    const r2 = await N.findName(rightBook, makePdf(txt), makeX(txt));
+    // Old cache key ignored
+    const usedNewCache = !!localStorage.getItem('ns-name-cache-v2');
+    return { r1, r2, usedNewCache };
+  });
+  check('rename bug fixed: refuses Cyrillic & slash-list, picks clean Apple title, ignores old ns-ol-cache, skips already-right', rn.r1?.label === 'Notes from the Underground - Fyodor Dostoevsky' && rn.r2 === null && rn.usedNewCache, JSON.stringify(rn));
+  await a.unroute('**/_web*');
+
+  // 3. Discover Book Search: parallel merge, slow second source, one down, both down, Show more, Hindi, spelling mistake, library link
+  let mode = 'normal', seenUrls = [];
+  await a.route('**/_web*', async (r) => {
+    const rawU = new URL(r.request().url()).searchParams.get('u') || '';
+    seenUrls.push(rawU);
+    const json = (o, status = 200) => r.fulfill({ status, headers: { 'Content-Type': 'application/octet-stream', 'X-Type': 'application/json', ...(status >= 400 ? { 'X-Err': 'site' } : {}) }, body: JSON.stringify(o) });
+    if (mode === 'both-down') return r.fulfill({ status: 500, headers: { 'X-Err': 'web' }, body: '' });
+    if (/itunes\.apple\.com/.test(rawU)) {
+      if (mode === 'ap-down') return json({}, 500);
+      if (mode === 'typo' && !/browse/i.test(rawU)) return json({ results: [] });
+      if (mode === 'typo') return json({ results: FX.apBrowser.slice(0, 1) });
+      if (/dune/i.test(rawU)) return json({ results: FX.apDune });
+      if (decodeURIComponent(rawU).includes('प्रेमचंद')) return json({ results: rawU.includes('country=us') ? FX.apHindi : [] });
+      if (/browser/i.test(rawU)) return json({ results: FX.apBrowser });
+      return json({ results: [] });
+    }
+    if (/openlibrary\.org\/search\.json/.test(rawU)) {
+      if (mode === 'ol-down') return json({}, 500);
+      if (mode === 'slow-ol') await new Promise((ok) => setTimeout(ok, 650));
+      if (mode === 'typo') return json(decodeURIComponent(rawU).includes('~') ? { numFound: 1, docs: FX.olBrowser.docs.slice(1, 2) } : { numFound: 0, docs: [] });
+      if (/dune/i.test(rawU)) return json(FX.olDune);
+      if (decodeURIComponent(rawU).includes('प्रेमचंद')) return json(FX.olHindi);
+      if (/browser/i.test(rawU)) return json(rawU.includes('offset=14') ? FX.olBrowserPage2 : FX.olBrowser);
+      return json({ numFound: 0, docs: [] });
+    }
+    return r.fulfill({ status: 404, headers: { 'X-Err': 'web' }, body: '' });
+  });
+
+  // Seed 1 local book ("Dune - Frank Herbert") so we test both library search with match AND without match
+  await a.evaluate(async () => {
+    await __ns.S.save0('books', 'loc-dune', { title: 'Dune - Frank Herbert', pages: 400, size: 1000, added: Date.now(), opened: Date.now(), pct: 0, pos: { p: 1, o: 0 }, drive: { uri: 'drive:loc-dune', title: 'Dune.pdf', place: 'Google Drive', sha: 'd1', saved: Date.now() } }, true);
+    __ns.discCtx().refreshLib();
+  });
+  await a.fill('#find', 'dune');
+  check('library search with own match shows Search all books link', await a.locator('#grid button', { hasText: 'Search all books for “dune”' }).count() === 1);
+  await a.fill('#find', 'browser');
+  const libBtn = a.locator('#grid button', { hasText: 'Search all books for “browser”' });
+  check('library search with no own match shows Search all books button', await libBtn.count() === 1);
+
+  // Slow OL: Apple renders first, then OL merges WITHOUT moving first card node!
+  mode = 'slow-ol'; seenUrls = [];
+  await libBtn.click();
+  await a.waitForFunction(() => document.querySelectorAll('#sheet .d-card').length >= 3, null, { timeout: 5000 });
+  const early = await a.evaluate(() => {
+    const first = document.querySelector('#sheet .d-card');
+    first.dataset.keep = '1';
+    return { n: document.querySelectorAll('#sheet .d-card').length, t0: first.querySelector('.d-title')?.textContent, status: document.querySelector('#sheet [role="status"]')?.textContent || '' };
+  });
+  await a.waitForFunction(() => document.querySelectorAll('#sheet .d-card').length >= 5, null, { timeout: 5000 });
+  const after = await a.evaluate(() => ({
+    sameNode: document.querySelector('#sheet .d-card')?.dataset.keep === '1',
+    titles: [...document.querySelectorAll('#sheet .d-title')].map((x) => x.textContent),
+    hpCount: [...document.querySelectorAll('#sheet .d-title')].filter((x) => x.textContent === 'High Performance Browser Networking').length,
+    allHaveBlurb: [...document.querySelectorAll('#sheet .d-blurb')].every((x) => (x.textContent || '').trim().length > 5),
+    noGb: true,
+    hasMore: [...document.querySelectorAll('#sheet button')].some((x) => x.textContent === 'Show more'),
+  }));
+  check('slow second source: Apple shows first, OL merges without moving cards, no duplicates, all have blurb', early.n === 3 && after.sameNode && after.hpCount === 1 && after.allHaveBlurb && after.hasMore && !seenUrls.some((u) => u.includes('googleapis')), JSON.stringify({ early, after }));
+
+  // Show more appends page 2 with no repeats
+  mode = 'normal';
+  await btn(a, 'Show more').click();
+  await a.waitForFunction(() => document.querySelector('#sheet').innerText.includes('Web Browser Engineering'));
+  const moreHp = await a.evaluate(() => [...document.querySelectorAll('#sheet .d-title')].filter((x) => x.textContent === 'High Performance Browser Networking').length);
+  check('Show more loads next page with no repeats', moreHp === 1, String(moreHp));
+
+  // Dune: Apple HTML stripped cleanly, no XSS, collection kept out only in namer (search shows clean text)
+  await a.fill('[aria-label="Search books online"]', 'dune');
+  await a.press('[aria-label="Search books online"]', 'Enter');
+  await a.waitForFunction(() => document.querySelector('#sheet').innerText.includes('Arrakis'));
+  const duneOk = await a.evaluate(() => ({ xss: !!window.xss, txt: document.querySelector('#sheet').innerText }));
+  check('Enter searches and Apple HTML description is safe plain text', !duneOk.xss && !duneOk.txt.includes('<b>') && !duneOk.txt.includes('<br'), duneOk.txt.slice(0, 300));
+
+  // One source down (OL down) -> Apple still shown
+  mode = 'ol-down';
+  await a.fill('[aria-label="Search books online"]', 'browser');
+  await btn(a, 'Search').click();
+  await a.waitForFunction(() => document.querySelectorAll('#sheet .d-card').length >= 2);
+  check('one source down never hides the other', (await a.locator('#sheet').innerText()).includes('Building Browser Extensions'));
+
+  // Both down -> "Could not reach" + "Try again" (NOT "Nothing found")
+  mode = 'both-down';
+  await a.fill('[aria-label="Search books online"]', 'browser');
+  await btn(a, 'Search').click();
+  await a.waitForFunction(() => /Could not reach/i.test(document.querySelector('#sheet').innerText));
+  const bd = await a.locator('#sheet').innerText();
+  check('both sources down shows Could not reach and Try again', !/Nothing found/i.test(bd) && bd.includes('Try again'), bd.slice(0, 260));
+
+  // Hindi query queries both country=us and country=in
+  mode = 'normal'; seenUrls = [];
+  await a.fill('[aria-label="Search books online"]', 'प्रेमचंद');
+  await btn(a, 'Search').click();
+  await a.waitForFunction(() => document.querySelector('#sheet').innerText.includes('Godan') || document.querySelector('#sheet').innerText.includes('प्रेमचंद कहानी'));
+  check('Hindi query checks both country=us and country=in', seenUrls.some((u) => u.includes('country=us')) && seenUrls.some((u) => u.includes('country=in')), JSON.stringify(seenUrls));
+
+  // Spelling mistake retry shows "Showing results for …"
+  mode = 'typo';
+  await a.fill('[aria-label="Search books online"]', 'browsr netwrking');
+  await btn(a, 'Search').click();
+  await a.waitForFunction(() => /Showing results for/i.test(document.querySelector('#sheet').innerText));
+  check('spelling mistake retries once and says Showing results for', /Showing results for/i.test(await a.locator('#sheet').innerText()));
+
+  // Second search cancels first
+  mode = 'slow-ol';
+  await a.fill('[aria-label="Search books online"]', 'browser');
+  await btn(a, 'Search').click();
+  await a.waitForTimeout(80);
+  mode = 'normal';
+  await a.fill('[aria-label="Search books online"]', 'dune');
+  await btn(a, 'Search').click();
+  await a.waitForFunction(() => document.querySelector('#sheet').innerText.includes('Arrakis'));
+  await a.waitForTimeout(750);
+  const finalTxt = await a.locator('#sheet').innerText();
+  check('second search cancels first cleanly', finalTxt.includes('Arrakis') && !finalTxt.includes('Browser Ecstasy') && !finalTxt.includes('Browser Hacker'), finalTxt.slice(0, 250));
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });

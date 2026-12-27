@@ -1,3 +1,5 @@
+import { score as matchScore } from './match.js';
+
 // Offline kind (book | paper | article | document), shelf/field/type & topic classifier
 // with optional idle Open Library subject fallback (lazy-loaded, never at launch).
 
@@ -1882,7 +1884,11 @@ export async function lookupOnline(book, { id, author = '', text = '', lookupOn,
   }
 
   const docs = Array.isArray(data?.docs) ? data.docs : [];
-  for (const doc of docs) {
+  const wantTitle = qTitle, wantAuthor = qAuthor;
+  const ranked = docs
+    .filter((d) => d?.title && matchScore({ title: wantTitle, author: wantAuthor }, { title: d.title, author: d.author_name }) > 0)
+    .sort((a, b) => matchScore({ title: wantTitle, author: wantAuthor }, { title: b.title, author: b.author_name }) - matchScore({ title: wantTitle, author: wantAuthor }, { title: a.title, author: a.author_name }));
+  for (const doc of ranked) {
     if (!docAgrees(doc, book.title, qAuthor, text)) continue;
     const mapped = mapSubjects(doc.subject, book.shelf || null);
     const gotNewShelf = !book.shelf && mapped.shelf;

@@ -1,23 +1,24 @@
-// Discover: search books & research papers, synced Read later wish list, on-device "For you" recommendations, and book ratings.
+// Discover: parallel Apple Books + Open Library search, papers, synced Read later, on-device "For you", and ratings.
 // Loaded only when the user opens Discover or checks a book's rating. All network calls go through /_web (https only, no cookies).
 
 import { isBook, kindOf } from './kinds.js';
+import { best, cleanText, hasNonLatin, norm, sameWork, score, words } from './match.js';
 
-const OL = 'https://openlibrary.org', GB = 'https://www.googleapis.com/books/v1/volumes';
+const OL = 'https://openlibrary.org', AP = 'https://itunes.apple.com/search';
 const ARXIV = 'https://export.arxiv.org/api/query', OA = 'https://api.openalex.org/works';
-const DAY_MS = 864e5;
+const DAY_MS = 864e5, PAGE = 14, REQ_TIMEOUT = 12000, MAX_COVERS = 4, MAX_COVER_CACHE = 120;
 
-let gbCooldownUntil = 0; // back off Google Books after 429 / quota errors
 const coverUrls = new Map(); // url -> Promise<blobUrl|null>
 const activeBlobs = [];
+const coverQueue = [];
+let coverInFlight = 0, coverObs = null;
 let ratingTokens = 3, ratingRefillAt = Date.now();
 
 export const safeHttps = (u) => {
   try { const x = new URL(String(u || '')); return x.protocol === 'https:' ? x.href : ''; } catch { return ''; }
 };
 
-export const normTitle = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-  .replace(/\.(pdf|epub|txt|md)$/i, '').replace(/[^a-z0-9]+/g, ' ').trim();
+export const normTitle = (s) => norm(s);
 
 export function splitTitleAuthor(raw) {
   const s = String(raw || '').replace(/\.(pdf|epub|txt|md)$/i, '').trim();
@@ -36,18 +37,97 @@ export const goodreadsUrl = (title, author = '') =>
   'https://www.goodreads.com/search?q=' + encodeURIComponent([title, author].filter(Boolean).join(' ').trim());
 
 export function trimCovers() {
+  coverObs?.disconnect();
+  coverObs = null;
+  coverQueue.length = 0;
   for (const u of activeBlobs.splice(0)) URL.revokeObjectURL(u);
   coverUrls.clear();
 }
 
-async function webGet(url, { max = 400000, lookupOn } = {}) {
+function pumpCovers() {
+  while (coverInFlight < MAX_COVERS && coverQueue.length) {
+    const job = coverQueue.shift();
+    if (!job.img.isConnected) continue;
+    coverInFlight++;
+    (async () => {
+      try {
+        if (!coverUrls.has(job.safe)) {
+          if (coverUrls.size >= MAX_COVER_CACHE) {
+            const oldest = coverUrls.keys().next().value;
+            if (oldest) coverUrls.delete(oldest);
+          }
+          coverUrls.set(job.safe, (async () => {
+            try {
+              const r = await webGet(job.safe, { max: 200000, lookupOn: job.lookupOn, timeoutMs: 10000 });
+              const ct = (r.headers.get('X-Type') || '').split(';')[0].trim().toLowerCase();
+              if (!ct.startsWith('image/')) return null;
+              const buf = await r.arrayBuffer();
+              if (buf.byteLength < 100) return null;
+              const u = URL.createObjectURL(new Blob([buf], { type: ct }));
+              activeBlobs.push(u);
+              return u;
+            } catch { return null; }
+          })());
+        }
+        const u = await coverUrls.get(job.safe);
+        if (u && job.img.isConnected) job.img.src = u;
+      } finally {
+        coverInFlight--;
+        pumpCovers();
+      }
+    })();
+  }
+}
+
+function scheduleCover(url, imgEl, lookupOn, eager = false) {
+  const safe = safeHttps(url); if (!safe) return;
+  if (lookupOn && !lookupOn()) return;
+  if (coverUrls.has(safe)) {
+    coverUrls.get(safe).then((u) => { if (u && imgEl.isConnected) imgEl.src = u; });
+    return;
+  }
+  const enqueue = () => {
+    if (!imgEl.isConnected) return;
+    coverQueue.push({ safe, img: imgEl, lookupOn });
+    pumpCovers();
+  };
+  if (eager || typeof IntersectionObserver !== 'function') { enqueue(); return; }
+  if (!coverObs) {
+    coverObs = new IntersectionObserver((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting) continue;
+        coverObs?.unobserve(e.target);
+        const fn = e.target._nsLoadCov;
+        if (fn) { e.target._nsLoadCov = null; fn(); }
+      }
+    }, { rootMargin: '250px' });
+  }
+  imgEl._nsLoadCov = enqueue;
+  coverObs.observe(imgEl);
+}
+
+async function webGet(url, { max = 450000, lookupOn, signal, timeoutMs = REQ_TIMEOUT } = {}) {
   if (lookupOn && !lookupOn()) throw { code: 'disabled' };
   if (navigator.onLine === false) throw { code: 'offline' };
+  if (signal?.aborted) throw { code: 'abort' };
   const safe = safeHttps(url); if (!safe) throw { code: 'badurl' };
-  const r = await fetch('/_web?u=' + encodeURIComponent(safe) + '&max=' + max).catch(() => null);
-  if (!r) throw { code: 'offline' };
-  if (!r.ok) { const e = { code: r.headers.get('X-Err') || 'web', status: r.status }; throw e; }
-  return r;
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  const onAbort = () => ac?.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+  const tm = ac && timeoutMs > 0 ? setTimeout(() => ac.abort(), timeoutMs) : null;
+  try {
+    const r = await fetch('/_web?u=' + encodeURIComponent(safe) + '&max=' + max, ac ? { signal: ac.signal } : undefined);
+    if (!r.ok) throw { code: r.headers.get('X-Err') || 'web', status: r.status };
+    return r;
+  } catch (e) {
+    if (signal?.aborted) throw { code: 'abort' };
+    if (e?.name === 'AbortError') throw { code: 'timeout' };
+    if (e?.code) throw e;
+    throw { code: 'offline' };
+  } finally {
+    if (tm) clearTimeout(tm);
+    signal?.removeEventListener('abort', onAbort);
+  }
 }
 
 async function webJson(url, opts) {
@@ -55,36 +135,26 @@ async function webJson(url, opts) {
   return r.json();
 }
 
-async function loadCoverImg(url, imgEl, lookupOn) {
-  const safe = safeHttps(url); if (!safe) return;
-  if (lookupOn && !lookupOn()) return;
-  if (!coverUrls.has(safe)) {
-    coverUrls.set(safe, (async () => {
-      try {
-        const r = await webGet(safe, { max: 200000, lookupOn });
-        const ct = (r.headers.get('X-Type') || '').split(';')[0].trim().toLowerCase();
-        if (!ct.startsWith('image/')) return null;
-        const buf = await r.arrayBuffer();
-        if (buf.byteLength < 100) return null;
-        const u = URL.createObjectURL(new Blob([buf], { type: ct }));
-        activeBlobs.push(u);
-        return u;
-      } catch { return null; }
-    })());
-  }
-  const u = await coverUrls.get(safe);
-  if (u && imgEl.isConnected) imgEl.src = u;
+/* ---------- Mapping & merging: Apple Books + Open Library (no Google Books) ---------- */
+function fallbackBlurb(subjects, year, pages) {
+  const parts = [];
+  if (subjects?.length) parts.push(subjects.slice(0, 3).join(', '));
+  if (year) parts.push(String(year));
+  if (pages) parts.push(`${pages} pages`);
+  return parts.join(' · ');
 }
 
-/* ---------- Book search: Open Library first, Google Books only to fill missing description/rating ---------- */
-function cleanDesc(d) {
-  const raw = typeof d === 'string' ? d : (d && typeof d.value === 'string' ? d.value : '');
-  return raw.replace(/\s+/g, ' ').trim().slice(0, 1600);
+function shortBlurb(desc, firstSent, subjects, year, pages) {
+  const d = cleanText(desc, 260);
+  if (d) return d.replace(/\s+/g, ' ');
+  const f = cleanText(firstSent, 240);
+  if (f) return f.replace(/\s+/g, ' ');
+  return fallbackBlurb(subjects, year, pages);
 }
 
 function mapOlDoc(d) {
   const title = String(d.title || '').trim();
-  const author = Array.isArray(d.author_name) ? String(d.author_name[0] || '').trim() : '';
+  const author = Array.isArray(d.author_name) ? d.author_name.filter(Boolean).slice(0, 2).map((a) => String(a).trim()).join(', ') : '';
   const workKey = typeof d.key === 'string' && /^\/works\/OL\w+W$/.test(d.key) ? d.key : '';
   const cover = d.cover_i ? `https://covers.openlibrary.org/b/id/${encodeURIComponent(d.cover_i)}-M.jpg` : '';
   const rating = typeof d.ratings_average === 'number' && d.ratings_average > 0 ? Math.round(d.ratings_average * 10) / 10 : 0;
@@ -93,74 +163,189 @@ function mapOlDoc(d) {
   const firstSent = Array.isArray(d.first_sentence) ? String(d.first_sentence[0] || '') : (typeof d.first_sentence === 'string' ? d.first_sentence : '');
   const ia = Array.isArray(d.ia) ? d.ia.find((x) => typeof x === 'string' && /^[\w.-]+$/.test(x)) : '';
   const year = typeof d.first_publish_year === 'number' ? d.first_publish_year : 0;
+  const pages = typeof d.number_of_pages_median === 'number' ? d.number_of_pages_median : 0;
   let freeUrl = '', freeLabel = '';
   if (d.public_scan_b && ia) { freeUrl = `https://archive.org/details/${encodeURIComponent(ia)}`; freeLabel = 'Read free on Internet Archive'; }
   else if (year && year <= 1928) { freeUrl = `https://www.gutenberg.org/ebooks/search/?query=${encodeURIComponent([title, author].filter(Boolean).join(' '))}`; freeLabel = 'Search free copy on Project Gutenberg'; }
   return {
     id: wishIdFor('book', title, author),
-    kind: 'book', title, author, year, cover, workKey,
-    pages: typeof d.number_of_pages_median === 'number' ? d.number_of_pages_median : 0,
+    kind: 'book', title, author, year, cover, workKey, pages,
     rating, rCount, rSrc: rating ? 'Open Library' : '',
-    blurb: cleanDesc(firstSent) || (subjects.length ? subjects.slice(0, 4).join(' · ') : ''),
-    desc: '', subjects, freeUrl, freeLabel,
+    blurb: shortBlurb('', firstSent, subjects, year, pages),
+    desc: '', subjects, freeUrl, freeLabel, src: 'Open Library',
   };
 }
 
-export async function searchBooks(query, lookupOn, opts = {}) {
-  const q = String(query || '').trim(); if (!q) return [];
-  const p = new URLSearchParams({
-    ...(opts.author ? { author: opts.author } : opts.subject ? { subject: opts.subject } : { q }),
-    fields: 'key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count,subject,ia,public_scan_b,number_of_pages_median,first_sentence',
-    limit: String(opts.limit || 14),
-  });
-  const j = await webJson(`${OL}/search.json?${p}`, { lookupOn, max: 450000 });
-  return (j?.docs || []).filter((d) => d?.title).map(mapOlDoc);
+function mapAppleItem(it) {
+  const title = cleanText(it.trackName, 200);
+  const author = cleanText(it.artistName, 120);
+  const year = +(String(it.releaseDate || '').slice(0, 4)) || 0;
+  const rawArt = String(it.artworkUrl100 || '');
+  const cover = /^https:\/\/[\w.-]+\.mzstatic\.com\//.test(rawArt) ? safeHttps(rawArt.replace(/\/\d+x\d+bb\.(jpg|png)$/i, '/200x200bb.jpg')) : '';
+  const desc = cleanText(it.description, 2400);
+  const subjects = Array.isArray(it.genres) ? it.genres.map((g) => cleanText(g, 48)).filter((g) => g && g !== 'Books' && g.length < 48).slice(0, 8) : [];
+  const rating = typeof it.averageUserRating === 'number' && it.averageUserRating > 0 ? Math.round(it.averageUserRating * 10) / 10 : 0;
+  const rCount = typeof it.userRatingCount === 'number' && it.userRatingCount > 0 ? it.userRatingCount : 0;
+  return {
+    id: wishIdFor('book', title, author),
+    kind: 'book', title, author, year, cover, workKey: '', pages: 0,
+    rating, rCount, rSrc: rating ? 'Apple Books' : '',
+    blurb: shortBlurb(desc, '', subjects, year, 0),
+    desc, subjects, freeUrl: '', freeLabel: '',
+    appleId: String(it.trackId || ''), appleUrl: safeHttps(it.trackViewUrl),
+    src: 'Apple Books',
+  };
 }
 
-async function fillFromGoogleBooks(item, lookupOn) {
-  if (Date.now() < gbCooldownUntil) return item;
-  const q = [item.title, item.author].filter(Boolean).join(' ');
-  try {
-    const j = await webJson(`${GB}?q=${encodeURIComponent(q)}&maxResults=3`, { lookupOn, max: 200000 });
-    const want = normTitle(item.title);
-    const hit = (j?.items || []).map((x) => x?.volumeInfo).find((v) => v?.title && (normTitle(v.title).includes(want) || want.includes(normTitle(v.title)))) || j?.items?.[0]?.volumeInfo;
-    if (!hit) return item;
-    const out = { ...item };
-    if (!out.desc && hit.description) out.desc = cleanDesc(hit.description);
-    if (!out.rating && typeof hit.averageRating === 'number' && hit.averageRating > 0) {
-      out.rating = Math.round(hit.averageRating * 10) / 10;
-      out.rCount = typeof hit.ratingsCount === 'number' ? hit.ratingsCount : 0;
-      out.rSrc = 'Google Books';
-    }
-    if (!out.pages && typeof hit.pageCount === 'number' && hit.pageCount > 0) out.pages = hit.pageCount;
-    return out;
-  } catch (e) {
-    if (e?.status === 429 || e?.code === 'site') gbCooldownUntil = Date.now() + 15 * 60 * 1000;
-    return item;
+/** Merges richer fields from `add` into `base` in place without changing `base.id` or `base.title`. */
+function mergeBookInto(base, add) {
+  let changed = false;
+  if (!base.cover && add.cover) { base.cover = add.cover; changed = true; }
+  if (add.desc && (!base.desc || add.desc.length > base.desc.length)) {
+    base.desc = add.desc;
+    const nb = shortBlurb(add.desc, '', base.subjects, base.year, base.pages);
+    if (nb && nb !== base.blurb) base.blurb = nb;
+    changed = true;
+  } else if (add.blurb && (!base.blurb || (base.blurb.length < 48 && add.blurb.length > base.blurb.length))) {
+    base.blurb = add.blurb; changed = true;
   }
+  if (!base.rating && add.rating) { base.rating = add.rating; base.rCount = add.rCount; base.rSrc = add.rSrc; changed = true; }
+  if (!base.year && add.year) { base.year = add.year; changed = true; }
+  if (!base.pages && add.pages) { base.pages = add.pages; changed = true; }
+  if (!base.workKey && add.workKey) { base.workKey = add.workKey; changed = true; }
+  if (!base.freeUrl && add.freeUrl) { base.freeUrl = add.freeUrl; base.freeLabel = add.freeLabel; changed = true; }
+  if (!base.appleUrl && add.appleUrl) { base.appleUrl = add.appleUrl; changed = true; }
+  if (add.subjects?.length) {
+    const have = new Set((base.subjects || []).map((s) => s.toLowerCase()));
+    const extra = add.subjects.filter((s) => !have.has(s.toLowerCase()));
+    if (extra.length) { base.subjects = [...(base.subjects || []), ...extra].slice(0, 10); changed = true; }
+  }
+  if (add.src && !String(base.src || '').includes(add.src)) { base.src = [base.src, add.src].filter(Boolean).join(' · '); changed = true; }
+  return changed;
+}
+
+const OL_FIELDS = 'key,title,author_name,first_publish_year,cover_i,ratings_average,ratings_count,subject,ia,public_scan_b,number_of_pages_median,first_sentence';
+
+async function fetchApple(term, limit, lookupOn, signal) {
+  const countries = hasNonLatin(term) ? ['us', 'in'] : ['us'];
+  const tasks = countries.map((cc) =>
+    webJson(`${AP}?media=ebook&entity=ebook&limit=${limit}&country=${cc}&term=${encodeURIComponent(term)}`, { lookupOn, signal, max: 500000 })
+  );
+  const settled = await Promise.allSettled(tasks);
+  let ok = false, err = null, rawCount = 0;
+  const items = [], seen = new Set();
+  for (const s of settled) {
+    if (s.status === 'fulfilled') {
+      ok = true;
+      const list = s.value?.results || [];
+      if (list.length > rawCount) rawCount = list.length;
+      for (const it of list) {
+        if (!it?.trackName) continue;
+        const key = String(it.trackId || `${it.trackName}|${it.artistName}`);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const mapped = mapAppleItem(it);
+        const dup = items.find((x) => sameWork(x, mapped));
+        if (dup) mergeBookInto(dup, mapped);
+        else items.push(mapped);
+      }
+    } else if (s.reason?.code !== 'abort') err = s.reason;
+  }
+  if (!ok) throw err || { code: 'offline' };
+  return { source: 'ap', items, hasMore: rawCount >= limit && limit < 200 };
+}
+
+async function fetchOl(query, opts, lookupOn, signal) {
+  const limit = opts.limit || PAGE, offset = opts.offset || 0;
+  const p = new URLSearchParams({
+    ...(opts.author ? { author: opts.author } : opts.subject ? { subject: opts.subject } : { q: query }),
+    fields: OL_FIELDS,
+    limit: String(limit),
+    ...(offset ? { offset: String(offset) } : {}),
+  });
+  const j = await webJson(`${OL}/search.json?${p}`, { lookupOn, signal, max: 500000 });
+  const docs = (j?.docs || []).filter((d) => d?.title);
+  const total = typeof j?.numFound === 'number' ? j.numFound : 0;
+  return { source: 'ol', items: docs.map(mapOlDoc), hasMore: total > offset + docs.length && docs.length > 0 };
+}
+
+function spellingVariant(query) {
+  const ws = words(query);
+  if (!ws.length) return null;
+  const fuzzyOl = ws.map((w) => (w.length >= 4 && !hasNonLatin(w) ? `${w}~` : w)).join(' ');
+  const shorter = ws.length >= 2 ? ws.slice(0, -1).join(' ') : '';
+  if (fuzzyOl === query && !shorter) return null;
+  return { olQ: fuzzyOl !== query ? fuzzyOl : shorter, apQ: shorter || query, label: shorter || query };
+}
+
+/**
+ * Parallel book search calling Apple Books + Open Library together.
+ * Calls onSource as each source finishes so the first result renders immediately.
+ */
+export async function searchBooksStream(query, lookupOn, { page = 0, limit = PAGE, signal, onSource } = {}) {
+  const q = String(query || '').trim(); if (!q) return { ap: null, ol: null };
+  const apLimit = Math.min(200, limit * (page + 1));
+  const olOffset = page * limit;
+  const apP = fetchApple(q, apLimit, lookupOn, signal)
+    .then((res) => { onSource?.({ ...res, ok: true }); return { ...res, ok: true }; })
+    .catch((err) => { const r = { source: 'ap', items: [], ok: false, err, hasMore: false }; if (err?.code !== 'abort') onSource?.(r); return r; });
+  const olP = fetchOl(q, { limit, offset: olOffset }, lookupOn, signal)
+    .then((res) => { onSource?.({ ...res, ok: true }); return { ...res, ok: true }; })
+    .catch((err) => { const r = { source: 'ol', items: [], ok: false, err, hasMore: false }; if (err?.code !== 'abort') onSource?.(r); return r; });
+  const [ap, ol] = await Promise.all([apP, olP]);
+  return { ap, ol };
+}
+
+/** Returns merged deduplicated results from Apple + Open Library (used by "For you" and callers needing one list). */
+export async function searchBooks(query, lookupOn, opts = {}) {
+  const q = String(query || '').trim(); if (!q) return [];
+  const limit = opts.limit || PAGE;
+  if (opts.subject) {
+    const r = await fetchOl(q, { subject: opts.subject, limit, offset: opts.offset || 0 }, lookupOn, opts.signal);
+    return r.items;
+  }
+  const term = opts.author ? opts.author : q;
+  const out = [];
+  const addAll = (items) => {
+    for (const it of items) {
+      const dup = out.find((x) => sameWork(x, it));
+      if (dup) mergeBookInto(dup, it);
+      else out.push(it);
+    }
+  };
+  const settled = await Promise.allSettled([
+    fetchOl(q, { author: opts.author, limit, offset: opts.offset || 0 }, lookupOn, opts.signal),
+    fetchApple(term, limit, lookupOn, opts.signal),
+  ]);
+  let ok = false, err = null;
+  for (const s of settled) {
+    if (s.status === 'fulfilled') { ok = true; addAll(s.value.items); }
+    else err = s.reason;
+  }
+  if (!ok && err) throw err;
+  return out;
 }
 
 export async function bookDetails(item, lookupOn) {
-  let out = { ...item };
+  const out = { ...item };
   if (out.workKey && (!out.desc || !out.subjects?.length)) {
     try {
       const w = await webJson(`${OL}${out.workKey}.json`, { lookupOn, max: 250000 });
-      if (!out.desc && w?.description) out.desc = cleanDesc(w.description);
+      if (!out.desc && w?.description) out.desc = cleanText(w.description, 2400);
       if ((!out.subjects || !out.subjects.length) && Array.isArray(w?.subjects)) {
-        out.subjects = w.subjects.map((s) => String(s || '').trim()).filter((s) => s && s.length < 48).slice(0, 10);
+        out.subjects = w.subjects.map((s) => cleanText(s, 48)).filter((s) => s && s.length < 48).slice(0, 10);
       }
-    } catch { /* fall through */ }
+    } catch { /* keep what we have */ }
   }
-  if (!out.desc || !out.rating) out = await fillFromGoogleBooks(out, lookupOn);
   return out;
 }
 
 /* ---------- Research papers: arXiv + OpenAlex (keyless) ---------- */
 export function reconstructAbstract(inv) {
   if (!inv || typeof inv !== 'object') return '';
-  const words = [];
-  for (const [w, idxs] of Object.entries(inv)) if (Array.isArray(idxs)) for (const i of idxs) words[i] = w;
-  return words.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 1800);
+  const wordsArr = [];
+  for (const [w, idxs] of Object.entries(inv)) if (Array.isArray(idxs)) for (const i of idxs) wordsArr[i] = w;
+  return wordsArr.filter(Boolean).join(' ').replace(/\s+/g, ' ').trim().slice(0, 1800);
 }
 
 export function parseArxiv(xmlText) {
@@ -211,11 +396,11 @@ export function parseOpenAlex(json) {
   return out;
 }
 
-export async function searchPapers(query, lookupOn, limit = 8) {
+export async function searchPapers(query, lookupOn, limit = 8, signal) {
   const q = String(query || '').trim(); if (!q) return [];
   const [ax, oa] = await Promise.allSettled([
-    webGet(`${ARXIV}?search_query=all:${encodeURIComponent(q)}&max_results=${limit}`, { lookupOn, max: 350000 }).then((r) => r.text()).then(parseArxiv),
-    webJson(`${OA}?search=${encodeURIComponent(q)}&per-page=${limit}&select=id,title,publication_year,authorships,cited_by_count,open_access,abstract_inverted_index,primary_location,doi`, { lookupOn, max: 400000 }).then(parseOpenAlex),
+    webGet(`${ARXIV}?search_query=all:${encodeURIComponent(q)}&max_results=${limit}`, { lookupOn, max: 350000, signal }).then((r) => r.text()).then(parseArxiv),
+    webJson(`${OA}?search=${encodeURIComponent(q)}&per-page=${limit}&select=id,title,publication_year,authorships,cited_by_count,open_access,abstract_inverted_index,primary_location,doi`, { lookupOn, max: 400000, signal }).then(parseOpenAlex),
   ]);
   const aList = ax.status === 'fulfilled' ? ax.value : [];
   const oList = oa.status === 'fulfilled' ? oa.value : [];
@@ -278,6 +463,7 @@ export function pickRecommendations(buckets, { ownedTitles, wishIds, dismissedKe
         const it = bk.items.shift();
         const nt = normTitle(it.title);
         if (!nt || seenTitles.has(nt) || seenIds.has(it.id) || dismissedKeys?.has(it.id) || dismissedKeys?.has(nt)) continue;
+        if (out.some((x) => sameWork(x, it))) continue;
         const ak = normTitle(it.author || '').split(' ').slice(-1)[0] || '';
         if (ak && (perAuthor.get(ak) || 0) >= 2) continue;
         seenTitles.add(nt); seenIds.add(it.id);
@@ -339,7 +525,7 @@ export async function refreshForYou(ctx, force = false) {
   return res;
 }
 
-/* ---------- Own-book rating lookup (rate-limited <= 3/min, books only, respects lookup switch) ---------- */
+/* ---------- Own-book rating lookup (rate-limited <= 3/min, books only, Open Library + match.js, no Google Books) ---------- */
 export async function lookupRating(id, book, ctx) {
   if (!isBook(book)) return null;
   const cur = ctx.Cloud.ratings()[id];
@@ -354,20 +540,15 @@ export async function lookupRating(id, book, ctx) {
   const { title, author } = splitTitleAuthor(book.title);
   if (!title || title.length < 2) return null;
   try {
-    const p = new URLSearchParams({ title, fields: 'title,author_name,ratings_average,ratings_count', limit: '3' });
+    const p = new URLSearchParams({ title, fields: 'title,author_name,ratings_average,ratings_count,edition_count', limit: '12' });
     if (author) p.set('author', author);
-    const j = await webJson(`${OL}/search.json?${p}`, { lookupOn: ctx.lookupOn, max: 120000 });
-    const want = normTitle(title);
-    const hit = (j?.docs || []).find((d) => d?.ratings_average > 0 && (normTitle(d.title).includes(want) || want.includes(normTitle(d.title))));
+    const j = await webJson(`${OL}/search.json?${p}`, { lookupOn: ctx.lookupOn, max: 160000 });
+    const cands = (j?.docs || [])
+      .filter((d) => d?.title && typeof d.ratings_average === 'number' && d.ratings_average > 0)
+      .map((d) => ({ title: d.title, author: d.author_name || [], editionCount: d.edition_count || 0, v: d.ratings_average, n: d.ratings_count || 0 }));
+    const hit = best(cands, { title, author });
     if (hit) {
-      const val = { v: Math.round(hit.ratings_average * 10) / 10, n: hit.ratings_count || 0, src: 'Open Library' };
-      ctx.Cloud.setRating(id, val);
-      ctx.refreshLib?.();
-      return val;
-    }
-    const gb = await fillFromGoogleBooks({ title, author, rating: 0, rCount: 0, rSrc: '', desc: 'x' }, ctx.lookupOn);
-    if (gb.rating > 0) {
-      const val = { v: gb.rating, n: gb.rCount || 0, src: 'Google Books' };
+      const val = { v: Math.round(hit.v * 10) / 10, n: hit.n, src: 'Open Library' };
       ctx.Cloud.setRating(id, val);
       ctx.refreshLib?.();
       return val;
@@ -380,16 +561,14 @@ export async function lookupRating(id, book, ctx) {
 /* ---------- Auto-remove from Read later when a matching book is imported ---------- */
 export async function matchWishOnImport(book, Cloud) {
   if (!book?.title) return false;
-  const sp = splitTitleAuthor(book.title), bt = normTitle(sp.title), full = normTitle(`${book.title} ${book.drive?.title || ''}`);
-  if (!bt) return false;
+  const sp = splitTitleAuthor(book.title);
+  if (!sp.title) return false;
   let removed = false;
   for (const [id, w] of Object.entries(Cloud.wish())) {
-    const wt = normTitle(w.title); if (!wt) continue;
-    const titleHit = bt === wt || (wt.length >= 6 && (bt.includes(wt) || wt.includes(bt)));
-    if (!titleHit) continue;
-    const wa = normTitle(w.author || '').split(' ').filter((x) => x.length >= 3).slice(-1)[0] || '';
-    if (wa && sp.author && !normTitle(sp.author).includes(wa)) continue;
-    if (wa && !sp.author && full.includes(' ') && !full.includes(wa) && bt !== wt) continue;
+    if (!w?.title) continue;
+    const hit = score({ title: sp.title, author: sp.author }, { title: w.title, author: w.author || '' }) > 0
+      || sameWork({ kind: 'book', title: sp.title, author: sp.author }, { kind: 'book', title: w.title, author: w.author || '' });
+    if (!hit) continue;
     await Cloud.removeWish(id);
     removed = true;
   }
@@ -398,50 +577,160 @@ export async function matchWishOnImport(book, Cloud) {
 
 /* ---------- UI ---------- */
 const fmtRating = (r, n, src) => r ? `★ ${Number(r).toFixed(1)}${n ? ` (${Number(n).toLocaleString()})` : ''}${src ? ` · ${src}` : ''}` : '';
+const metaLine = (item) => [
+  item.author,
+  item.year ? String(item.year) : '',
+  item.kind === 'paper' && item.citations != null ? `${item.citations.toLocaleString()} citations` : '',
+  item.kind === 'paper' ? item.src : '',
+].filter(Boolean).join(' · ');
 
-export function openDiscover(ctx, startTab = 'foryou') {
+export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
   const { h, sheet, closeSheet, toast, Cloud } = ctx;
-  let tab = startTab, query = '', results = [], status = '', runN = 0, youN = 0, detail = null, forYou = null;
+  const initQ = String(startQuery || '').trim();
+  let tab = initQ ? (startTab === 'papers' ? 'papers' : 'books') : startTab;
+  let query = initQ, results = [], status = '', hint = '', runN = 0, youN = 0, detail = null, forYou = null;
+  let page = 0, apHasMore = false, olHasMore = false, loadingMore = false, curAbort = null, partialFail = false;
+  let searchRefs = null; // { listEl, statusEl, hintEl, moreWrap, retryWrap, noteEl, cardMap }
 
+  const cancelSearch = () => {
+    runN++;
+    if (curAbort) { try { curAbort.abort(); } catch {} curAbort = null; }
+    loadingMore = false;
+  };
   const isSaved = (id) => !!Cloud.wish()[id];
   const toggleWish = async (item) => {
     if (isSaved(item.id)) { await Cloud.removeWish(item.id); toast('Removed from Read later'); }
     else { await Cloud.saveWish(item.id, item); toast('Saved to Read later'); }
-    ctx.refreshLib?.(); ctx.syncSoon?.(); render();
+    ctx.refreshLib?.(); ctx.syncSoon?.();
+    if (detail || !searchRefs) render();
+    else {
+      const ref = searchRefs.cardMap.get(item.id);
+      if (ref) patchCardWish(ref, item);
+      // update Read later count smoothly only on tab render
+    }
   };
 
-  const renderCard = (item, { showReason = false, isWish = false } = {}) => {
+  const patchCardWish = (ref, item) => {
     const saved = isSaved(item.id);
-    const cov = item.kind === 'book'
-      ? h('div', { class: 'd-cov' }, item.cover ? (() => { const im = h('img', { alt: '', decoding: 'async' }); loadCoverImg(item.cover, im, ctx.lookupOn); return im; })() : h('span', {}, item.title.slice(0, 36)))
-      : null;
-    const meta = [
-      item.author,
-      item.year ? String(item.year) : '',
-      item.kind === 'paper' && item.citations != null ? `${item.citations.toLocaleString()} citations` : '',
-      item.kind === 'paper' ? item.src : '',
-    ].filter(Boolean).join(' · ');
-    const rat = item.rating ? h('div', { class: 'd-rat' }, fmtRating(item.rating, item.rCount, item.rSrc)) : null;
-    const blurb = (item.blurb || item.desc) ? h('div', { class: 'd-blurb dim' }, item.blurb || item.desc) : null;
+    ref.wishBtn.classList.toggle('on', saved);
+    ref.wishBtn.textContent = saved ? 'In Read later' : 'Read later';
+  };
+
+  const patchCardData = (ref, item) => {
+    if (item.cover && !ref.hasCov && ref.covWrap) {
+      const im = h('img', { alt: '', decoding: 'async' });
+      scheduleCover(item.cover, im, ctx.lookupOn, false);
+      ref.covWrap.replaceChildren(im);
+      ref.hasCov = true;
+    }
+    const meta = metaLine(item);
+    ref.metaEl.textContent = meta;
+    ref.metaEl.hidden = !meta;
+    const ratTxt = item.rating ? fmtRating(item.rating, item.rCount, item.rSrc) : '';
+    ref.ratEl.textContent = ratTxt;
+    ref.ratEl.hidden = !ratTxt;
+    const bTxt = item.blurb || item.desc || '';
+    ref.blurbEl.textContent = bTxt;
+    ref.blurbEl.hidden = !bTxt;
+  };
+
+  const renderCard = (item, { showReason = false, isWish = false, recordRef = false } = {}) => {
+    const saved = isSaved(item.id);
+    let covWrap = null, hasCov = false;
+    if (item.kind === 'book') {
+      if (item.cover) {
+        const im = h('img', { alt: '', decoding: 'async' });
+        scheduleCover(item.cover, im, ctx.lookupOn, isWish);
+        covWrap = h('div', { class: 'd-cov' }, im);
+        hasCov = true;
+      } else {
+        covWrap = h('div', { class: 'd-cov' }, h('span', {}, item.title.slice(0, 36)));
+      }
+    }
+    const meta = metaLine(item);
+    const metaEl = h('div', { class: 'dim', style: 'font-size:14px', hidden: !meta }, meta);
+    const ratTxt = item.rating ? fmtRating(item.rating, item.rCount, item.rSrc) : '';
+    const ratEl = h('div', { class: 'd-rat', hidden: !ratTxt }, ratTxt);
+    const bTxt = item.blurb || item.desc || '';
+    const blurbEl = h('div', { class: 'd-blurb dim', hidden: !bTxt }, bTxt);
     const why = showReason && item.reason ? h('div', { class: 'd-why' }, item.reason) : null;
 
+    let wishBtn = null;
     const actions = isWish
       ? h('div', { class: 'wrap', style: 'margin-top:8px' },
           h('button', { class: 'chip', onclick: async (e) => { e.stopPropagation(); await Cloud.removeWish(item.id); toast('Marked as owned'); ctx.refreshLib?.(); ctx.syncSoon?.(); render(); } }, 'I have it'),
           h('button', { class: 'chip', onclick: async (e) => { e.stopPropagation(); await Cloud.removeWish(item.id); ctx.refreshLib?.(); ctx.syncSoon?.(); render(); } }, 'Remove'),
           item.pdfUrl ? h('button', { class: 'chip on', onclick: (e) => { e.stopPropagation(); closeSheet(); ctx.openLink(item.pdfUrl); } }, 'Open the PDF here') : null)
-      : h('div', { class: 'wrap', style: 'margin-top:8px' },
-          h('button', { class: 'chip' + (saved ? ' on' : ''), onclick: (e) => { e.stopPropagation(); toggleWish(item); } }, saved ? 'In Read later' : 'Read later'),
-          showReason ? h('button', { class: 'chip', onclick: (e) => { e.stopPropagation(); Cloud.dismiss(item.id); if (forYou?.items) { forYou.items = forYou.items.filter((x) => x.id !== item.id); try { localStorage.setItem('ns-foryou', JSON.stringify(forYou)); } catch {} } ctx.syncSoon?.(); render(); } }, 'Not for me') : null);
+      : (() => {
+          wishBtn = h('button', { class: 'chip' + (saved ? ' on' : ''), onclick: (e) => { e.stopPropagation(); toggleWish(item); } }, saved ? 'In Read later' : 'Read later');
+          return h('div', { class: 'wrap', style: 'margin-top:8px' },
+            wishBtn,
+            showReason ? h('button', { class: 'chip', onclick: (e) => { e.stopPropagation(); Cloud.dismiss(item.id); if (forYou?.items) { forYou.items = forYou.items.filter((x) => x.id !== item.id); try { localStorage.setItem('ns-foryou', JSON.stringify(forYou)); } catch {} } ctx.syncSoon?.(); render(); } }, 'Not for me') : null);
+        })();
 
-    return h('div', { class: 'd-card' },
-      h('button', { class: 'd-open', onclick: () => openDetail(item) }, cov,
-        h('div', { class: 'grow' }, why, h('b', { class: 'd-title' }, item.title), meta ? h('div', { class: 'dim', style: 'font-size:14px' }, meta) : null, rat, blurb)),
+    const el = h('div', { class: 'd-card' },
+      h('button', { class: 'd-open', onclick: () => openDetail(item) }, covWrap,
+        h('div', { class: 'grow' }, why, h('b', { class: 'd-title' }, item.title), metaEl, ratEl, blurbEl)),
       actions);
+    if (recordRef && searchRefs) searchRefs.cardMap.set(item.id, { el, covWrap, hasCov, metaEl, ratEl, blurbEl, wishBtn });
+    return el;
   };
 
+  function syncSearchChrome() {
+    if (!searchRefs || !searchRefs.statusEl.isConnected) return;
+    searchRefs.hintEl.textContent = hint;
+    searchRefs.hintEl.hidden = !hint;
+    searchRefs.statusEl.textContent = status;
+    searchRefs.statusEl.hidden = !status;
+    if (partialFail && results.length) {
+      searchRefs.noteEl.replaceChildren(
+        h('span', { class: 'dim', style: 'font-size:14px' }, 'Some results could not be reached. '),
+        h('button', { class: 'chip', onclick: () => runSearch(query, false) }, 'Try again'),
+      );
+      searchRefs.noteEl.hidden = false;
+    } else {
+      searchRefs.noteEl.replaceChildren();
+      searchRefs.noteEl.hidden = true;
+    }
+    if (!results.length && /could not reach/i.test(status)) {
+      searchRefs.retryWrap.replaceChildren(h('button', { class: 'btn q', style: 'margin-top:8px', onclick: () => runSearch(query, false) }, 'Try again'));
+      searchRefs.retryWrap.hidden = false;
+    } else {
+      searchRefs.retryWrap.replaceChildren();
+      searchRefs.retryWrap.hidden = true;
+    }
+    if (tab === 'books' && results.length && (apHasMore || olHasMore)) {
+      const mb = h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', disabled: loadingMore, onclick: () => runSearch(query, true) }, loadingMore ? 'Loading more…' : 'Show more');
+      searchRefs.moreWrap.replaceChildren(mb);
+      searchRefs.moreWrap.hidden = false;
+    } else {
+      searchRefs.moreWrap.replaceChildren();
+      searchRefs.moreWrap.hidden = true;
+    }
+  }
+
+  function mergeIncoming(items, recordRef) {
+    let added = 0;
+    for (const it of items) {
+      const dup = results.find((x) => sameWork(x, it));
+      if (dup) {
+        if (mergeBookInto(dup, it) && searchRefs) {
+          const ref = searchRefs.cardMap.get(dup.id);
+          if (ref) patchCardData(ref, dup);
+        }
+        continue;
+      }
+      results.push(it);
+      added++;
+      if (recordRef && searchRefs && searchRefs.listEl.isConnected) {
+        searchRefs.listEl.append(renderCard(it, { recordRef: true }));
+      }
+    }
+    return added;
+  }
+
   async function openDetail(item) {
-    detail = { ...item, loading: item.kind === 'book' && ctx.lookupOn() && navigator.onLine !== false };
+    detail = { ...item, loading: item.kind === 'book' && !!item.workKey && !item.desc && ctx.lookupOn() && navigator.onLine !== false };
     render();
     if (detail.loading) {
       const full = await bookDetails(item, ctx.lookupOn).catch(() => item);
@@ -449,38 +738,139 @@ export function openDiscover(ctx, startTab = 'foryou') {
     }
   }
 
-  async function runSearch(q) {
-    query = q.trim(); results = []; if (!query) { status = ''; render(); return; }
-    if (!ctx.lookupOn()) { status = 'Online lookups are turned off in the Drive sheet.'; render(); return; }
-    if (navigator.onLine === false) { status = 'Offline — connect to the internet to search.'; render(); return; }
-    const run = ++runN; status = 'Searching…'; render();
-    try {
-      const list = tab === 'papers' ? await searchPapers(query, ctx.lookupOn) : await searchBooks(query, ctx.lookupOn);
-      if (run !== runN) return;
-      results = list; status = list.length ? '' : 'Nothing found.';
-    } catch (e) {
-      if (run !== runN) return;
-      status = e?.code === 'disabled' ? 'Online lookups are turned off in the Drive sheet.' : 'Could not reach the catalogue right now. Try again later.';
+  async function runSearch(q, more = false) {
+    const cleanQ = String(q || '').trim();
+    if (!more) {
+      cancelSearch();
+      query = cleanQ; results = []; page = 0; hint = ''; apHasMore = false; olHasMore = false; partialFail = false;
+      if (searchRefs?.listEl.isConnected) { searchRefs.listEl.replaceChildren(); searchRefs.cardMap.clear(); }
+    } else {
+      if (loadingMore || !cleanQ) return;
+      page++;
     }
-    render();
+    if (!query) { status = ''; syncSearchChrome(); return; }
+    if (!ctx.lookupOn()) { status = 'Online lookups are turned off in the Drive sheet.'; syncSearchChrome(); return; }
+    if (navigator.onLine === false) { status = 'Offline — connect to the internet to search.'; syncSearchChrome(); return; }
+
+    const run = more ? runN : ++runN;
+    if (!more) curAbort = typeof AbortController === 'function' ? new AbortController() : null;
+    const signal = curAbort?.signal;
+    if (more) loadingMore = true;
+    else status = 'Searching…';
+    if (!searchRefs?.listEl.isConnected) render();
+    else syncSearchChrome();
+
+    if (tab === 'papers') {
+      try {
+        const list = await searchPapers(query, ctx.lookupOn, 8, signal);
+        if (run !== runN) return;
+        results = list;
+        status = list.length ? '' : 'Nothing found.';
+        if (searchRefs?.listEl.isConnected) {
+          searchRefs.listEl.replaceChildren(...results.map((it) => renderCard(it, { recordRef: true })));
+          syncSearchChrome();
+        } else render();
+      } catch (e) {
+        if (run !== runN || e?.code === 'abort') return;
+        status = e?.code === 'disabled' ? 'Online lookups are turned off in the Drive sheet.' : 'Could not reach the catalogue right now.';
+        syncSearchChrome();
+      }
+      return;
+    }
+
+    // Books tab: Apple + Open Library in parallel, streaming first answer immediately
+    const prevCount = results.length;
+    let doneCount = 0;
+    const res = await searchBooksStream(query, ctx.lookupOn, {
+      page, limit: PAGE, signal,
+      onSource: (batch) => {
+        if (run !== runN || !batch) return;
+        doneCount++;
+        if (batch.ok) {
+          if (batch.source === 'ap') apHasMore = batch.hasMore;
+          if (batch.source === 'ol') olHasMore = batch.hasMore;
+          mergeIncoming(batch.items, true);
+          if (results.length && doneCount < 2) status = `Checking ${batch.source === 'ap' ? 'Open Library' : 'Apple Books'}…`;
+          else if (results.length) status = '';
+        } else {
+          partialFail = true;
+        }
+        syncSearchChrome();
+      },
+    });
+    if (run !== runN) return;
+    loadingMore = false;
+    const bothOk = res.ap?.ok && res.ol?.ok;
+    const anyOk = res.ap?.ok || res.ol?.ok;
+    const anyFail = !res.ap?.ok || !res.ol?.ok;
+    partialFail = !!(results.length && anyFail);
+
+    if (more) {
+      if (results.length === prevCount && bothOk) { apHasMore = false; olHasMore = false; }
+      status = '';
+      syncSearchChrome();
+      return;
+    }
+
+    if (results.length) {
+      status = '';
+      syncSearchChrome();
+      return;
+    }
+
+    if (!anyOk) {
+      status = 'Could not reach the catalogue right now.';
+      syncSearchChrome();
+      return;
+    }
+
+    // Both answered with nothing (or one answered empty & one failed): if BOTH answered empty, try spelling help once
+    if (bothOk) {
+      const sv = spellingVariant(query);
+      if (sv) {
+        status = 'Checking close spellings…';
+        syncSearchChrome();
+        const [rAp, rOl] = await Promise.allSettled([
+          fetchApple(sv.apQ, PAGE, ctx.lookupOn, signal),
+          fetchOl(sv.olQ, { limit: PAGE, offset: 0 }, ctx.lookupOn, signal),
+        ]);
+        if (run !== runN) return;
+        const found = [];
+        if (rAp.status === 'fulfilled') found.push(...rAp.value.items);
+        if (rOl.status === 'fulfilled') found.push(...rOl.value.items);
+        if (found.length) {
+          const bestHit = found[0];
+          hint = `Showing results for “${bestHit?.title && sv.olQ.includes('~') ? bestHit.title : sv.label}”`;
+          mergeIncoming(found, true);
+          apHasMore = false; olHasMore = false;
+          status = '';
+          syncSearchChrome();
+          return;
+        }
+      }
+      status = 'Nothing found.';
+    } else {
+      status = 'Could not reach the catalogue right now.';
+    }
+    syncSearchChrome();
   }
 
   async function loadForYou(force = false) {
-    const run = ++youN; // its own count: a search and the recommendations never cancel each other
+    const run = ++youN;
     if (force) { status = 'Refreshing recommendations…'; render(); }
     const got = await refreshForYou(ctx, force).catch(() => ({ at: 0, items: [] }));
     if (run !== youN) return;
-    // Always filter out anything currently owned, in Read later, or dismissed (even from cache)
     const owned = new Set([...ctx.S.books.values()].map((b) => normTitle(splitTitleAuthor(b.title).title)));
     const wIds = new Set(Object.keys(Cloud.wish())), dKeys = new Set(Object.keys(Cloud.dismissed()));
     got.items = (got.items || []).filter((x) => !owned.has(normTitle(x.title)) && !wIds.has(x.id) && !dKeys.has(x.id));
-    forYou = got; if (tab === 'foryou' && !detail) { status = ''; render(); } // on another tab nothing moves while you type
+    forYou = got; if (tab === 'foryou' && !detail) { status = ''; render(); }
   }
 
   function render() {
     if (detail) {
+      searchRefs = null;
       const it = detail, saved = isSaved(it.id);
-      const cov = it.kind === 'book' && it.cover ? (() => { const im = h('img', { alt: '', style: 'width:96px;border-radius:4px;border:1px solid var(--line);flex:none' }); loadCoverImg(it.cover, im, ctx.lookupOn); return im; })() : null;
+      const cov = it.kind === 'book' && it.cover ? (() => { const im = h('img', { alt: '', style: 'width:96px;border-radius:4px;border:1px solid var(--line);flex:none' }); scheduleCover(it.cover, im, ctx.lookupOn, true); return im; })() : null;
       const meta = [it.author, it.year ? String(it.year) : '', it.pages ? `${it.pages} pages` : '', it.citations != null ? `${it.citations.toLocaleString()} citations` : '', it.src || ''].filter(Boolean).join(' · ');
       const freeBtn = it.freeUrl && safeHttps(it.freeUrl) ? h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => ctx.openExternal(it.freeUrl) }, it.freeLabel || 'Open legal free copy') : null;
       const pdfBtn = it.kind === 'paper' && it.pdfUrl && safeHttps(it.pdfUrl) ? h('button', { class: 'btn', style: 'width:100%;margin-top:10px', onclick: () => { closeSheet(); ctx.openLink(it.pdfUrl); } }, 'Open the PDF here') : null;
@@ -510,10 +900,11 @@ export function openDiscover(ctx, startTab = 'foryou') {
 
     const seg = h('div', { class: 'seg', style: 'margin-top:14px' },
       ...[['foryou', 'For you'], ['books', 'Books'], ['papers', 'Papers']].map(([k, l]) =>
-        h('button', { class: tab === k ? 'on' : '', onclick: () => { if (tab === k) return; tab = k; runN++; results = []; status = ''; render(); if (tab === 'foryou' && !forYou) loadForYou(false); } }, l)));
+        h('button', { class: tab === k ? 'on' : '', onclick: () => { if (tab === k) return; tab = k; cancelSearch(); results = []; status = ''; hint = ''; partialFail = false; apHasMore = false; olHasMore = false; render(); if (tab === 'foryou' && !forYou) loadForYou(false); } }, l)));
 
     let body = [];
     if (tab === 'foryou') {
+      searchRefs = null;
       const refBtn = ctx.lookupOn() && navigator.onLine !== false ? h('button', { class: 'chip', onclick: () => loadForYou(true) }, 'Refresh') : null;
       body.push(h('div', { class: 'row', style: 'margin-top:14px;justify-content:space-between' }, h('span', { class: 'dim' }, forYou?.items?.length ? 'Based on what you read on this device' : ''), refBtn));
       if (status) body.push(h('p', { class: 'dim', role: 'status' }, status));
@@ -526,12 +917,18 @@ export function openDiscover(ctx, startTab = 'foryou') {
         'aria-label': tab === 'papers' ? 'Search research papers' : 'Search books online',
         style: 'margin-top:14px',
         oninput: () => { query = inp.value; },
-        onkeydown: (e) => { if (e.key === 'Enter') runSearch(inp.value); },
+        onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); runSearch(inp.value, false); } },
       });
-      const goBtn = h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => runSearch(inp.value) }, 'Search');
-      body.push(h('div', { class: 'row' }, inp, goBtn));
-      if (status) body.push(h('p', { class: 'dim', role: 'status' }, status));
-      if (results.length) body.push(h('div', { class: 'cols' }, ...results.map((it) => renderCard(it))));
+      const goBtn = h('button', { class: 'btn', style: 'margin-top:14px', onclick: () => runSearch(inp.value, false) }, 'Search');
+      const hintEl = h('p', { class: 'dim', style: 'margin:10px 0 0;font-weight:600', hidden: !hint }, hint);
+      const statusEl = h('p', { class: 'dim', role: 'status', style: 'margin:10px 0 0', hidden: !status }, status);
+      const retryWrap = h('div', { hidden: true });
+      const noteEl = h('div', { class: 'row', style: 'margin:8px 0 0;flex-wrap:wrap', hidden: true });
+      const listEl = h('div', { class: 'cols' });
+      const moreWrap = h('div', { hidden: true });
+      searchRefs = { listEl, statusEl, hintEl, moreWrap, retryWrap, noteEl, cardMap: new Map() };
+      for (const it of results) listEl.append(renderCard(it, { recordRef: true }));
+      body.push(h('div', { class: 'row' }, inp, goBtn), hintEl, statusEl, retryWrap, listEl, noteEl, moreWrap);
     }
 
     const wishSection = wishList.length ? [
@@ -545,8 +942,10 @@ export function openDiscover(ctx, startTab = 'foryou') {
       seg,
       ...body);
     document.querySelector('#sheet').classList.add('full');
+    if (searchRefs) syncSearchChrome();
   }
 
   render();
-  if (tab === 'foryou') loadForYou(false);
+  if (initQ) runSearch(initQ, false);
+  else if (tab === 'foryou') loadForYou(false);
 }
