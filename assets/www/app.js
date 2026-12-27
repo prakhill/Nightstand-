@@ -145,6 +145,7 @@ const COL = { y: 'Yellow', b: 'Blue', g: 'Green', r: 'Red' };
 const colMap = () => S.marks.get('cfg-colors')?.map || {};
 const colName = (c) => (colMap()[c] || '').trim() || COL[c] || c;
 const setColMap = (map) => S.save('marks', 'cfg-colors', { t: 'cfg', book: '-', map });
+const leaveQueue = (id) => { const q = queue(); if (q.includes(id)) setQueue(q.filter((x) => x !== id)); }; // finished: no longer next
 const queue = () => (S.marks.get('cfg-queue')?.list || []).filter((id) => S.books.has(id));
 const setQueue = (list) => S.save('marks', 'cfg-queue', { t: 'cfg', book: '-', list: [...new Set(list)] });
 const inQueue = (id) => queue().includes(id);
@@ -296,7 +297,8 @@ function library(force) {
   if (!force && sig === libSig) return;
   libSig = sig;
   const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
-  const first = list.find(([, b]) => b.opened); $('#now').hidden = !first;
+  const first = list.find(([, b]) => b.opened && !b.done); // what is finished is not to be continued
+  $('#now').hidden = !first;
   if (first) {
     const [id, b] = first, cv = h('div', { class: 'cv' }), bar = h('i'); bar.style.width = pctOf(b) + '%';
     $('#now').replaceChildren(cv, h('span', {}, h('span', { class: 'dim' }, 'Continue reading'), h('b', {}, b.title), h('div', { class: 'bar' }, bar), h('span', { class: 'dim' }, `${pctOf(b)}%, page ${b.pos?.p || 1} of ${b.pages}`), t.today || t.row ? h('span', { class: 'dim', style: 'display:block;margin-top:4px' }, `${t.today} min today${t.row > 1 ? `, ${t.row} days in a row` : ''}`) : null));
@@ -304,7 +306,7 @@ function library(force) {
   }
   $('#upnext').hidden = !qList.length;
   if (qList.length) $('#upnext').replaceChildren(h('h2', {}, 'Up next'), h('div', { class: 'row' }, ...qList.map((id) => h('button', { class: 'chip', onclick: () => openBook(id) }, S.books.get(id).title))));
-  const wWant = wList.filter((w) => w.st !== 'now' && w.st !== 'read'), wNow = wList.filter((w) => w.st === 'now'), wShow = wWant.length ? wWant : wNow, wName = wWant.length ? 'Want to read' : 'Reading'; $('#wishline').hidden = !wShow.length;
+  const wWant = wList.filter((w) => w.st !== 'now' && w.st !== 'read'), plainT = (t) => String(t || '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim(), over = new Set([...S.books.values()].filter((b) => b.done).map((b) => plainT(b.title))), wNow = wList.filter((w) => w.st === 'now' && !over.has(plainT(w.title))), wShow = wWant.length ? wWant : wNow, wName = wWant.length ? 'Want to read' : 'Reading'; $('#wishline').hidden = !wShow.length;
   if (wShow.length) {
     $('#wishline').textContent = wShow.length === 1 ? `${wName}: ${wShow[0].title}` : `${wName}: ${wShow[0].title} + ${wShow.length - 1} more`;
     $('#wishline').onclick = () => openDiscoverSheet('mine');
@@ -431,7 +433,7 @@ function bookSheet(id) {
     window.Native?.pin ? h('button', { class: 'btn q', style: wide, onclick: () => pinHome(id) }, 'Put on the home screen') : null,
     isRealBook && !b.done ? (() => { const x = h('button', { class: 'btn q', style: wide, onclick: () => {
       if (!x.dataset.sure) { x.dataset.sure = 1; x.textContent = 'Tap again to mark it as read'; return; }
-      Cloud.noteRead(id, (e) => { e.d = Date.now(); e.t = b.title; e.k = 'b'; }); Object.assign(b, { done: true, pct: 1, posAt: Date.now() }); S.save('books', id, b); closeSheet(); library(true); toast('Marked as read');
+      leaveQueue(id); Cloud.noteRead(id, (e) => { e.d = Date.now(); e.t = b.title; e.k = 'b'; }); Object.assign(b, { done: true, pct: 1, posAt: Date.now() }); S.save('books', id, b); closeSheet(); library(true); toast('Marked as read');
     } }, 'Mark as read'); return x; })() : null,
     b.done ? h('button', { class: 'btn q', style: wide, onclick: () => { Object.assign(b, { pos: { p: 1, o: 0 }, pct: 0, done: false, posAt: Date.now() }); S.save('books', id, b); closeSheet(); openBook(id); } }, 'Read again') : null,
     h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); backupSheet(id); } }, 'Earlier notes'), del);
@@ -1278,6 +1280,7 @@ function celebrateFinish() {
 function finishBook() {
   const b = S.books.get(R.id); if (!b) return;
   const firstFinish = !b.done;
+  if (firstFinish) leaveQueue(R.id);
   if (firstFinish) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); // R5: log the finish
   b.done = true; b.pct = 1; b.posAt = Date.now(); S.save('books', R.id, b); toast('You have reached the end');
   if (firstFinish) celebrateFinish();
@@ -1361,7 +1364,7 @@ function showBack() { const b = $('#goback'), l = R.hist?.at(-1); b.hidden = !l 
 $('#goback').onclick = () => { const l = R.hist.pop(); later.n = 0; go(l.p, l.o).then(showBack).catch(() => {}); };
 const jump = (p, o = 0) => { if (Math.abs(p - R.pos.p) > 2) { (R.hist ||= []).push({ ...R.pos }); if (R.hist.length > 10) R.hist.shift(); later.n = 0; } showBack(); return go(p, o).catch(() => { wait(''); toast('That page could not be opened'); }); };
 let pT; function savePos(now) {
-  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 || (!!b.done && n > .9); if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); b.pos = { ...R.pos }; b.pct = n; b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
+  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 || !!b.done; /* stays finished until Read again, also when a page is looked up in it */ if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) leaveQueue(R.id), Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; }); b.pos = { ...R.pos }; b.pct = n; b.done = done; b.posAt = Date.now(); S.save('books', R.id, b); };
   now ? f() : pT = setTimeout(f, 2500);
 }
 addEventListener('visibilitychange', () => { if (document.hidden && R.id) { savePos(true); const b = S.books.get(R.id); if (b && unsaved(b) && !b.drive.off) saveDrive(R.id); } if (document.hidden) syncNow(); });

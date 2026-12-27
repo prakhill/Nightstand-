@@ -65,6 +65,9 @@ async bulb() {
   const first = w.slice(0, 4).map((x) => x.w), n = sent[0].text.split(/\s+/).filter((x) => x !== '#').length; check('the bulb writes the whole page again and nothing else', l.on && !l.sheet && sent[0].mode === 'rewrite' && first.every((x) => sent[0].text.includes(x)) && sent.map((x) => x.text).join(' ').includes(w.at(-1).w) && Math.abs(l.t.split(/\s+/).filter(Boolean).length - n) < 3, JSON.stringify([l, n])); check('it fits the page', l.fits); check('the bulb glows', l.lit && l.glow && l.corner); await shot(a, 'bulb-on');
   await a.evaluate(async () => { await __ns.turn(1); }); await W(900); l = await look(); check('the next page is still the original', !l.on && !l.lit); await a.evaluate(async () => { await __ns.turn(-1); }); await W(900); l = await look(); check('and back again it is the simple one', l.on && l.lit);
   await bulb(); await W(200); l = await look(); check('another tap shows the original', !l.on && !l.lit && !l.corner && !l.glow, JSON.stringify(l)); const c = sent.length; await bulb(); await W(500); l = await look(); check('and once more the simple page, without asking Gemini again', l.on && sent.length === c); await a.evaluate(() => document.querySelector('#plainOff').click()); check('the bulb in the corner takes it off too', !(await look()).on);
+  // what is finished leaves the front page, also after leafing back in it
+  await back(a); const card = () => a.evaluate(() => document.querySelector('#now').hidden ? '' : document.querySelector('#now').innerText), had = await card(); await a.evaluate(() => { const [id, b] = [...__ns.S.books].find(([, b]) => /Lamp|lamp/.test(b.title) || b.opened); Object.assign(b, { done: true, pct: 1 }); return __ns.openBook(id, { p: 1, o: 0 }); }); await shown(a); await W(700); await a.evaluate(() => __ns.turn(1)); await W(1200); await back(a); await W(300);
+  check('a finished book is no longer offered to continue', /Continue reading/.test(had) && !(await card()) && await a.evaluate(() => [...__ns.S.books.values()].some((b) => b.done)), had + ' / ' + await card());
   // a page with a table, a page as it is printed, turned on its side
   await back(a); put({ name: 'Press.pdf', mimeType: 'application/pdf', body: D.get('one').body }); await open(a, 'Press.pdf'); await shown(a); await W(800); await bulb(); await a.waitForFunction(() => !document.querySelector('#plain').hidden); await W(300); l = await look(); check('a PDF page fits too', l.fits && /plainer/.test(l.t)); await bulb();
   await a.evaluate(() => document.querySelector('#mode [data-m=page]').click()); await a.waitForFunction(() => __ns.R.mode === 'page' && __ns.R.shown); await W(500); await bulb(); await a.waitForFunction(() => !document.querySelector('#plain').hidden); await W(300); l = await look(); check('and the original page', l.fits && l.lit && /plainer/.test(l.t)); await shot(a, 'bulb-page');
@@ -522,7 +525,7 @@ async stats() {
     await perf.setViewportSize({ width: w, height: hh });
     for (const paper of ['paper', 'night']) {
       await perf.evaluate((x) => { __back(); document.documentElement.dataset.paper = x; __ns.statsSheet(); }, paper); await perf.waitForSelector('#sheet .st-line'); await perf.waitForTimeout(450);
-      const v = await view(perf); if (paper === 'paper') check(`the first screen is calm and fits without scrolling at ${w} px`, v.wide && v.fits && !v.charts && v.lines === 5 && v.tall, JSON.stringify(v));
+      const v = await view(perf); if (paper === 'paper') check(`the first screen is calm and fits without scrolling at ${w} px`, v.wide && v.fits && !v.charts && v.lines === 6 && v.tall, JSON.stringify(v));
       await shot(perf, `stats-${w}-${paper}`);
     }
     await perf.evaluate(() => { __back(); document.documentElement.dataset.paper = 'paper'; __ns.statsSheet(); });
@@ -1798,6 +1801,7 @@ async course() {
   await a.evaluate(() => { __ns.statsSheet(); }); await a.waitForSelector('#sheet .st-line'); await a.evaluate(() => __back()); check('a closed sheet leaves the library out of reach behind a lesson', await a.evaluate(() => window.__learnActive() && document.querySelector('#lib').inert));
   await a.evaluate(() => __back()); // course home
   await a.evaluate(() => { __ns.statsSheet(); }); await a.waitForSelector('#sheet .st-line'); await a.evaluate(() => __back()); check('nor behind the course list', await a.evaluate(() => document.querySelector('#lib').inert));
+  { const n = await a.evaluate(() => Object.keys(__learn.state().done).length); await a.evaluate(() => { __ns.statsSheet(); }); await stOpen(a, 'course'); const t = await a.locator('#sheet [data-k=course]').innerText(); check('the stats count the finance course: lessons and time', t.includes(`${n} of 280 lessons`) || (!n && /spent on it/.test(t)), n + ' ' + t); await shot(a, 'stats-course'); await a.evaluate(() => __back()); }
   await a.evaluate(() => __back()); // library
   check('and it is back in reach after the course', await a.evaluate(() => !document.querySelector('#lib').inert));
   await a.click('#libStats');
