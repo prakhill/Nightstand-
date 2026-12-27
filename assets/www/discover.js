@@ -875,11 +875,12 @@ export function openDiscover(ctx, startTab = 'foryou', startQuery = '') {
 
   // everything the owner wants to read, reads and has read: marked here, or a book of the library itself
   function myBooks() {
-    const lib = [...ctx.S.books].filter(([, b]) => b?.title && ctx.isBook(b)).map(([id, b]) => ({ id, b, ...splitTitleAuthor(b.title) })), owned = workIndex(lib), log = {};
+    const lib = [...ctx.S.books].filter(([, b]) => b?.title && ctx.isBook(b)).map(([id, b]) => ({ id, b, ...splitTitleAuthor(b.title) })), log = {};
     for (const m of Object.values(ctx.Cloud.readLog())) for (const [id, x] of Object.entries(m || {})) if (x?.d && (!log[id] || x.d > log[id].d)) log[id] = x;
     const gone = Object.entries(log).filter(([id, x]) => !ctx.S.books.has(id) && x.t && x.k !== 'a' && x.k !== 'c' && (x.kind || 'book') === 'book').map(([, x]) => ({ ...splitTitleAuthor(x.t), d: x.d })), past = workIndex(gone);
+    const isRead = ({ id, b }) => !!(b.done || log[id]), libRead = workIndex(lib.filter(isRead)), libNow = workIndex(lib.filter((x) => !isRead(x) && Math.round((x.b.pct || 0) * 100) >= 1)); // only what is really shown below hides a marked book
     const L = { want: [], now: [], read: [] }, when = (ms) => ms > 1e11 ? new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
-    for (const w of Object.values(Cloud.wish())) { if (!w?.title) continue; const st = stOf(w); if (st !== 'want' && w.kind !== 'paper' && (owned.has(w) || (st === 'read' && past.has(w)))) continue; L[st].push({ at: st === 'read' ? (w.fin ? +new Date(w.fin + 'T12:00') : 0) : w.updated || 0, el: () => renderCard(w, { isWish: true }) }); }
+    for (const w of Object.values(Cloud.wish())) { if (!w?.title) continue; const st = stOf(w); if (w.kind !== 'paper' && ((st === 'now' && libNow.has(w)) || (st === 'read' && (libRead.has(w) || past.has(w))))) continue; L[st].push({ at: st === 'read' ? (w.fin ? +new Date(w.fin + 'T12:00') : 0) : w.updated || 0, el: () => renderCard(w, { isWish: true }) }); }
     for (const { id, b } of lib) {
       const fin = !!(b.done || log[id]), pct = Math.round((b.pct || 0) * 100); if (!fin && pct < 1) continue;
       const d = log[id]?.d || 0, note = fin ? (when(d) ? `Finished ${when(d)}` : 'Finished') : `${pct}% read`;
