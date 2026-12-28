@@ -436,6 +436,7 @@ function todayIdx(s) {
 
 // What to offer now: today's lesson until it is done, then the next one not done (after today's first, then any left behind); null = all done
 function offered(s) {
+  if (!flat.length) return null;
   const t = todayIdx(s), left = (it) => !(it.id in s.done);
   return left(flat[t]) ? flat[t] : flat.slice(t + 1).find(left) || flat.find(left) || null;
 }
@@ -792,6 +793,7 @@ function openHome(dir = 'enter') {
 }
 
 async function openLesson(id) {
+  if (!course) { try { await loadCourse(); } catch { return; } }
   const it = idMap.get(id);
   if (!it) return openHome('slide-l');
   clearTimeout(scrollT);
