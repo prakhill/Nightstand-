@@ -138,7 +138,7 @@ async function ensureSession(fresh, signal) {
 
 // Clamp every request field to the server's exact hard limits.
 export function buildBody(p) {
-  const mode = ['explain', 'simpler', 'hindi', 'ask', 'stats', 'rewrite'].includes(p.mode) ? p.mode : 'explain';
+  const mode = ['explain', 'simpler', 'hindi', 'ask', 'stats', 'rewrite', 'news', 'brief', 'xray'].includes(p.mode) ? p.mode : 'explain';
   const body = {
     text: clip(p.text, 6000),
     before: clip(p.before, 3000),

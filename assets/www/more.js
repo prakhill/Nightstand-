@@ -6,7 +6,7 @@ export const items = (n) => S.marks.get('cfg-' + n)?.items || {};
 export const live = (n) => Object.entries(items(n)).filter(([, v]) => v && !v.x);
 export const setItem = (n, k, v) => S.save('marks', 'cfg-' + n, { t: 'cfg', book: '-', items: { ...items(n), [k]: { ...v, at: Date.now() } } });
 export const dropItem = (n, k) => setItem(n, k, { x: 1 });
-export const LISTS = ['words', 'lesson', 'feeds'];
+export const LISTS = ['words', 'lesson', 'feeds', 'watch', 'recall'];
 const own = (o, k) => Object.hasOwn(o, k) ? o[k] : null; // a word like "constructor" is a word, not a part of the list itself
 const newer = (a, b) => !a ? b : !b ? a : (a.at || 0) !== (b.at || 0) ? ((a.at || 0) > (b.at || 0) ? a : b) : (JSON.stringify(a) >= JSON.stringify(b) ? a : b);
 export const joinItems = (a = {}, b = {}) => { const o = {}; for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (k !== '__proto__') o[k] = newer(own(a, k), own(b, k)); return o; };
