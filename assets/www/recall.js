@@ -1,6 +1,7 @@
 // Weekly 2-Minute Recall Review: spaced recall cards from looked-up words, book highlights/notes,
-// completed Finance Course lessons, and read Finance News stories. Review progress syncs via More ('recall').
+// completed Finance Course lessons and module quizzes, and read Finance News stories. Review progress syncs via More ('recall').
 import * as More from './more.js';
+import { QUIZ_BANK } from './learn.js';
 
 const DAY_MS = 864e5;
 
@@ -91,6 +92,24 @@ export async function buildDeck(S, now = Date.now()) {
       }
     }
   } catch { /* ignore */ }
+
+  // 5. Module quizzes: missed scenarios first, the ones you got right again after a week
+  for (const [mod, r] of More.live('quiz')) {
+    for (const x of QUIZ_BANK[mod] || []) {
+      const id = 'q:' + x.id, missed = !!r.missed?.includes(x.id), old = rev[id];
+      let due = !old || old.x || (old.at || 0) < (r.at || 0) ? (missed ? r.at : r.at + 7 * DAY_MS) : dueScore(id, r.at); // a newer try counts more than an older review
+      if (due > now && due > r.at) due = Infinity;
+      cards.push({
+        id, kind: missed ? 'Quiz scenario you missed' : 'Quiz scenario',
+        prompt: x.q,
+        hint: x.options.map((o, i) => `${'ABCD'[i]}. ${o}`).join('  '),
+        answer: `${x.options[x.answer]}\n\n${x.why}`,
+        where: 'Course · Module quiz',
+        open: { type: 'lesson', id: mod },
+        due: missed ? due - 2e12 : due,
+      });
+    }
+  }
 
   const due = cards.filter((c) => Number.isFinite(c.due)).sort((a, b) => a.due - b.due);
   // Balance across sources so a 5-card review mixes words, highlights, course, and news when available

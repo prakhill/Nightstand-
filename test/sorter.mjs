@@ -133,6 +133,59 @@ const cases = [
 
 // --- 125+ real book titles covering every shelf, main topics, and tricky cases ---
 const REAL_TITLES = [
+  // v4: landmark titles and authors that used to land in General reading
+  ['Maps of Meaning.pdf', 'Philosophy'],
+  ['Maps of Meaning - Jordan B. Peterson.epub', 'Philosophy'],
+  ['Maps of Meaning Jordan Peterson.pdf', 'Philosophy'],
+  ['Maps of Meaning by Jordan Peterson.pdf', 'Philosophy'],
+  ['Maps_of_Meaning_The_Architecture_of_Belief.pdf', 'Philosophy'],
+  ['Jordan B. Peterson - Maps of Meaning_ The Architecture of Belief.pdf', 'Philosophy'],
+  ['12 Rules for Life - Jordan Peterson.epub', 'Philosophy'],
+  ['12 Rules for Life: An Antidote to Chaos.epub', 'Philosophy'],
+  ['Beyond Order.epub', 'Philosophy'],
+  ['Waking Up - Sam Harris.epub', 'Philosophy'],
+  ['The Way of Zen - Alan Watts.epub', 'Philosophy', 'Eastern'],
+  ['Freedom from the Known - Krishnamurti.pdf', 'Philosophy', 'Eastern'],
+  ['The Burnout Society - Byung-Chul Han.pdf', 'Philosophy'],
+  ['The Master and His Emissary - Iain McGilchrist.epub', 'Psychology'],
+  ['Behave.epub', 'Psychology', 'Neuroscience'],
+  ['The Anxious Generation - Jonathan Haidt.epub', 'Psychology', 'Social'],
+  ['Man and His Symbols - Carl Jung.pdf', 'Psychology', 'Psychoanalysis'],
+  ['Mans Search for Meaning - Viktor Frankl.epub', 'Psychology'],
+  ['Man\u2019s Search for Meaning.epub', 'Psychology'],
+  ['Man_s Search for Meaning.epub', 'Psychology'],
+  ['The Almanack of Naval Ravikant.epub', 'Finance'],
+  ['Coffee Can Investing - Saurabh Mukherjea.pdf', 'Finance', 'Investing'],
+  ["Let's Talk Mutual Funds - Monika Halan.epub", 'Finance'],
+  ["Poor Charlie's Almanack.pdf", 'Finance', 'Investing'],
+  ['Antifragile - Nassim Taleb.epub', 'Finance'],
+  ['Skin in the Game.epub', 'Finance'],
+  ['Same as Ever - Morgan Housel.epub', 'Finance'],
+  ['Principles: Life and Work.epub', 'Finance'],
+  ['Principles - Ray Dalio.epub', 'Finance'],
+  ['The Big Short - Michael Lewis.epub', 'Finance'],
+  ['The Anarchy - William Dalrymple.epub', 'History', 'Indian history'],
+  ['The Anarchy.epub', 'History', 'Indian history'],
+  ['Land of the Seven Rivers - Sanjeev Sanyal.epub', 'History', 'Indian history'],
+  ['Homo Deus - Yuval Noah Harari.epub', 'History'],
+  ['Nexus.epub', 'History'],
+  ['Nexus Nexus.epub', 'History'],
+  ['The Gene The Gene.epub', 'Medicine'],
+  ['Maps of Meaning Maps of Meaning.pdf', 'Philosophy'],
+  ['The Gene - Siddhartha Mukherjee.epub', 'Medicine'],
+  ['Outlive - Peter Attia.epub', 'Health and fitness'],
+  ['Breakout Nations - Ruchir Sharma.epub', 'Economics'],
+  ['The Immortals of Meluha - Amish Tripathi.epub', 'Fiction', 'Fantasy'],
+  ['The Bhagavad Gita - Eknath Easwaran.epub', 'Religion', 'Hinduism'],
+  ['Prisoners of Geography - Tim Marshall.epub', 'Politics', 'Geopolitics'],
+  // everyday-word titles must not hijack other books
+  ['Principles of Economics - N. Gregory Mankiw.pdf', 'Economics'],
+  ['Principles - Mankiw.pdf', 'Economics'],
+  ['Principles of Physics.pdf', 'Science'],
+  ['Principles: Microeconomics.pdf', 'Economics'],
+  ['Mapping the World.pdf', null],
+  ['Nexus 7 Setup.pdf', null],
+
   // Tricky titles explicitly requested
   ['The Psychology of Money - Morgan Housel.epub', 'Finance', 'Personal finance'],
   ['Freakonomics - Steven Levitt and Stephen Dubner.epub', 'Economics', 'Behavioral economics'],
@@ -491,7 +544,7 @@ for (const s of REQUIRED_SHELVES) {
 for (const s of BOOK_SHELVES) {
   if (!Array.isArray(TOPICS[s]) || TOPICS[s].length < 2) { console.log('FAIL: missing TOPICS for shelf:', s); failed++; }
 }
-if (PAPER_FIELDS.length < 10 || DOC_TYPES.length < 8 || RULE_VERSION < 2) {
+if (PAPER_FIELDS.length < 10 || DOC_TYPES.length < 8 || RULE_VERSION < 4) {
   console.log('FAIL: missing PAPER_FIELDS / DOC_TYPES / RULE_VERSION'); failed++;
 }
 
@@ -530,6 +583,17 @@ for (const [title, wantShelf, wantTopic] of REAL_TITLES) {
   } else {
     realOk++;
   }
+}
+
+// 4b. Author given only in the metadata, or only in the first page
+for (const [input, want] of [
+  [{ title: 'Maps of Meaning', author: 'Jordan Peterson' }, 'Philosophy'],
+  [{ title: 'scan0012.pdf', author: 'Jordan B. Peterson', pages: 500 }, 'Philosophy'],
+  [{ title: 'Collected Talks', author: 'Krishnamurti' }, 'Philosophy'],
+  [{ title: 'Principles', author: 'Gregory Mankiw' }, 'Economics']
+]) {
+  const got = shelfFor(input);
+  if (got !== want) { console.log(`FAIL [Author field: ${JSON.stringify(input)}]: expected ${want}, got ${got}`); failed++; }
 }
 
 // 5. Run 60+ first-page kind samples

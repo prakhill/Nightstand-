@@ -3,6 +3,7 @@
 // Loaded lazily from the Library header. Uses a shadow root for chrome and a light-DOM slot for article text so Android text selection works natively.
 import { Readability } from './readability.js';
 import * as More from './more.js';
+import { upcomingEvents, formatEventDate } from './events.js';
 import { startScrambleWait, animateResolve } from './scramble.js';
 
 const CACHE_KEY = 'ns-news-v1';
@@ -140,6 +141,19 @@ const BODY_CSS = `
 .nw-wtag{display:inline-flex;align-items:center;gap:4px;min-height:34px;padding:0 11px;border-radius:17px;background:var(--card);border:1px solid var(--line);font:600 13px/1 var(--sans);color:var(--ink)}
 .nw-wtag.hit{border-color:var(--acc);color:var(--acc)}
 .nw-wbadge{font:700 11.5px/1 var(--sans);padding:3px 7px;border-radius:8px;background:color-mix(in srgb,var(--acc) 15%,transparent);color:var(--acc)}
+.nw-events{margin:0 0 18px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.nw-events summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:4px 10px;flex-wrap:wrap;min-height:44px;padding:10px 14px;font:600 14px/1.3 var(--sans)}
+.nw-events summary::-webkit-details-marker{display:none}
+.nw-events summary:focus-visible{outline:2px solid var(--acc);outline-offset:2px;border-radius:14px}
+.nw-ev-n{font:700 11.5px/1 var(--sans);padding:4px 8px;border-radius:9px;background:var(--soft);color:var(--mute)}
+.nw-ev-v{width:16px;height:16px;margin-left:auto;color:var(--mute);transition:transform .18s}.nw-events[open] .nw-ev-v{transform:rotate(90deg)}
+.nw-ev-p{flex-basis:100%;font-weight:400;font-size:13px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.nw-events[open] .nw-ev-p{display:none}
+.nw-ev{padding:12px 14px;border-top:1px solid var(--line)}
+.nw-ev-m{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:12.5px;color:var(--mute);margin-bottom:5px}
+.nw-ev-d{font:700 12px/1 var(--sans);padding:5px 9px;border-radius:10px;background:var(--acc);color:var(--on)}
+.nw-ev-r{font:600 12px/1 var(--sans);padding:4px 8px;border-radius:10px;border:1px solid var(--line);color:var(--ink)}
+.nw-ev h4{font:650 16px/1.3 var(--ff,Literata,serif);margin:0 0 3px}.nw-ev p{margin:0 0 9px;font-size:14px;line-height:1.45;color:var(--mute)}
+.nw-ev .nw-chip{min-height:44px;border-radius:22px}
 .nw-sec{margin:0 0 24px}
 .nw-sec h2{font:650 13px/1.2 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--acc);margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline}
 .nw-sec h2 span{font-weight:500;color:var(--mute);letter-spacing:0;text-transform:none;font-size:12.5px}
@@ -352,7 +366,7 @@ let selBar = null, explainBtn = null, compBtn = null, copyBtn = null, selData = 
 let view = null, curStory = null, curArticle = null, bulbOn = false, bulbBusy = false, storyRun = 0, activeScramble = () => {};
 const stopAllScramble = () => { const f = activeScramble; activeScramble = () => {}; f(true); };
 let bulbAc = null, askAc = null, askHistory = [], loadingEdition = null, morningTimer = null;
-let audioRun = null, audioRate = 1;
+let audioRun = null, audioRate = 1, eventsOpen = false;
 
 function stopBriefAudio() {
   const r = audioRun;
@@ -578,6 +592,23 @@ function watchSheet(onDone) {
       el('button', { class: 'chip', onclick: async () => { await More.dropItem('watch', w.k); ctx?.syncSoon?.(); if (sheetOpen()) watchSheet(onDone); onDone?.(); } }, 'Remove'))));
 }
 
+// Upcoming RBI, Fed, inflation, expiry and results dates: one closed line under the watchlist
+function eventsStrip() {
+  const list = upcomingEvents(); if (!list.length) return null;
+  const chev = el('span', { class: 'nw-ev-v', 'aria-hidden': 'true' }); chev.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" style="display:block"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const ask = (e) => window.__explain?.(e.title, {
+    title: 'Upcoming market events', author: '',
+    about: `An upcoming market event for a reader in India: ${e.title} (${e.region}), ${e.est ? 'expected around' : 'on'} ${e.date}. Explain in plain words what it is, what to look for in the result, and how each outcome could move Nifty, bank shares, bonds, the rupee and gold.`,
+    before: `${formatEventDate(e.date)} · ${e.region} · ${e.tag}.`, after: e.why,
+  });
+  return el('details', { class: 'nw-events', open: eventsOpen, ontoggle: (x) => { eventsOpen = x.target.open; } },
+    el('summary', {}, el('span', {}, 'This Week’s Key Events'), el('span', { class: 'nw-ev-n' }, `${list.length} upcoming`), chev, el('span', { class: 'nw-ev-p' }, `${list[0].dateLabel}: ${list[0].title}`)),
+    ...list.map((e) => el('div', { class: 'nw-ev' },
+      el('div', { class: 'nw-ev-m' }, el('span', { class: 'nw-ev-d' }, e.dateLabel), el('span', { class: 'nw-ev-r' }, e.region), el('span', {}, [e.daysAway < 7 ? formatEventDate(e.date) : '', e.est ? 'expected date' : '', e.tag].filter(Boolean).join(' · '))),
+      el('h4', {}, e.title), el('p', {}, e.why),
+      typeof window.__explain === 'function' ? el('button', { type: 'button', class: 'nw-chip', 'aria-label': `Ask Gemini about ${e.title}`, onclick: () => ask(e) }, 'Ask Gemini') : null)));
+}
+
 function renderHome(ed, quiet = false) {
   stopAllScramble();
   view = 'home'; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false;
@@ -692,6 +723,7 @@ function renderHome(ed, quiet = false) {
     el('p', { class: 'nw-sub' }, sub),
     el('div', { class: 'nw-audio' }, el('div', { class: 'nw-audio-top' }, playBtn, speedBtn), audioLine),
     watchRow,
+    eventsStrip() || '',
     section('India Finance', ed.india),
     section('Global Finance', ed.global),
     el('p', { class: 'nw-foot' }, 'Refreshes automatically every morning at 6:00 AM from free finance sources. Open any story to tap the bulb for a deep breakdown, jump to matching Course lessons, or select any term, instrument, regulator or company to ask Gemini.')
@@ -1080,4 +1112,4 @@ export const active = () => !!(host && !host.hidden && view === 'story');
 window.__newsBack = back;
 window.__newsActive = active;
 window.__newsCheck = checkMorning;
-window.__news = { open, close, back, active, checkMorning, ensureEdition, editionDay, readCache, parseRss, pickTop, matchLessons, watchList, watchHits };
+window.__news = { open, close, back, active, checkMorning, ensureEdition, editionDay, readCache, parseRss, pickTop, matchLessons, watchList, watchHits, upcomingEvents };

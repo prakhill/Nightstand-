@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course', 'goal', 'mine', 'select', 'quick', 'nine', 'bulb', 'fin', 'news'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course', 'goal', 'mine', 'select', 'quick', 'nine', 'bulb', 'fin', 'news', 'v149'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -2613,6 +2613,214 @@ async news() {
   await btn(a, 'Got it').click();
   check('marking Got it saves spaced-recall schedule to synced list', await a.evaluate(() => __ns.More.live('recall').length >= 1));
   await a.evaluate(() => __back());
+},
+async v149() {
+  const a = await device('V149', { width: 1005, height: 600 });
+  const aiSent = [];
+  await a.context().route('https://nightstand-ai.pages.dev/**', async (r) => {
+    const q = r.request(), h = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+    if (q.method() === 'OPTIONS') return r.fulfill({ status: 204, headers: h });
+    if (q.url().endsWith('/api/session')) return r.fulfill({ status: 200, headers: h, contentType: 'application/json', body: '{"s":"v149-s"}' });
+    const b = JSON.parse(q.postData() || '{}'); aiSent.push(b);
+    const ans = b.mode === 'table'
+      ? '## What this table shows\nRevenue rose from 100 to 125 (+25% YoY) while EBITDA margin held at 20%.'
+      : b.mode === 'recap'
+        ? '## The story so far\nUp to page 2, we established compounding and cash flow discipline with zero spoilers.'
+        : b.mode === 'map'
+          ? '## Core thesis\nA clear roadmap covering valuation [p. 1] and risk management [p. 2].'
+          : 'Plain answer grounded in this page about EBITDA and margins.';
+    return r.fulfill({ status: 200, headers: { ...h, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify({ t: ans })}\n\ndata: {"done":true,"left":19}\n\n` });
+  });
+  await a.evaluate(() => { localStorage.setItem('ns-ai-ok', '1'); localStorage.setItem('ns-ai-sess', JSON.stringify({ s: 'v149-s', at: Date.now() })); });
+
+  // 1. Seed active + finished books: Finished shelf sits at the very bottom with gold ribbon, active shelves exclude finished books
+  await a.evaluate(async () => {
+    const { S } = __ns, now = Date.now();
+    const body1 = 'Page 1 discusses EBITDA, CAGR, and RBI repo rate policy in Indian corporate finance. Revenue 2025: 100 crore, 2026: 125 crore, EBITDA margin 20%. '.repeat(14) + '\n\n' + 'SPOILER_TEXT_NEVER_SEND Page 2 explains SEBI margin rules and free cash flow valuation in clear detail. '.repeat(14);
+    const body2 = 'Philosophy reflections on stoicism, ethics, and meaning in everyday life. '.repeat(24);
+    await S.putFile('v1', new Blob([body1], { type: 'text/plain' }));
+    await S.putFile('v2', new Blob([body2], { type: 'text/plain' }));
+    await S.save0('books', 'v1', { title: 'Indian Finance Deep Dive', author: 'A. Analyst', shelf: 'Finance', pages: 120, size: body1.length, added: now, opened: now - 7 * 864e5, pct: 0.65, pos: { p: 1, o: 1200 }, done: false, drive: { off: 'text', title: 'v1.txt' } }, true);
+    await S.save0('books', 'v2', { title: 'Finished Stoic Classic', author: 'M. Aurelius', shelf: 'Philosophy', pages: 210, size: body2.length, added: now - 1000, opened: now - 2000, pct: 1, done: true, doneAt: now, pos: { p: 1, o: 0 }, drive: { off: 'text', title: 'v2.txt' } }, true);
+    __ns.covCtx().library(true);
+  });
+  await a.waitForTimeout(250);
+  const shelfCheck = await a.evaluate(() => {
+    const heads = [...document.querySelectorAll('#grid h2')].map((x) => x.innerText);
+    const doneEl = document.querySelector('#grid .bk[data-bid="v2"]');
+    return { heads, hasDoneClass: !!doneEl?.classList.contains('done-book'), lastHead: heads.at(-1) || '' };
+  });
+  check('Finished shelf sits at the bottom with finished books separated from active shelves',
+    shelfCheck.lastHead.startsWith('Finished') && !shelfCheck.heads.some((x) => x.startsWith('Philosophy')) && shelfCheck.hasDoneClass,
+    JSON.stringify(shelfCheck));
+
+  // 2. Shelf tilt/shake physics + Library Cat comes to tidy askew books back upright
+  await a.waitForFunction(() => !!window.__shelf);
+  await a.evaluate(() => window.__shelf.nudge(7, 0.8));
+  await a.waitForTimeout(350);
+  const leaned = await a.evaluate(() => document.querySelectorAll('#grid.shelf .cv[data-lean]').length);
+  await a.evaluate(() => window.__shelf.tidyNow());
+  await a.waitForSelector('#grid .ns-cat', { timeout: 3000 });
+  const catSeen = await a.evaluate(() => !!document.querySelector('#grid .ns-cat svg'));
+  await a.waitForFunction(() => !document.querySelector('#grid .ns-cat') && document.querySelectorAll('#grid.shelf .cv[data-lean]').length === 0, null, { timeout: 6000 });
+  check('tilt/shake physics jostles spines and library cat trots across to straighten them', leaned > 0 && catSeen, `leaned=${leaned} cat=${catSeen}`);
+
+  // 3. Smooth hardcover open + resume page-riffle + recap offer + smooth close with 0 leftover .book-morph
+  await a.locator('#grid .bk[data-bid="v1"] .open').click();
+  await a.waitForSelector('.book-morph', { timeout: 1000 }).catch(() => {});
+  await a.waitForFunction(() => !document.querySelector('#rd').hidden && document.querySelectorAll('.book-morph').length === 0, null, { timeout: 4000 });
+  const recapToast = await a.locator('#toast').innerText().catch(() => '');
+  check('reopening a book idle 5+ days offers Where was I recap and cleans up open animation', /Where was I/i.test(recapToast), recapToast);
+
+  // 4. Finance Lens toggle ON underlines finance terms & tapping shows instant offline popup
+  await a.evaluate(async () => { const L = await __ns.getLens(); L.setLensOn(true); L.applyLens(document.querySelector('#flow')); });
+  const lensCount = await a.locator('#flow .ns-lens-term').count();
+  await a.locator('#flow .ns-lens-term').first().click();
+  await a.waitForSelector('#def:not([hidden])');
+  const lensPop = await a.locator('#def').innerText();
+  check('Finance Lens underlines finance terms and opens instant offline popup on tap', lensCount > 0 && lensPop.length > 10 && aiSent.length === 0, `count=${lensCount} pop=${lensPop.slice(0, 80)}`);
+  await a.evaluate(async () => { const L = await __ns.getLens(); L.setLensOn(false); L.applyLens(document.querySelector('#flow')); document.querySelector('#def').hidden = true; });
+
+  // 5. Tablet landscape Split-Screen Notes & Ask Gemini panel beside the book
+  await a.evaluate(() => __ns.toggleSplit('notes'));
+  await a.waitForSelector('#splitPane:not([hidden])');
+  await a.fill('#splitPane textarea', 'Margin note on #valuation');
+  await a.locator('#splitPane button', { hasText: /Save|Add/i }).first().click();
+  await a.waitForFunction(() => __ns.S.marksOf('v1').some((m) => /#valuation/.test(m.n || '')));
+  await a.locator('#splitPane button', { hasText: 'Ask Gemini' }).click();
+  await a.fill('#splitPane input', 'Explain EBITDA');
+  await a.locator('#splitPane button[type="submit"]').click();
+  await a.waitForFunction(() => (document.querySelector('#splitPane')?.innerText || '').includes('Plain answer grounded'));
+  check('split-screen panel saves inline notes and streams Gemini beside the book', true);
+  await a.evaluate(() => __back()); // closes split pane first
+
+  // 6. Table/Chart Tap-to-Explain, Spoiler-free Recap, and Book in 5 Minutes Map
+  await a.evaluate(() => __ns.openTableAi());
+  await a.waitForFunction(() => (document.querySelector('#sheet')?.innerText || '').includes('+25% YoY'));
+  check('Table & Chart Tap-to-Explain streams mode=table breakdown', aiSent.some((x) => x.mode === 'table'));
+  await a.evaluate(() => __back());
+
+  await a.evaluate(() => __ns.openRecap());
+  await a.waitForFunction(() => (document.querySelector('#sheet')?.innerText || '').includes('zero spoilers'));
+  const recapReq = aiSent.find((x) => x.mode === 'recap');
+  check('Catch-Me-Up Recap streams mode=recap strictly up to current page with zero spoilers', !!recapReq && !recapReq.text.includes('SPOILER_TEXT_NEVER_SEND'));
+  await a.evaluate(() => __back());
+
+  await a.evaluate(() => __ns.openBookMap('v1'));
+  await a.waitForFunction(() => (document.querySelector('#sheet')?.innerText || '').includes('Core thesis'));
+  check('Book in 5 Minutes Map streams mode=map with clickable roadmap', aiSent.some((x) => x.mode === 'map'));
+  await a.evaluate(() => __back());
+
+  // 7. Auto-Audio Podcast Player bar starts, skips, stops cleanly on stopListen/setMode('page') even with Android silent hush, and closes on Back
+  await a.evaluate(() => {
+    window.__podSpoken = [];
+    window.__awakeLog = [];
+    const origAwake = window.Native.awake.bind(window.Native);
+    window.Native.awake = (on) => { window.__awakeLog.push(!!on); return origAwake(on); };
+    window.Native.speak = (id, t) => { window.__podSpoken.push(t); }; // never resolves on its own, like a long sentence on Android
+    window.Native.hush = () => {}; // Android tts.stop() sends no __spoke callback
+  });
+  await a.evaluate(() => __ns.togglePodcast());
+  await a.waitForSelector('#podcastBar:not([hidden])');
+  await a.waitForFunction(() => (window.__podSpoken || []).length >= 1, null, { timeout: 4000 });
+  check('Podcast Audio bar opens, speaks sentences, and keeps screen awake', await a.evaluate(async () => {
+    const pod = await __ns.ensurePod();
+    return !document.querySelector('#podcastBar').hidden && pod.isActive() && window.__awakeLog.at(-1) === true;
+  }));
+  await a.evaluate(() => __ns.stopListen());
+  await a.waitForTimeout(80);
+  const stopPodRes = await a.evaluate(async () => {
+    const pod = await __ns.ensurePod();
+    return { active: pod.isActive(), playing: pod.isPlaying(), speak: !!__ns.R.speak, hidden: document.querySelector('#podcastBar').hidden, awake: window.__awakeLog.at(-1) };
+  });
+  check('stopListen() cleanly stops Podcast mode and releases awake even when Native.hush sends no callback',
+    !stopPodRes.active && !stopPodRes.playing && !stopPodRes.speak && stopPodRes.hidden && stopPodRes.awake === false,
+    JSON.stringify(stopPodRes));
+
+  // Restart podcast and verify Back also stops it, then close book
+  await a.evaluate(() => __ns.togglePodcast());
+  await a.waitForSelector('#podcastBar:not([hidden])');
+  await a.evaluate(() => __back()); // stops podcast
+  await a.evaluate(() => __back()); // closes book with smooth closeBookAnim
+  await a.waitForTimeout(500);
+  check('smooth book close returns to library with 0 leftover morph layers', await a.evaluate(() => !document.querySelector('#lib').hidden && document.querySelectorAll('.book-morph').length === 0));
+
+  // 8. Cross-Book Concept Notebook & Custom Bookshelf Collections
+  await a.evaluate(async () => {
+    await __ns.S.save('marks', 'hl-c2', { t: 'hl', book: 'v2', p: 1, o: 0, p2: 1, o2: 20, q: 'Cash flow and valuation discipline', n: 'Links to #valuation', c: 'y', at: Date.now() });
+  });
+  await a.evaluate(() => __ns.openConcepts());
+  await a.waitForSelector('#sheet button');
+  const conText = await a.locator('#sheet').innerText();
+  check('Cross-Book Concept Notebook clusters notes across books', /valuation/i.test(conText), conText.slice(0, 200));
+  await a.evaluate(() => __back());
+
+  await a.evaluate(async () => {
+    const id = await __ns.Col.createCollection('Trading Desk', 3, () => {});
+    await __ns.Col.toggleBookInCollection(id, 'v1', () => {});
+    __ns.covCtx().library(true);
+  });
+  await a.locator('#shelves button', { hasText: 'Trading Desk' }).click();
+  check('Custom Bookshelf Collection filters library cleanly', await a.locator('#grid .bk').count() === 1);
+  await a.locator('#shelves button', { hasText: 'Trading Desk' }).click();
+
+  // 9. Finance News Event Radar + Finance Course Interactive Scenario Quiz
+  PAGES.set('re:livemint|economictimes|business-standard|cnbc|rbi|yahoo|reuters', {
+    body: `<?xml version="1.0"?><rss version="2.0"><channel><item><title>RBI keeps repo rate steady at 6.5% on inflation comfort</title><link>https://www.livemint.com/markets/rbi-ev</link><description>RBI held repo rate steady.</description><pubDate>${new Date().toUTCString()}</pubDate></item></channel></rss>`,
+  });
+  await a.click('#libNews');
+  await a.waitForSelector('#news .nw-events summary');
+  await a.locator('#news .nw-events summary').click();
+  const evText = await a.locator('#news .nw-events').innerText();
+  check('Finance News Event Radar shows upcoming macro/expiry events', evText.length > 40, evText.slice(0, 160));
+  await a.evaluate(() => { while (window.__newsBack?.()) ; });
+
+  await a.click('#libLearn');
+  await a.waitForFunction(() => !!window.__learn?.openLesson);
+  await a.evaluate(() => window.__learn.openLesson('ac1'));
+  await a.waitForSelector('#learn .ln-quiz button.ln-qz-go');
+  await a.locator('#learn .ln-quiz button.ln-qz-go').click();
+  await a.waitForSelector('#learn .ln-quiz .ln-qz-q');
+  const qBtns = await a.locator('#learn .ln-quiz button').count();
+  check('Finance Course lesson renders interactive 3-scenario module quiz', qBtns >= 3, String(qBtns));
+  await a.evaluate(() => { while (window.__learnBack?.()) ; });
+
+  // 10. Recursive Drive folder auto-sync + Universal Google Books fallback
+  await a.evaluate(async () => {
+    await __ns.S.save('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: [{ uri: 'drive:finance', name: 'Finance', auto: true }] });
+    const r = await __ns.autoSync();
+    window.__autoRes = r;
+  });
+  const autoRes = await a.evaluate(() => ({ r: window.__autoRes, hasOne: [...__ns.S.books.values()].some((b) => /One/i.test(b.title)) }));
+  check('watched Drive folder recursively auto-imports nested subfolder books', autoRes.hasOne, JSON.stringify(autoRes));
+
+  // Verify setMode('page') on a real PDF stops Podcast mode cleanly even with silent Android hush
+  await a.evaluate(async () => {
+    const id = [...__ns.S.books.entries()].find(([, b]) => /One/i.test(b.title))?.[0];
+    await __ns.openBook(id);
+  });
+  await a.waitForFunction(() => !document.querySelector('#rd').hidden && !!__ns.R.x?.pdf, null, { timeout: 8000 });
+  await a.evaluate(() => { window.__podSpoken = []; __ns.togglePodcast(); });
+  await a.waitForSelector('#podcastBar:not([hidden])');
+  await a.waitForFunction(() => (window.__podSpoken || []).length >= 1, null, { timeout: 4000 });
+  await a.evaluate(() => __ns.setMode('page'));
+  await a.waitForTimeout(100);
+  const pageStopRes = await a.evaluate(async () => {
+    const pod = await __ns.ensurePod();
+    return { active: pod.isActive(), speak: !!__ns.R.speak, awake: window.__awakeLog.at(-1), mode: __ns.R.mode };
+  });
+  check('switching to original page view stops Podcast mode and releases awake',
+    pageStopRes.mode === 'page' && !pageStopRes.active && !pageStopRes.speak && pageStopRes.awake === false,
+    JSON.stringify(pageStopRes));
+  await a.evaluate(() => __back());
+
+  PAGES.set('re:openlibrary\\.org/search\\.json', { body: JSON.stringify({ docs: [] }) });
+  PAGES.set('re:googleapis\\.com/books/v1/volumes', { body: JSON.stringify({ items: [{ volumeInfo: { title: 'Obscure Quantum Compendium', authors: ['Dr. K. Rao'], categories: ['Science / Physics'], description: 'A treatise on quantum mechanics.' } }] }) });
+  const gbRes = await a.evaluate(async () => {
+    const { lookupOnline } = await import('./sorter.js');
+    return lookupOnline({ title: 'Obscure Quantum Compendium', author: 'Dr. K. Rao' }, { id: 'gb-test', author: 'Dr. K. Rao', lookupOn: () => true });
+  });
+  check('Google Books universal fallback classifies books unknown to offline & Open Library', gbRes.status === 'ok' && gbRes.shelf === 'Science', JSON.stringify(gbRes));
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });

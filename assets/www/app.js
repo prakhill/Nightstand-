@@ -5,9 +5,11 @@ import * as File from './device.js';
 import { kind, openEpub, openText, notesIn, withNotes, booksIn } from './epub.js';
 import * as Cloud from './cloud.js';
 import { KINDS, KIND_LABEL, kindOf, isBook, categoryOf, topicOf } from './kinds.js';
+import { openBookAnim, closeBookAnim, stopBookAnim } from './bookanim.js';
+import * as Col from './collections.js';
 
 // Lazy-loaded modules: keeps cold start fast on Helio G99 and Snapdragon 720G
-let _sorter, _dict, _ann, _art, _namer, _disc, _turn, _cov, _und, Tmod = null;
+let _sorter, _dict, _ann, _art, _namer, _disc, _turn, _cov, _und, _lens, _pod, _spl, _con, _fsync, Tmod = null, lensMod = null, splMod = null, podInst = null, shelfPhysStarted = false;
 const getSorter = () => _sorter ||= import('./sorter.js');
 const getDict = () => _dict ||= Promise.all([import('./dict.js'), import('./finance.js')]);
 const getAnn = () => _ann ||= import('./annotate.js');
@@ -17,10 +19,16 @@ const getDisc = () => _disc ||= import('./discover.js');
 const getTurn = () => _turn ||= import('./turn.js').then((m) => (Tmod = m));
 const getCov = () => _cov ||= import('./covers.js');
 const getUnd = () => _und ||= import('./understand.js');
+const getLens = () => _lens ||= import('./lens.js').then((m) => (lensMod = m));
+const getPod = () => _pod ||= import('./podcast.js');
+const getSpl = () => _spl ||= import('./split.js').then((m) => (splMod = m));
+const getCon = () => _con ||= import('./concepts.js');
+const getFsync = () => _fsync ||= import('./foldersync.js');
+try { if (localStorage.getItem('ns-lens') === '1') getLens().catch(() => {}); } catch { /* ignore */ }
 
 const $ = (s) => document.querySelector(s), root = document.documentElement;
 const h = (tag, a = {}, ...kids) => { const e = document.createElement(tag); for (const k in a) k === 'class' ? e.className = a[k] : k.startsWith('on') ? e[k] = a[k] : k in e && k !== 'style' ? e[k] = a[k] : e.setAttribute(k, a[k]); e.append(...kids.filter((x) => x != null)); return e; };
-const I = { next: 'M4 12h12M11 7l5 5-5 5M20 5v14', back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', chart: 'M5 20v-8M12 20V5M19 20v-5', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4', discover: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z', bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.1 1.3 1.2 2.1h4.6c.1-.8.5-1.6 1.2-2.1A6 6 0 0 0 12 3z' };
+const I = { next: 'M4 12h12M11 7l5 5-5 5M20 5v14', back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', chart: 'M5 20v-8M12 20V5M19 20v-5', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4', discover: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z', bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.1 1.3 1.2 2.1h4.6c.1-.8.5-1.6 1.2-2.1A6 6 0 0 0 12 3z', split: 'M4 5h16v14H4zM14 5v14' };
 const icon = (n) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); p.setAttribute('d', I[n]); s.append(p); return s; };
 const ib = (n, label, f, cls = '') => h('button', { class: 'ic ' + cls, 'aria-label': label, title: label, onclick: f }, icon(n));
 let tt; const toast = (m) => { $('#toast').textContent = m; $('#toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('#toast').hidden = true, 3200); };
@@ -110,7 +118,14 @@ function aaSheet() {
     lab('Margins'), chips('m', [[16, 'Narrow'], [26, 'Normal'], [42, 'Wide']]),
     lab('Edges'), chips('just', [[true, 'Justified'], [false, 'Ragged right']]),
     lab('Page turn'), chips('turn', [['paper', 'Paper'], ['slide', 'Slide'], ['none', 'None']], false),
-    lab('Haptic tick on page turn'), chips('haptic', [[true, 'On'], [false, 'Off']], false), ...lockSection());
+    lab('Haptic tick on page turn'), chips('haptic', [[true, 'On'], [false, 'Off']], false),
+    lab('Finance Lens (tap finance terms for instant meanings)'), (() => {
+      let cur = false; try { cur = localStorage.getItem('ns-lens') === '1'; } catch { /* ignore */ }
+      const w = h('div', { class: 'wrap' });
+      const mk = (v, l) => h('button', { class: 'chip' + (cur === v ? ' on' : ''), onclick: async () => { cur = v; const L = await getLens(); L.setLensOn(v); if (R.id && R.mode === 'book') L.applyLens(flow); w.replaceChildren(mk(true, 'On'), mk(false, 'Off')); } }, l);
+      w.append(mk(true, 'On'), mk(false, 'Off'));
+      return w;
+    })(), ...lockSection());
 }
 
 /* ---------- PDF engine ---------- */
@@ -240,8 +255,9 @@ const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 function reading() { // minutes today and days in a row, over all devices
   const sum = {}; for (const m of Object.values(Cloud.days())) for (const [k, n] of Object.entries(m)) sum[k] = (sum[k] || 0) + n; const d = new Date(); let row = 0; if (!sum[day(d)]) d.setDate(d.getDate() - 1); while (sum[day(d)]) { row++; d.setDate(d.getDate() - 1); } return { today: sum[day()] || 0, row };
 }
-const LV = { sort: 'title', kind: '', shelf: '', topic: '', q: '', view: 'shelf', sortMe: 0 }; try { const saved = JSON.parse(localStorage.getItem('ns-view') || '{}'); Object.assign(LV, saved, { q: '' }); if (!saved.sortMe && LV.sort === 'opened') LV.sort = 'title'; } catch { /* defaults */ }
-const setLV = (k, v) => { if (k === 'kind' && LV.kind !== v) { LV.shelf = ''; LV.topic = ''; } if (k === 'shelf' && LV.shelf !== v) LV.topic = ''; if (k === 'sort') LV.sortMe = 1; LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, sortMe: LV.sortMe, kind: LV.kind, shelf: LV.shelf, topic: LV.topic, view: LV.view })); library(true); };
+const LV = { sort: 'title', kind: '', shelf: '', topic: '', col: '', q: '', view: 'shelf', sortMe: 0 }; try { const saved = JSON.parse(localStorage.getItem('ns-view') || '{}'); Object.assign(LV, saved, { q: '' }); if (!saved.sortMe && LV.sort === 'opened') LV.sort = 'title'; } catch { /* defaults */ }
+const setLV = (k, v) => { if (k === 'kind' && LV.kind !== v) { LV.shelf = ''; LV.topic = ''; } if (k === 'shelf' && LV.shelf !== v) { LV.topic = ''; LV.col = ''; } if (k === 'col' && v) { LV.shelf = ''; LV.topic = ''; } if (k === 'sort') LV.sortMe = 1; LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, sortMe: LV.sortMe, kind: LV.kind, shelf: LV.shelf, topic: LV.topic, col: LV.col, view: LV.view })); library(true); };
+const colCtx = () => ({ h, sheet, closeSheet, toast, syncSoon, onChange: () => library(true), onPick: (colId) => setLV('col', colId) });
 let feed = [], libSig = '', bookRev = 0, pendingOpen = null, snapLibT = 0, gridMore = null; // new files in your Drive folders, not opened yet
 const PAGE_TILES = 48;
 const gridObs = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((es) => {
@@ -258,7 +274,7 @@ function saveLibSnap(first, qList, shelves, groups) {
       const top = [];
       for (const [n, l] of groups) {
         if (top.length >= 24) break;
-        const take = l.slice(0, 24 - top.length).map(([id, b]) => [id, b.title, pctOf(b), b.opened || b.pct ? pctOf(b) + '%' : 'New', b.author || '', b.pages || 0]);
+        const take = l.slice(0, 24 - top.length).map(([id, b]) => [id, b.title, pctOf(b), b.opened || b.pct ? pctOf(b) + '%' : 'New', b.author || '', b.pages || 0, b.done ? 1 : 0]);
         if (take.length) top.push([n, l.length, take]);
       }
       const f = first ? [first[0], first[1].title, pctOf(first[1]), first[1].pos?.p || 1, first[1].pages] : null;
@@ -289,9 +305,9 @@ function paintLibSnap() {
   const nodes = [];
   for (const [n, cnt, items] of d.g || []) {
     if (n) nodes.push(h('h2', {}, n, h('small', {}, ` ${cnt}`)));
-    for (const [id, title, , note, author, pages] of items) {
+    for (const [id, title, , note, author, pages, done] of items) {
       const fake = { title, author: author || '', pages: pages || 0 };
-      nodes.push(h('div', { class: 'bk', style: LV.view === 'shelf' ? spineStyle(fake) : '' }, h('button', { class: 'open', onclick: () => openOrQueue(id) }, h('div', { class: 'cv' }, madeCoverEl(fake)), h('b', {}, title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + title, () => { if (S.books.has(id)) bookSheet(id); }))));
+      nodes.push(h('div', { class: 'bk' + (done ? ' done-book' : ''), style: LV.view === 'shelf' ? spineStyle(fake) : '' }, h('button', { class: 'open', onclick: () => openOrQueue(id) }, h('div', { class: 'cv' }, madeCoverEl(fake)), h('b', {}, title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + title, () => { if (S.books.has(id)) bookSheet(id); }))));
     }
   }
   $('#grid').replaceChildren(...nodes);
@@ -305,8 +321,9 @@ function syncBar() {
 }
 function library(force) {
   syncBar();
-  const qList = queue(), t = reading(), wList = Object.values(Cloud.wish()).sort((a, b) => (b.updated || 0) - (a.updated || 0)), rtMap = Cloud.ratings();
-  const sig = `${LV.sort}|${LV.kind}|${LV.shelf}|${LV.topic}|${LV.q}|${LV.view}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
+  const qList = queue(), t = reading(), wList = Object.values(Cloud.wish()).sort((a, b) => (b.updated || 0) - (a.updated || 0)), rtMap = Cloud.ratings(), cols = Col.allCollections();
+  if (LV.col && !cols.some((c) => c.id === LV.col)) LV.col = '';
+  const sig = `${LV.sort}|${LV.kind}|${LV.shelf}|${LV.topic}|${LV.col}|${LV.q}|${LV.view}|${cols.map((c) => c.id + ':' + (c.books?.length || 0) + ':' + (c.goal || 0)).join(',')}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
   if (!force && sig === libSig) return;
   libSig = sig;
   const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
@@ -332,27 +349,38 @@ function library(force) {
   const catOf = (b) => LV.kind ? categoryOf(b) : (kindOf(b) === 'paper' ? 'Research papers' : kindOf(b) === 'document' ? 'Documents' : categoryOf(b));
   const shelves = [...new Set(byKind.map(([, b]) => catOf(b)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   if (LV.shelf && !shelves.includes(LV.shelf)) { LV.shelf = ''; LV.topic = ''; }
-  $('#tools').hidden = !list.length; $('#sort').value = LV.sort; $('#shelves').hidden = !shelves.length;
+  const activeCol = LV.col ? cols.find((c) => c.id === LV.col) : null;
+  $('#tools').hidden = !list.length; $('#sort').value = LV.sort; $('#shelves').hidden = !shelves.length && !cols.length && !list.length;
   document.querySelectorAll('#viewTog button').forEach((x) => x.classList.toggle('on', x.dataset.v === LV.view));
   $('#grid').classList.toggle('shelf', LV.view === 'shelf');
-  $('#shelves').replaceChildren(...['', ...shelves].map((x) => h('button', { class: 'chip' + (LV.shelf === x ? ' on' : ''), onclick: () => setLV('shelf', x) }, x || 'All')));
-  const topics = LV.shelf ? [...new Set(byKind.filter(([, b]) => catOf(b) === LV.shelf).map(([, b]) => topicOf(b)).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [];
+  const colChips = cols.map((c) => h('button', { class: 'chip' + (LV.col === c.id ? ' on' : ''), onclick: () => setLV('col', LV.col === c.id ? '' : c.id) }, LV.col === c.id ? `${c.name} ×` : c.name));
+  const manageColBtn = list.length ? [h('button', { class: 'chip', onclick: () => Col.collectionSheet(colCtx()) }, cols.length ? 'Collections' : '+ Collection')] : [];
+  $('#shelves').replaceChildren(...['', ...shelves].map((x) => h('button', { class: 'chip' + (!LV.col && LV.shelf === x ? ' on' : ''), onclick: () => { LV.col = ''; setLV('shelf', x); } }, x || 'All')), ...colChips, ...manageColBtn);
+  const topics = !LV.col && LV.shelf ? [...new Set(byKind.filter(([, b]) => catOf(b) === LV.shelf).map(([, b]) => topicOf(b)).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [];
   if (LV.topic && !topics.includes(LV.topic)) LV.topic = '';
   $('#topics').hidden = topics.length < 2;
   if (topics.length >= 2) $('#topics').replaceChildren(...['', ...topics].map((x) => h('button', { class: 'chip' + (LV.topic === x ? ' on' : ''), onclick: () => setLV('topic', x) }, x || 'All')));
   const q = LV.q.toLowerCase(), by = { opened: () => 0, title: (a, b) => a[1].title.localeCompare(b[1].title, undefined, { numeric: true }), added: (a, b) => b[1].added - a[1].added, left: (a, b) => (pctOf(a[1]) === 100) - (pctOf(b[1]) === 100) || pctOf(b[1]) - pctOf(a[1]) }[LV.sort] || (() => 0);
-  const shown = byKind.filter(([, b]) => (!LV.shelf || catOf(b) === LV.shelf) && (!LV.topic || topicOf(b) === LV.topic) && (!q || `${b.title} ${b.shelf || ''} ${b.field || ''} ${b.topic || ''}`.toLowerCase().includes(q))).sort(by);
+  const pool = activeCol ? Col.booksInCollection(activeCol.id, S.books).filter(([, b]) => !LV.kind || kindOf(b) === LV.kind) : byKind;
+  const shown = pool.filter(([, b]) => (activeCol || !LV.shelf || catOf(b) === LV.shelf) && (activeCol || !LV.topic || topicOf(b) === LV.topic) && (!q || `${b.title} ${b.shelf || ''} ${b.field || ''} ${b.topic || ''}`.toLowerCase().includes(q))).sort(by);
   const isShelf = LV.view === 'shelf';
   const tileOf = ([id, b]) => {
     const cv = h('div', { class: 'cv' }); cover(id, cv, false, isShelf);
     const baseNote = saving.has(id) ? 'Saving…' : b.missing ? 'Not in Drive any more' : !b.drive?.sha ? 'Not downloaded yet' : unsaved(b) && !b.drive.off ? 'Waiting to save' : b.opened || b.pct ? pctOf(b) + '%' : 'New';
     const rt = rtMap[id];
     const note = rt?.v ? `${baseNote} · ★ ${Number(rt.v).toFixed(1)}` : baseNote;
-    return h('div', { class: 'bk', 'data-bid': id, style: isShelf ? spineStyle(b) : '' }, h('button', { class: 'open', onclick: () => openBook(id, null, false, cv) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
+    return h('div', { class: 'bk' + (b.done ? ' done-book' : ''), 'data-bid': id, style: isShelf ? spineStyle(b) : '' }, h('button', { class: 'open', onclick: () => openBook(id, null, false, cv) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
   };
-  const groups = shelves.length && !LV.shelf && !q ? [...shelves, ''].map((x) => [x || 'General reading', shown.filter(([, b]) => catOf(b) === x)]).filter(([, l]) => l.length) : [['', shown]];
+  const groups = activeCol
+    ? [[activeCol.name, shown]]
+    : !LV.shelf && !q && (shelves.length || shown.some(([, b]) => b.done))
+      ? [
+          ...[...shelves, ''].map((x) => [x || 'General reading', shown.filter(([, b]) => !b.done && catOf(b) === x)]).filter(([, l]) => l.length),
+          ...((doneList) => doneList.length ? [['Finished', doneList]] : [])(shown.filter(([, b]) => b.done)),
+        ]
+      : [['', shown]];
   const flat = [];
-  for (const [n, l] of groups) { if (n) flat.push({ h: n, c: l.length }); for (const x of l) flat.push({ b: x }); }
+  for (const [n, l] of groups) { if (n) flat.push({ h: n, c: l.length, colId: activeCol ? activeCol.id : '' }); for (const x of l) flat.push({ b: x }); }
   let at = 0; gridObs?.disconnect(); gridMore = null;
   const grid = $('#grid'), sent = h('div', { style: 'grid-column:1/-1;height:1px' });
   const renderChunk = (firstBatch) => {
@@ -360,7 +388,10 @@ function library(force) {
     let n = 0;
     while (at < flat.length && n < PAGE_TILES) {
       const it = flat[at++];
-      if (it.h) frag.append(h('h2', {}, it.h, h('small', {}, ` ${it.c}`)));
+      if (it.h) {
+        const prog = it.colId ? Col.collectionProgress(it.colId, S.books) : Col.shelfProgress(it.h, S.books, LV.kind);
+        frag.append(h('h2', {}, it.h, h('small', {}, ` ${it.c}`), Col.colBar(prog)));
+      }
       else { frag.append(tileOf(it.b)); n++; }
     }
     if (firstBatch) grid.replaceChildren(frag); else { sent.remove(); grid.append(frag); }
@@ -368,6 +399,7 @@ function library(force) {
   };
   gridMore = () => renderChunk(false);
   renderChunk(true);
+  if (!shelfPhysStarted && list.length) { shelfPhysStarted = true; import('./shelfphys.js').then((m) => { window.__shelf = m.startShelfPhysics(); }).catch(() => {}); }
   if (list.length && !shown.length) {
     if (LV.q) grid.append(h('div', { style: 'grid-column:1/-1;margin-top:8px' },
       h('p', { class: 'dim', style: 'margin:0 0 10px' }, `No book in your library matches “${LV.q}”.`),
@@ -442,6 +474,8 @@ function bookSheet(id) {
     isRealBook ? h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); getCov().then((C) => C.openCoverPicker(id, covCtx())); } }, 'Change cover') : null,
     grBtn,
     qBtn,
+    h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); Col.collectionSheet(colCtx(), id); } }, 'Shelf collections'),
+    h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); openBookMap(id); } }, 'Book in 5 minutes'),
     b.web ? h('button', { class: 'btn q', style: wide, onclick: () => openExternal(b.web) }, 'Open the web page') : null,
     b.web ? h('button', { class: 'btn q', style: wide, onclick: async (e) => { const x = e.target; x.disabled = true; x.textContent = 'Looking for the blog…'; try { x.textContent = 'Following ' + await More.follow(more, new URL(b.web).origin); More.checkFeeds(more, true); } catch { x.textContent = 'This site has no list of posts to follow'; } } }, 'Follow this writer') : null,
     window.Native?.pin ? h('button', { class: 'btn q', style: wide, onclick: () => pinHome(id) }, 'Put on the home screen') : null,
@@ -620,6 +654,11 @@ function driveSheet() {
     h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => browseSheet() }, 'Browse my Drive'),
     h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: (e) => { const on = !phoneSync(); phoneSync(on ? 'yes' : 'no'); e.target.textContent = phoneText(); if (on) pushPhone(); } }, phoneText()),
     h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: (e) => { const on = !lookupSetting(); lookupSetting(on); e.target.textContent = lookupText(); } }, lookupText()),
+    (() => {
+      let autoOn = true; try { autoOn = localStorage.getItem('ns-folder-autosync') !== 'no'; } catch { /* default on */ }
+      const txt = () => `Auto-import new files in imported folders: ${autoOn ? 'On' : 'Off'}`;
+      return h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: async (e) => { autoOn = !autoOn; const m = await getFsync(); m.setAutoSyncEnabled(autoOn); e.target.textContent = txt(); if (autoOn) autoSync(); } }, txt());
+    })(),
     ...bgSection(driveSheet),
     h('div', { class: 'lab' }, 'Devices'), ...rows,
     others.length ? h('p', { class: 'dim', style: 'font-size:13px' }, 'Removing a device from this list does not sign it out. To revoke access, remove Nightstand in your Google Account\'s security page.') : null,
@@ -634,7 +673,9 @@ function browseSheet(o = {}) {
   sheet('Google Drive', h('input', { type: 'search', placeholder: 'Search all of Drive', value: q, enterKeyHint: 'search', 'aria-label': 'Search all of Drive', style: 'margin-top:12px', onkeydown: (e) => { if (e.key === 'Enter') browseSheet({ view, q: e.target.value.trim() }); } }),
     h('div', { class: 'seg', style: 'margin-top:12px' }, ...VIEWS.map(([k, l]) => h('button', { class: k === view && !q ? 'on' : '', onclick: () => browseSheet({ view: k }) }, l))),
     at || q ? h('button', { class: 'it', onclick: () => browseSheet(q ? { view } : { view, path: path.slice(0, -1) }) }, '← ' + (q ? 'Back' : at.name)) : null,
-    at ? h('button', { class: 'chip', style: 'margin-top:12px', onclick: async (e) => { const have = folders().some((f) => f.uri === at.uri); await setFolders(have ? folders().filter((f) => f.uri !== at.uri) : [...folders(), { uri: at.uri, name: at.name }]); e.target.textContent = have ? 'Show this folder in my library' : 'Stop showing this folder'; if (have) feed = []; look(true); } }, folders().some((f) => f.uri === at.uri) ? 'Stop showing this folder' : 'Show this folder in my library') : null, st, out, more);
+    at ? h('div', { class: 'wrap', style: 'margin-top:12px' },
+      h('button', { class: 'chip', onclick: async () => { closeSheet(); await addFolder(at.uri, at.name); } }, 'Import & watch this folder'),
+      h('button', { class: 'chip', onclick: async (e) => { const have = folders().some((f) => f.uri === at.uri); await setFolders(have ? folders().filter((f) => f.uri !== at.uri) : [...folders(), { uri: at.uri, name: at.name }]); e.target.textContent = have ? 'Show this folder in my library' : 'Stop showing this folder'; if (have) feed = []; look(true); } }, folders().some((f) => f.uri === at.uri) ? 'Stop showing this folder' : 'Show this folder in my library')) : null, st, out, more);
   const load = (page) => File.cloud.browse({ view, q, page, parent: at?.id }).then((r) => {
     if (run !== fRunN) return; st.textContent = r.files.length || page ? '' : q ? 'Nothing found.' : 'Nothing here.'; more.hidden = !r.next; more.onclick = () => { more.hidden = true; st.textContent = 'Loading…'; load(r.next); };
     out.append(...r.files.map((f) => h('button', { class: 'it' + (f.kind === 'no' ? ' dim' : ''), disabled: f.kind === 'no', onclick: () => { if (f.kind === 'folder') return browseSheet({ view, path: [...path, f] }); closeSheet(); openFile(f); } }, f.name, h('br'), h('small', {}, tag(f)))));
@@ -675,10 +716,10 @@ function fileSheet(at = null, q = '') {
     fs.length ? st : null,
     fs.length ? out : null);
   if (!fs.length) return;
-  (async () => { st.textContent = 'Reading your folders…'; let bad = ''; for (const f of fs) { if (at && f.uri !== at) continue; try { all.push(...await File.list(f.uri)); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
+  (async () => { st.textContent = 'Reading your folders…'; let bad = ''; const F = await getFsync().catch(() => null); for (const f of fs) { if (at && f.uri !== at) continue; try { all.push(...await (F ? F.listFolderRecursive(File, f.uri, { name: f.name, maxFiles: 3000 }) : File.list(f.uri))); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
 }
 /* a whole folder or a zip: every book in it, folders inside folders too */
-const addFolder = async (uri, name) => { await setFolders([...folders().filter((f) => f.uri !== uri), { uri, name }]); toast('Looking through the folder…'); try { askMany(await File.list(uri), name); } catch (e) { sheet('Could not read this folder', h('p', {}, File.why(e))); } };
+const addFolder = async (uri, name) => { await setFolders([...folders().filter((f) => f.uri !== uri), { uri, name, auto: true }]); toast('Looking through the folder…'); try { const F = await getFsync().catch(() => null); askMany(await (F ? F.listFolderRecursive(File, uri, { name, maxFiles: 3000 }) : File.list(uri)), name); } catch (e) { sheet('Could not read this folder', h('p', {}, File.why(e))); } };
 window.__folder = addFolder;
 async function pickFolder() { const l = await File.pick(true).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); File.web ? askMany(l, 'This folder') : addFolder(l[0].uri, l[0].name); }
 function askMany(l, name) {
@@ -688,29 +729,34 @@ function askMany(l, name) {
   sheet(name, h('p', {}, `${l.length} new ${l.length === 1 ? 'file' : 'files'}, ${mb(l.reduce((n, f) => n + (f.size || 0), 0))}. Nightstand keeps a copy of each, so they open without internet.`), h('button', { class: 'btn', style: 'width:100%', onclick: () => importMany(l) }, l.length === 1 ? 'Import it' : 'Import all'));
 }
 let importing = false, pendingLinks = [];
-async function importMany(list) {
-  const q = list.map((f) => ({ f, d: 0 })), bad = [], addedIds = []; let i = 0, got = 0, zips = 0, stop = false; const p = h('p', { role: 'status' }), bar = h('i');
+async function importMany(list, opts = {}) {
+  const quiet = !!opts.quiet;
+  const q = list.map((f) => ({ f, d: 0 })), bad = [], badList = [], sameUris = [], addedIds = []; let i = 0, got = 0, zips = 0, stop = false; const p = h('p', { role: 'status' }), bar = h('i');
   importing = true; Native.awake(true);
-  if (!R.id) { sheet('Importing', p, h('div', { class: 'bar' }, bar), h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', onclick: () => closeSheet() }, 'Stop')); onClose = () => { stop = true; }; }
+  if (!R.id && !quiet) { sheet('Importing', p, h('div', { class: 'bar' }, bar), h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', onclick: () => closeSheet() }, 'Stop')); onClose = () => { stop = true; }; }
   try {
     for (; i < q.length && !stop && !S.tight; i++) {
       const { f, d } = q[i]; q[i] = null; // R2: release finished items & parent zips as we go
-      p.textContent = `${i + 1} of ${q.length}: ${f.name}`; bar.style.width = i / q.length * 100 + '%';
+      if (!quiet) { p.textContent = `${i + 1} of ${q.length}: ${f.name}`; bar.style.width = i / q.length * 100 + '%'; }
       try {
         const r = await openFile(f, 'many');
         if (r?.more) { if (d > 2) throw { code: 'big' }; zips++; q.push(...r.more.map((x) => ({ f: x, d: d + 1 }))); }
         else if (r?.newId) { got++; addedIds.push(r.newId); }
-      } catch (e) { bad.push([f.name, File.why(e)]); }
+        else if (f?.uri) sameUris.push(f.uri);
+      } catch (e) {
+        if (e?.code !== 'cancelled') { bad.push([f.name, File.why(e)]); if (f?.uri) badList.push({ uri: f.uri, code: e?.code }); }
+      }
     }
   } finally {
-    importing = false; if (!R.speak && !scanning) Native.awake(false); onClose = null;
+    importing = false; if (!R.speak && !podInst?.isActive() && !scanning) Native.awake(false); if (!quiet) onClose = null;
   }
   if (!R.id) library(true);
   pushAll();
+  if (addedIds.length && !R.id) setTimeout(() => sortOnline({ gapMs: 0, max: Math.min(12, addedIds.length) }), 1500);
   const same = i - got - bad.length - zips;
   // Check if any newly imported books have messy file names (quietly offers a single review button)
   const messyBtn = h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', hidden: true }, 'Check messy book names');
-  if (!R.id) {
+  if (!R.id && !quiet) {
     sheet(stop ? 'Stopped' : 'Import finished', h('p', {}, `${got} ${got === 1 ? 'book' : 'books'} added.` + (same > 0 ? ` ${same} already in your library.` : '') + (S.tight ? ' This device is full, so the rest was left out.' : '')), bad.length ? h('div', { class: 'lab' }, `${bad.length} could not be opened`) : null, ...bad.slice(0, 50).map(([n, w]) => h('div', { class: 'it' }, n, h('br'), h('small', {}, w))), messyBtn, h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: closeSheet }, 'Done'));
     if (addedIds.length) (async () => {
       const N = await getNamer();
@@ -727,6 +773,7 @@ async function importMany(list) {
     })();
   }
   while (pendingLinks.length && !importing) { const u = pendingLinks.shift(); await openLink(u); }
+  return { bad: badList, same: sameUris };
 }
 window.__many = (l) => importMany(l.filter((f) => !f.gone));
 /* an article or blog post, shared from the browser or pasted */
@@ -789,9 +836,17 @@ async function look(now) { // changed and new files in Drive, at most every ten 
     try { const r = await refresh(id, b.drive.uri, have); if (r) changed = true; // no file yet: fetched now, so it opens without internet later
       if (b.missing) { delete b.missing; await S.save0('books', id, b, true); changed = true; } } catch (e) { if (e?.code === 'gone' && !b.missing) { b.missing = true; await S.save0('books', id, b, true); changed = true; } else if (e?.code === 'auth' || e?.code === 'offline') return; }
   }
-  const l = []; for (const f of folders()) if (File.isDrive(f.uri)) try { l.push(...await File.list(f.uri)); } catch { /* next time */ } const seen = new Set(); const nextFeed = l.filter((f) => f.kind !== 'make' && !seen.has(f.uri) && seen.add(f.uri)).sort((x, y) => y.mod - x.mod);
+  const l = []; const F = await getFsync().catch(() => null); for (const f of folders()) if (File.isDrive(f.uri)) try { l.push(...await (F ? F.listFolderRecursive(File, f.uri, { name: f.name, maxFiles: 500 }) : File.list(f.uri))); } catch { /* next time */ } const seen = new Set(); const nextFeed = l.filter((f) => f.kind !== 'make' && !seen.has(f.uri) && seen.add(f.uri)).sort((x, y) => y.mod - x.mod);
   if (nextFeed.length !== feed.length || nextFeed.some((f, i) => f.uri !== feed[i]?.uri)) { feed = nextFeed; changed = true; }
   if (!R.id && changed) library(true);
+  autoSync().catch(() => {});
+}
+async function autoSync() {
+  const autoFolders = () => folders().filter((f) => f.auto);
+  if (!autoFolders().length) return { found: 0, imported: 0 };
+  const m = await getFsync().catch(() => null);
+  if (!m) return { found: 0, imported: 0 };
+  return m.watchedAutoSync({ File, S, folders: autoFolders, idFor, moved, importMany, toast, isBusy: () => importing || !!R.id || !!scanning || !!pushJob || saving.size > 0 });
 }
 // brings a file in (or refreshes it): cleans out marks saved inside it and merges them with the ones held here
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), mem = (k, v) => { try { localStorage.setItem(k, v); } catch { /* fine */ } };
@@ -814,7 +869,7 @@ async function refresh(id, uri, quick) {
 async function slides(pdf) { if (pdf.epub) return false; const v = (await pdf.getPage(Math.min(2, pdf.numPages))).getViewport({ scale: 1 }); return v.width > v.height * 1.05; }
 // which shelf a new book goes on: by its title, its folder and its first pages; else the name of the folder it came from
 const PLAIN = /^(downloads?|documents?|books?|e-?books?|pdfs?|files?|new folder.*|my files|nightstand|folder|misc|others?|storage|primary|sdcard|telegram.*|whatsapp.*|\d*)$/i;
-const SORT_VER = 3;
+const SORT_VER = 4;
 async function sortBook(pdf, title, folder = '', art, opts = {}) {
   let text = '', author = '', subjects = [], twoCol = false;
   try {
@@ -849,21 +904,24 @@ async function sortBook(pdf, title, folder = '', art, opts = {}) {
   return { kind: art ? 'article' : 'book', shelf: n && !PLAIN.test(n) ? n.slice(0, 40) : undefined, field: undefined, topic: undefined };
 }
 let lastOnlineSort = 0;
-async function sortOnline({ gapMs = 20000, max = 1 } = {}) {
+async function sortOnline({ gapMs = 8000, max = 10 } = {}) {
   if (R.id || importing || document.hidden || !lookupSetting() || navigator.onLine === false) return 0;
   if (gapMs > 0 && Date.now() - lastOnlineSort < gapMs) return 0;
   const todo = [...S.books].filter(([, b]) => isBook(b) && b.shelfBy !== 'me' && (!b.shelf || !b.topic));
   if (!todo.length) return 0;
-  let updated = 0;
+  let updated = 0, tried = 0;
   try {
     const { lookupOnline, isMissed, recordMiss } = await getSorter();
     for (const [id, b] of todo) {
       if (R.id || importing || document.hidden || !lookupSetting() || navigator.onLine === false) break;
       if (isMissed(id)) continue;
+      if (tried > 0) await sleep(350);
+      if (R.id || importing || document.hidden) break;
       const origMeta = b.metaAt || 0;
       try {
         lastOnlineSort = Date.now();
-        const res = await lookupOnline(b, { id, lookupOn: lookupSetting });
+        tried++;
+        const res = await lookupOnline(b, { id, author: b.author || '', lookupOn: lookupSetting });
         if (res.status === 'offline') break; // dropped connection is NOT a miss
         if (res.status === 'ok') {
           const n = S.books.get(id);
@@ -876,7 +934,7 @@ async function sortOnline({ gapMs = 20000, max = 1 } = {}) {
           if (n && (!n.shelf || !n.topic)) recordMiss(id); // it is known there, but no better: do not ask again every time
         }
         if (res.status === 'ok' || res.status === 'miss') {
-          if (updated >= max || max <= 1) break;
+          if (tried >= max || updated >= max || max <= 1) break;
         }
       } catch { /* one failing book never blocks the ones after it */ }
     }
@@ -998,6 +1056,7 @@ async function adopt(from, to) {
   for (const { id: k, ...m } of S.marksOf(from)) await S.save0('marks', k.includes(from) ? k.replace(from, to) : `${k}~${to.slice(-5)}`, { ...m, book: to });
   Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, done: o.done, doneAt: o.doneAt, posAt: Date.now(), kind: o.kind, shelf: o.shelf, field: o.field, topic: o.topic, shelfBy: o.shelfBy, kindBy: o.kindBy, nameKeep: o.nameKeep, metaAt: Date.now(), opened: o.opened, mode: o.mode }); Cloud.moveRead(from, to); Cloud.moveRating(from, to);
   const ql = S.marks.get('cfg-queue')?.list; if (ql?.includes(from)) await setQueue(ql.map((x) => x === from ? to : x));
+  await Col.moveBook(from, to);
   if (S.marksOf(to).length) n.chg = Date.now() + 1; await S.save0('books', to, n);
   for (const k of ['ocr:', 'baks:']) { const v = await S.getFile(k + from); if (v && !await S.getFile(k + to)) await S.putFile(k + to, k === 'baks:' ? v.map((x) => ({ ...x, list: x.list.map((m) => ({ ...m, id: m.id.replace(from, to) })) })) : v); }
   await S.removeBook(from);
@@ -1082,45 +1141,13 @@ function paintBookSnap(id, wantPos) {
   return true;
 }
 
-let activeMorph = null;
-function stopMorph() { if (activeMorph) { const m = activeMorph; activeMorph = null; m(true); } }
-function morphBook(fromEl, opening) { // cover leads open on its spine, then the page grows to fill the screen; closing is the reverse with a small settle
-  stopMorph();
-  if (!fromEl || stillScreen()) return;
-  const r = fromEl.getBoundingClientRect(), W = innerWidth || 1, H = innerHeight || 1;
-  if (!r.width || !r.height || r.bottom < 0 || r.top > H) return;
-  const cover = h('div', { class: 'bm-cover' }, fromEl.cloneNode(true), h('i')), page = h('div', { class: 'bm-page', style: `background:${PAPERS[P.paper][1]}` }), wrap = h('div', { class: 'book-morph', 'aria-hidden': 'true' }, page, cover);
-  cover.firstChild.style.cssText = 'width:100%;height:100%;aspect-ratio:auto;margin:0;border:0;box-shadow:none'; cover.firstChild.querySelectorAll('img').forEach((x) => { x.style.animation = 'none'; }); cover.lastChild.style.background = PAPERS[P.paper][1];
-  wrap.style.cssText = `left:${r.left}px;top:${r.top}px;width:${r.width}px;height:${r.height}px`;
-  document.body.append(wrap);
-  const big = `translate3d(${-r.left}px,${-r.top}px,0) scale(${W / r.width},${H / r.height})`, dur = opening ? 480 : 380;
-  const o = { duration: dur, direction: opening ? 'normal' : 'reverse', fill: 'both' };
-  const all = [
-    wrap.animate([{ transform: 'translate3d(0,0,0) scale(1,1)', easing: 'cubic-bezier(.25,.1,.25,1)' }, { transform: 'translate3d(0,-4px,0) scale(1.03,1.03)', offset: .18, easing: 'cubic-bezier(.25,0,.15,1)' }, { transform: big, offset: .84 }, { transform: big }], o),
-    cover.animate([{ transform: 'rotateY(0)', easing: 'cubic-bezier(.22,.6,.36,1)' }, { transform: 'rotateY(-58deg)', offset: .32, easing: 'cubic-bezier(.3,0,.2,1)' }, { transform: 'rotateY(-158deg)', offset: .84 }, { transform: 'rotateY(-165deg)' }], o),
-    page.animate(opening ? [{ opacity: 1 }, { opacity: 1, offset: .82 }, { opacity: 0 }] : [{ opacity: 1 }, { opacity: 1, offset: .82 }, { opacity: 0 }], o),
-  ];
-  // the shelf stays behind the book until its page covers the screen
-  const lib = $('#lib'), rd = $('#rd'), show = () => { if (lib.classList.contains('stay')) { lib.classList.remove('stay'); rd.classList.remove('wait'); tint(); } };
-  let showT = 0;
-  const onTap = () => stopMorph();
-  if (opening) { lib.classList.add('stay'); rd.classList.add('wait'); showT = setTimeout(show, Math.round(dur * .82)); addEventListener('pointerdown', onTap, true); }
-  const done = (aborted) => {
-    if (activeMorph === done) activeMorph = null;
-    clearTimeout(showT);
-    if (opening) removeEventListener('pointerdown', onTap, true);
-    show();
-    for (const a of all) { a.onfinish = null; a.cancel(); }
-    wrap.remove();
-  };
-  activeMorph = done; all[0].onfinish = () => done(false);
-}
-
 async function openBook(id, at, silentSnap, fromEl) {
   window.__learn?.close(); window.__news?.close();
   if (R.id) return; if (swap.has(id)) { for (let i = 0; swap.has(id) && i < 300; i++) await sleep(50); return openBook(S.books.has(id) ? id : moved()[id], at); } // on its way into Drive this very moment
   const b = S.books.get(id); if (!b) { if (bookSnapShown === id) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); } return; }
-  if (fromEl) morphBook(fromEl, true);
+  const recapSnap = { ...b };
+  const maybeRecap = !at && !b.done && (b.pct || 0) >= 0.05 && b.opened && (Date.now() - b.opened) >= 5 * 864e5;
+  if (fromEl) openBookAnim({ fromEl, paperBg: PAPERS[P.paper][1], pct: b.pct || 0, stillScreen, onReveal: tint });
   if (!bookSnapShown && !at && (b.mode || 'book') === 'book' && !saving.has(id)) paintBookSnap(id, b.pos);
   const keepSnap = (silentSnap || bookSnapShown === id) && bookSnapShown === id && !at && (b.mode || 'book') === 'book';
   Object.assign(R, { id, mode: b.mode || 'book', pos: { ...(b.pos || { p: 1, o: 0 }) }, k: -1, page: 0, pages: 1, undo: [], hist: [], from: null, shown: 0, tool: null, toc: [], z: 1, kept: [], on: null, look: null, readySec: new Map() });
@@ -1142,9 +1169,20 @@ async function openBook(id, at, silentSnap, fromEl) {
     if (pdf.plain && b.drive) b.drive.off = 'text'; b.opened = Date.now(); b.pages = R.N; S.save('books', id, b); outline(id);
     await setMode(R.mode); if (at && R.id === id) lookedUp(); mem('ns-open', '1');
     if (kept && u) lookLater(id, u); if (news) follow(id, news, at0, !!at);
+    if (maybeRecap && R.id === id) {
+      import('./recap.js').then((m) => {
+        if (R.id !== id || !m.shouldOfferRecap(recapSnap, id)) return;
+        const t = $('#toast');
+        t.replaceChildren(
+          h('span', {}, 'Welcome back · '),
+          h('button', { class: 'chip', style: 'margin-left:6px;min-height:40px;padding:0 12px;background:var(--bg);color:var(--ink)', onclick: () => { t.hidden = true; clearTimeout(tt); m.dismissRecap(id); m.openRecap(aiCtx()); } }, 'Where was I?'),
+          h('button', { class: 'chip', style: 'margin-left:6px;min-height:40px;padding:0 10px;background:transparent;color:var(--bg)', 'aria-label': 'Dismiss recap', onclick: () => { t.hidden = true; clearTimeout(tt); m.dismissRecap(id); } }, '×'));
+        t.hidden = false; clearTimeout(tt); tt = setTimeout(() => { t.hidden = true; }, 10000);
+      }).catch(() => {});
+    }
     let seen; try { seen = localStorage.getItem('ns-tip'); localStorage.setItem('ns-tip', 1); } catch { seen = 1; }
     if (!seen) toast('Swipe to turn the page, tap for the menu');
-  } catch (e) { if (R.id === id) { stopMorph(); wait(h('div', {}, h('p', {}, e?.name ? (e.name === 'Error' ? e.message : 'This PDF could not be opened.') : 'This PDF could not be opened.'), h('button', { class: 'btn', onclick: closeBook }, 'Back to library'))); console.error(e); } }
+  } catch (e) { if (R.id === id) { stopBookAnim(); wait(h('div', {}, h('p', {}, e?.name ? (e.name === 'Error' ? e.message : 'This PDF could not be opened.') : 'This PDF could not be opened.'), h('button', { class: 'btn', onclick: closeBook }, 'Back to library'))); console.error(e); } }
 }
 // a newer file in Drive is noticed while the book is open, and taken in as soon as it is closed
 const newer = new Set();
@@ -1158,9 +1196,11 @@ function follow(id, news, at0, sent) {
 }
 for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { R.still = false; }, true);
 function closeBook() {
-  if (!R.id) return; stopMorph(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; if (!R.still) savePos(true); R.still = false; clearTimeout(pT); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
+  if (!R.id) return; stopBookAnim(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); podInst?.stop(); mem('ns-open', ''); const was = R.id; if (!R.still) savePos(true); R.still = false; clearTimeout(pT); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   dropKept(); R.on = null; R.readySec?.clear(); cv.width = cv.height = 0;
-  hideDef(); R.id = R.pdf = R.x = R.sec = null; stopPlainAnim(); plainSync(); $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
+  hideDef(); R.id = R.pdf = R.x = R.sec = null; splMod?.closeSplit(); stopPlainAnim(); plainSync(); $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
+  const toEl = document.querySelector(`#grid .bk[data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
+  if (toEl) closeBookAnim({ toEl, paperBg: PAPERS[P.paper][1], stillScreen });
   if (location.hash === '#reading') history.back();
   if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon(); if (phoneSync()) setTimeout(pushAll, 1500);
   if (newer.delete(was)) setTimeout(() => { const b = S.books.get(was); if (b && R.id !== was && !saving.has(was)) refresh(was, b.drive.uri, true).catch(() => { /* next time */ }); }, 400);
@@ -1373,7 +1413,7 @@ function readySoon() {
 }
 new MutationObserver(() => { dropReady(); if (R.id && R.mode === 'book') readySoon(); }).observe(flow, { subtree: true, childList: true, characterData: true, attributes: true });
 function relayout() { if (!R.id || !R.x || R.mode !== 'book' || !R.sec) return; const k = { ...R.pos }; measure(); R.pos = k; place(); }
-let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if (!R.id || !R.x) return; if (/TEXTAREA|INPUT/.test(document.activeElement?.tagName)) return; R.mode === 'book' ? relayout() : showPage(); }, 160); });
+let rT; addEventListener('resize', () => { clearTimeout(rT); rT = setTimeout(() => { if (!R.id || !R.x) return; if (/TEXTAREA|INPUT/.test(document.activeElement?.tagName)) return; if (splMod?.isSplitOpen() && !splMod.canSplit()) splMod.closeSplit(); chrome(); R.mode === 'book' ? relayout() : showPage(); }, 160); });
 async function figures(run) {
   for (const f of [...R.figs]) {
     const b = f._b; try {
@@ -1392,7 +1432,7 @@ function status() {
   if (!R.x) return; const f = frac(), c = chapter(); let l = `Page ${R.pos.p} of ${R.N}`;
   if (R.mode === 'book' && c && R.sec?.chars > 200) { const m = Math.max(1, Math.round((c.end - 1 - f * R.N) * R.sec.chars / 5.7 / 230)); if (m < 400) l = `${m} min left in chapter`; }
   $('#fl').textContent = l; $('#fr').textContent = Math.round(f * 100) + '%';
-  $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon(); pinned(); plainSync(); More.watchChapter(more);
+  $('#bl').textContent = `Page ${R.pos.p} of ${R.N}`; $('#br').textContent = Math.round(f * 100) + '%'; $('#scrub').value = R.pos.p; ribbon(); pinned(); plainSync(); More.watchChapter(more); splMod?.refreshSplit();
 }
 $('#scrub').oninput = (e) => { $('#bl').textContent = `Page ${e.target.value} of ${R.N}`; }; $('#scrub').onchange = async (e) => { const v = +e.target.value, id = R.id; if (v >= R.N) R.slid = id; await jump(v); if (R.id === id) R.look = null; if (v > 1 && v >= R.N && R.id === id && R.x && R.mode !== 'page' && R.k === R.x.count - 1 && R.page < R.pages - 1) turnTo(R.pages - 1, false); }; // the end of the slider is the end of the book, not the top of its last page
 const later = { n: 0 }; // the way back after a jump, gone again after a few page turns
@@ -1530,23 +1570,49 @@ async function plainTap() {
 }
 addEventListener('resize', () => { if (plainOn()) setTimeout(() => R.id && plainSync(), 150); });
 $('#plainOff').onclick = () => { if (plainOn()) plainTap(); };
+async function curPageText() {
+  const BM = await import('./bookmind.js');
+  if (!R.x) return '';
+  if (R.mode === 'page') return BM.getPageText(R, R.pos.p, true);
+  const L = book.getBoundingClientRect().left, Ri = L + R.W;
+  let out = '';
+  for (const s of R.spans || []) {
+    if (!s._t) continue;
+    const rs = s.getClientRects();
+    if (rs.length && rs[rs.length - 1].right > L + 1 && rs[0].left < Ri - 1) out += s._t + ' ';
+  }
+  const cleaned = BM.cleanText(out);
+  return cleaned.length >= 20 ? cleaned : BM.getPageText(R, R.pos.p, true);
+}
+const aiCtx = () => ({ R, S, h, sheet, closeSheet, toast, copy, connectSheet, openPdf, openBook, jump: (p, o = 0) => { $('#rd').classList.add('clean'); jump(p, o); }, onClose: (f) => { onClose = f; } });
+const splitCtx = () => ({ R, S, h, toast, chapter, connectSheet, syncSoon, pageText: curPageText, relayout: () => R.mode === 'book' ? relayout() : showPage(), jump: (p, o = 0) => { $('#rd').classList.add('clean'); jump(p, o); } });
+const openTableAi = () => import('./tableai.js').then(async (m) => m.openTableExplain(aiCtx(), await m.extractPageTables(R, R.pos.p)));
+const openRecap = () => import('./recap.js').then((m) => m.openRecap(aiCtx()));
+const openBookMap = (id = R.id) => import('./bookmap.js').then((m) => m.openBookMap(aiCtx(), id));
+const openConcepts = () => getCon().then((Con) => Con.openConceptSheet({ S, More, h, sheet, closeSheet, copy, toast, paintMarks, setBack: (f) => { sheetBack = f; }, openBook: (id, at) => { if (R.id === id) { $('#rd').classList.add('clean'); jump(at.p, at.o || 0); } else { if (R.id) closeBook(); openBook(id, at); } } }));
+const toggleSplit = (tab = 'notes') => getSpl().then((Spl) => { if (!Spl.canSplit()) return toast('Turn your tablet sideways for split-screen notes'); Spl.toggleSplit(splitCtx(), tab); chrome(); });
+async function ensurePod() {
+  if (podInst) return podInst;
+  const { createPodcastPlayer } = await getPod();
+  return podInst = createPodcastPlayer({ R, S, h, Native, toast, getRate: () => rate, setRate: (v) => { rate = v; mem('ns-rate', v); chrome(); }, getNap: () => nap, setNap: (v) => { nap = v; }, onSeekPage: (p, o) => go(p, o), onStop: () => { if (R.id) { paintMarks(); chrome(); } }, keepAwake: (on) => { if (on || (!scanning && !importing)) Native.awake(on); } });
+}
+async function togglePodcast() {
+  if (R.speak && !R.speak.pod) { stopListen(); return; }
+  const p = await ensurePod();
+  if (p.isActive()) { p.stop(); chrome(); return; }
+  stopListen();
+  if (R.mode !== 'book') await setMode('book');
+  if (!R.id) return;
+  $('#rd').classList.add('clean');
+  p.start();
+  chrome();
+}
 async function understandSheet(selectedText = '', sel = null) {
   if (!R.id || !R.x) return;
   const [U, BM] = await Promise.all([getUnd(), import('./bookmind.js')]);
   const selObj = sel || (selectedText && held?.q === selectedText ? held : null);
   const cleanSelText = selectedText ? BM.cleanSel(selectedText) : '';
-  const pageText = async () => {
-    if (R.mode === 'page') return BM.getPageText(R, R.pos.p, true);
-    const L = book.getBoundingClientRect().left, Ri = L + R.W;
-    let out = '';
-    for (const s of R.spans || []) {
-      if (!s._t) continue;
-      const rs = s.getClientRects();
-      if (rs.length && rs[rs.length - 1].right > L + 1 && rs[0].left < Ri - 1) out += s._t + ' ';
-    }
-    const cleaned = BM.cleanText(out);
-    return cleaned.length >= 20 ? cleaned : BM.getPageText(R, R.pos.p, true);
-  };
+  const pageText = curPageText;
   const prevText = async () => R.pos.p <= 1 ? '' : BM.getPageText(R, R.pos.p - 1, true);
   const highlightQuote = (q) => {
     if (R.mode !== 'book' || !q) return;
@@ -1563,7 +1629,7 @@ async function understandSheet(selectedText = '', sel = null) {
     const p = at?.p || R.pos.p, o = at?.o ?? (R.pos.o || 0);
     const p2 = at?.p2 || p, o2 = at?.o2 ?? (o + Math.min(80, quote.length));
     S.save('marks', S.id(), { t: 'hl', book: R.id, p, o, p2, o2, q: quote.slice(0, 240), c: 'y', n: noteBody, at: Date.now() });
-    paintMarks();
+    paintMarks(); splMod?.refreshSplit();
   };
   U.openUnderstand({ R, S, h, sheet, closeSheet, toast, copy, getDict, chapter, pageText, prevText, highlightQuote, savePageNote, onClose: (fn) => { onClose = fn; }, connectSheet, stopListen }, cleanSelText, selObj);
 }
@@ -1574,8 +1640,10 @@ window.__explain = async (text, m = {}) => {
   U.openUnderstand({ R: { id: '', N: 1, pos: { p: 1 } }, S, h, sheet, closeSheet, toast, copy, getDict, chapter: () => m.chapter ? { t: m.chapter } : null, pageText: async () => c.curText, prevText: async () => '', book: { title: m.title || 'Course', author: m.author || '' }, context: c, onClose: (fn) => { onClose = fn; }, connectSheet, stopListen }, t, null);
 };
 function chrome() {
-  $('#listen').replaceChildren(ib(R.speak ? 'stop' : 'play', R.speak ? 'Stop listening' : 'Listen', listen, R.speak ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'), R.speak ? h('button', { class: 'chip', 'aria-label': 'Sleep timer', onclick: napNext }, nap === 'ch' ? 'Stops at chapter end' : nap ? `Stops in ${nap} min` : 'Sleep timer') : null); [...$('#listen').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
-  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, ib('bulb', 'This page in simple words', plainTap, 'bulb'), ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark, 'mk'), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
+  const speaking = !!(R.speak || podInst?.isActive());
+  const wideLand = innerWidth > 900 && innerWidth > innerHeight;
+  $('#listen').replaceChildren(ib(speaking ? 'stop' : 'play', speaking ? 'Stop listening' : 'Listen', togglePodcast, speaking ? 'on' : ''), h('button', { class: 'chip', 'aria-label': 'Reading speed', onclick: voiceSpeed }, rate + '×'), speaking ? h('button', { class: 'chip', 'aria-label': 'Sleep timer', onclick: napNext }, nap === 'ch' ? 'Stops at chapter end' : nap ? `Stops in ${nap} min` : 'Sleep timer') : null); [...$('#listen').childNodes].forEach((n) => n.nodeType === 3 && n.remove());
+  $('#top').replaceChildren(ib('back', 'Library', closeBook), h('b', {}, S.books.get(R.id)?.title || ''), R.mode === 'page' ? ib('fit', box('ns-zoom') ? 'Whole page' : 'Fit text and keep zoom', keepZoom, box('ns-zoom') ? 'on' : '') : null, R.mode === 'page' ? ib('pen', 'Draw on page', () => { $('#rd').classList.add('clean'); setTool(R.tool ? null : 'pen'); }) : null, wideLand ? ib('split', 'Split-screen notes', () => toggleSplit('notes'), splMod?.isSplitOpen() ? 'on' : '') : null, ib('bulb', 'This page in simple words', plainTap, 'bulb'), ib('search', 'Search', findSheet), ib('mark', 'Bookmark', bookmark, 'mk'), ib('list', 'Contents and notes', listSheet), ib('aa', 'Display settings', aaSheet));
   [...$('#top').childNodes].forEach((n) => n.nodeType === 3 && n.remove()); ribbon(); plainSync();
 }
 // the first word of page n of the section on screen (halving the search: pages follow each other in the text)
@@ -1667,6 +1735,7 @@ const up = (e) => {
   if (!$('#def').hidden) { hideDef(); return; }
   if (plainOn()) return void $('#rd').classList.toggle('clean'); // what lies unseen under the rewritten page is not to be tapped
   const fn = e.target.closest?.('.fn'); if (fn && fn.dataset.fn) { showPopup(fn.getBoundingClientRect(), h('b', {}, 'Note ' + fn.textContent), h('p', {}, fn.dataset.fn)); return; }
+  if (lensMod?.handleLensTap(e.target, { showPopup, h, explainTerm: (t) => understandSheet(t) })) return;
   const m = e.target.closest?.('mark[data-id]'); if (m) return noteSheet(m.dataset.id, false, m.parentNode.closest?.('mark[data-id]')?.dataset.id || m.querySelector('mark[data-id]')?.dataset.id);
   const f = e.target.closest?.('figure');
   if (f && !f._b.src && $('#rd').classList.contains('clean')) { R.pos = { p: f._b.p, o: f._b.o }; setMode('page'); return toast('Original page. Pinch to zoom. Switch back in the menu.'); }
@@ -1801,7 +1870,7 @@ let held = null;
 function addHl(c, u, keep) {
   const r = R.grow || selRange() || held; if (!r) return; const old = S.marksOf(R.id, 'hl').find((m) => !!m.u === !!u && m.p === r.p && m.p2 === r.p2 && m.o === r.o && m.o2 === r.o2); let id = old?.id;
   if (!old) S.save('marks', id = S.id(), { t: 'hl', book: R.id, ...r, c, ...(u ? { u: true } : {}), n: '', at: Date.now() }); else if (old.c !== c && !keep) S.save('marks', id, { ...old, c, at: Date.now() }); else if (!keep && !old.n) { S.remove('marks', id); id = null; } // the same button again takes it off
-  clearSel(); paintMarks(); if (R.mode === 'page') drawInk(); return id;
+  clearSel(); paintMarks(); splMod?.refreshSplit(); if (R.mode === 'page') drawInk(); return id;
 }
 const press = (e) => e.preventDefault(); // keep the selection while a button is pressed
 $('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'dot ' + c, 'aria-label': 'Highlight ' + l, onpointerdown: press, onmousedown: press, onclick: () => addHl(c) })), h('button', { class: 't', style: 'text-decoration:underline;text-decoration-thickness:3px;text-decoration-color:#d1382c;text-underline-offset:4px;font-size:19px', 'aria-label': 'Underline', onpointerdown: press, onmousedown: press, onclick: () => addHl('r', true) }, 'U'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const id = addHl('y', false, true); if (id) noteSheet(id, true); } }, 'Note'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const r = R.grow || selRange() || held; clearSel(); if (r?.q) understandSheet(r.q, r); } }, 'Explain'), h('button', { class: 't', onpointerdown: press, onmousedown: press, onclick: () => { const q = (R.grow || selRange() || held)?.q; clearSel(); if (q) copy(q); } }, 'Copy'), h('button', { class: 't more', 'aria-label': 'Go on to the next page', onpointerdown: press, onmousedown: press, onclick: () => growSel().catch(() => toast('The next page could not be opened')) }, icon('next')));
@@ -1911,6 +1980,7 @@ function paintMarks() {
     for (let i = 0; i + 1 < cuts.length; i++) { const t = s._t.slice(cuts[i], cuts[i + 1]), here = on.filter((q) => key(q.p, q.o) <= a + cuts[i] && key(q.p2, q.o2) >= a + cuts[i + 1]), two = [here.findLast((q) => q.u), here.findLast((q) => !q.u && q.id !== 'find' && q.id !== 'grow'), here.find((q) => q.id === 'find' || q.id === 'grow')].filter(Boolean); let k = hasFn ? wrapFootnotes(t, s._links) : [t]; for (const m of two) { const e = h('mark', { class: (m.c || 'y') + (m.u ? ' u' : '') + (m.n ? ' n' : '') + (m.id === 'find' || m.id === 'grow' ? ' ' + m.id : '') }, ...k); if (m.id !== 'find' && m.id !== 'grow') e.dataset.id = m.id; k = [e]; } out.push(...k); }
     s.replaceChildren(...out);
   }
+  if (lensMod?.isLensOn()) lensMod.applyLens(flow);
 }
 function citeText(m) {
   const b = S.books.get(m.book), where = `${b?.title || 'Book'}, p. ${m.p}${b?.web ? ` (${b.web})` : ''}`;
@@ -1922,7 +1992,7 @@ function noteSheet(id, fresh, other) { // other: a second mark on the same words
   const q = m.q ? h('div', { class: 'it ' + m.c, style: 'border:0' }, h('q', {}, m.q)) : null;
   sheet(m.t === 'note' ? `Note on page ${m.p}` : m.u ? 'Underline' : 'Highlight', q, ta, h('div', { class: 'row', style: 'margin-top:12px;flex-wrap:wrap' }, ...(m.t === 'hl' ? Object.entries(COL).map(([k]) => h('button', { class: 'dot ' + k + (k === c ? ' on' : ''), 'aria-label': colName(k), onclick: (e) => { c = k; [...e.target.parentNode.querySelectorAll('.dot')].forEach((d) => d.classList.toggle('on', d === e.target)); q.className = 'it ' + k; } })) : []), h('span', { class: 'grow' }), other && S.marks.get(other) ? h('button', { class: 'chip', onclick: () => { closeSheet(); noteSheet(other, false, id); } }, S.marks.get(other).u ? 'Underline' : 'Highlight') : null, h('button', { class: 'chip', onclick: () => copy(citeText({ ...m, n: ta.value.trim() })) }, 'Cite'), h('button', { class: 'chip', onclick: () => { gone = true; closeSheet(); } }, 'Delete'), h('button', { class: 'btn', onclick: closeSheet }, 'Done')));
   noteKeep = () => { const now = S.marks.get(id), n = ta.value.trim(); if (now && n && n !== now.n) S.save('marks', id, { ...now, n, c }); };
-  onClose = () => { noteKeep = null; const now = S.marks.get(id); const n = ta.value.trim(); if (gone || (m.t === 'note' && !n)) S.remove('marks', id); else if (now && (n !== (now.n || '') || c !== now.c)) S.save('marks', id, { ...now, n, c }); paintMarks(); if (R.mode === 'page') drawInk(); };
+  onClose = () => { noteKeep = null; const now = S.marks.get(id); const n = ta.value.trim(); if (gone || (m.t === 'note' && !n)) S.remove('marks', id); else if (now && (n !== (now.n || '') || c !== now.c)) S.save('marks', id, { ...now, n, c }); paintMarks(); splMod?.refreshSplit(); if (R.mode === 'page') drawInk(); };
   if (fresh) ta.focus();
 }
 
@@ -1937,7 +2007,7 @@ async function scanPages(from, to) {
       const rows = await O.scan(await pdf.getPage(p)); if (R.id !== id) break; tried++; if (rows.length) { all[p] = rows; x.setScan(p, rows); R.readySec?.clear(); n++; } if (n % 5 === 4) await S.putFile('ocr:' + id, all);
     }
   } catch (e) { console.warn(e); if (R.id === id) toast('The words on this page could not be read'); tried = -1; }
-  await S.putFile('ocr:' + id, all); if (scanning === job) { scanning = null; O.stop(); if (!R.speak && !importing) Native.awake(false); }
+  await S.putFile('ocr:' + id, all); if (scanning === job) { scanning = null; O.stop(); if (!R.speak && !podInst?.isActive() && !importing) Native.awake(false); }
   if (R.id === id && tried >= 0) { toast(n ? 'Done. You can now search, highlight and look up words here.' : tried ? 'No words found' : 'Nothing left to read here'); R.k = -1; if (R.mode === 'book') await go(R.pos.p, R.pos.o); else drawInk(); }
 }
 function scanSheet() {
@@ -1952,6 +2022,7 @@ function sentences() { // of the pages laid out now
   for (const s of R.spans) { if (!s._t || s._over) continue; if (s.parentNode !== el) { flush(); el = s.parentNode; } at.push([t.length, s._pos[0], s._pos[1], s._t.length]); t += s._t; } flush(); return out;
 }
 async function listen() {
+  podInst?.stop();
   if (R.speak) return stopListen(); if (R.mode !== 'book') await setMode('book'); if (!R.id) return; $('#rd').classList.add('clean'); const me = R.speak = { n: 0 }; setNap(); Native.awake(true); chrome();
   let l = sentences(), i = l.findIndex((s) => key(s.p2, s.o2) > key(R.pos.p, R.pos.o) + 1); if (i < 0) i = l.length;
   while (R.speak === me) {
@@ -1963,9 +2034,9 @@ async function listen() {
   }
   if (R.speak === me) stopListen();
 }
-function stopListen() { const s = R.speak; if (!s) return; R.speak = null; R.find = null; Native.hush(); if (!scanning && !importing) Native.awake(false); s.done?.(true); if (R.id && R.x) { paintMarks(); chrome(); } }
+function stopListen() { const s = R.speak; if (!s) return; if (s.pod) { podInst?.stop(); return; } R.speak = null; R.find = null; Native.hush(); if (!scanning && !importing && !podInst?.isActive()) Native.awake(false); s.done?.(true); if (R.id && R.x) { paintMarks(); chrome(); } }
 let nap = 0; // stop reading aloud after some minutes, or at the end of the chapter
-function napNext() { nap = { 0: 15, 15: 30, 30: chapter() ? 'ch' : 0, ch: 0 }[nap] ?? 0; setNap(); chrome(); }
+function napNext() { nap = { 0: 15, 15: 30, 30: chapter() ? 'ch' : 0, ch: 0 }[nap] ?? 0; setNap(); podInst?.setNap?.(nap); chrome(); }
 function setNap() { if (R.speak) { R.speak.until = nap > 0 ? Date.now() + nap * 6e4 : 0; R.speak.end = nap === 'ch' ? chapter()?.end || 0 : 0; } }
 function voiceSpeed() { rate = { 1: 1.25, 1.25: 1.5, 1.5: 2, 2: .8, .8: 1 }[rate] || 1; mem('ns-rate', rate); R.speak?.done?.(null); chrome(); }
 
@@ -1983,7 +2054,7 @@ function notesSheet(q = '', tint = '', showAll = false) {
   const item = ([, m]) => h('button', { class: 'it ' + (m.c || ''), onclick: () => { closeSheet(); openBook(m.book, m); } }, m.q ? h('q', {}, m.q.length > 240 ? m.q.slice(0, 240) + '…' : m.q) : null, m.n ? h('em', {}, m.n) : null, h('small', {}, `${S.books.get(m.book).title}, page ${m.p}`));
   const lim = showAll ? 300 : 40;
   const draw = () => { const t = box.value.trim().toLowerCase(), l = all.filter(([, m]) => `${m.q || ''} ${m.n || ''} ${S.books.get(m.book).title}`.toLowerCase().includes(t)).sort((x, y) => (y[1].at || 0) - (x[1].at || 0)); out.replaceChildren(...(!t && all.length > 2 ? [h('div', { class: 'lab' }, 'One to remember today'), item(all.slice().sort((x, y) => (x[0] < y[0] ? -1 : 1))[[...day()].reduce((s, c) => (s * 31 + c.charCodeAt(0)) >>> 0, 7) % all.length]), h('div', { class: 'lab' }, 'Newest first')] : []), ...l.slice(0, lim).map(item), ...(l.length > lim && !showAll ? [h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => notesSheet(box.value, tint, true) }, `Show more of ${l.length}`)] : [])); const ls = tint ? [] : More.live('lesson').filter(([, v]) => (v.q + ' ' + v.t).toLowerCase().includes(t)).sort((x, y) => y[1].at - x[1].at).slice(0, lim); if (ls.length) out.append(h('div', { class: 'lab' }, 'From the course'), ...ls.map(([, v]) => h('button', { class: 'it ' + v.c, onclick: () => { closeSheet(); more.goLesson(v.l); } }, h('q', {}, v.q.slice(0, 240)), h('small', {}, v.t || 'Lesson')))); if (!l.length && !ls.length) out.append(h('p', { class: 'dim' }, all.length ? 'Nothing found.' : 'Your highlights and notes from every book will be listed here.')); };
-  sheet('Notes', h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => openRecall() }, 'Recall review'), h('button', { class: 'chip', onclick: () => More.ideaSheet(more) }, 'One idea, all books'), h('button', { class: 'chip', onclick: () => More.wordSheet(more) }, 'Words you looked up')), all.length ? box : null, all.length || tint ? h('div', { class: 'row', style: 'flex-wrap:wrap' }, dots(tint, (c) => notesSheet(box.value, c)), h('span', { class: 'grow' }), h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => reviewSheet(all.map(([id, m]) => ({ id, ...m }))) }, 'Review')) : null, out, h('div', { class: 'wrap', style: 'margin-top:14px' }, all.length ? h('button', { class: 'chip', onclick: () => Native.share('Nightstand notes', [...new Set(all.map(([, m]) => m.book))].map(notesText).join('\n\n')) }, 'Export all notes') : null, h('button', { class: 'chip', onclick: () => colorNamesSheet(() => notesSheet(box.value, tint)) }, 'Name colours'))); draw();
+  sheet('Notes', h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => openRecall() }, 'Recall review'), h('button', { class: 'chip', onclick: () => openConcepts() }, 'By concept'), h('button', { class: 'chip', onclick: () => More.ideaSheet(more) }, 'One idea, all books'), h('button', { class: 'chip', onclick: () => More.wordSheet(more) }, 'Words you looked up')), all.length ? box : null, all.length || tint ? h('div', { class: 'row', style: 'flex-wrap:wrap' }, dots(tint, (c) => notesSheet(box.value, c)), h('span', { class: 'grow' }), h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => reviewSheet(all.map(([id, m]) => ({ id, ...m }))) }, 'Review')) : null, out, h('div', { class: 'wrap', style: 'margin-top:14px' }, all.length ? h('button', { class: 'chip', onclick: () => Native.share('Nightstand notes', [...new Set(all.map(([, m]) => m.book))].map(notesText).join('\n\n')) }, 'Export all notes') : null, h('button', { class: 'chip', onclick: () => colorNamesSheet(() => notesSheet(box.value, tint)) }, 'Name colours'))); draw();
 }
 
 /* colours as a filter, and one highlight at a time for revision (nothing is stored) */
@@ -2004,7 +2075,7 @@ function listSheet(tab) {
   else if (tab === 'bm') { const l = S.marksOf(R.id, 'bm'); body = l.length ? l.map((m) => h('button', { class: 'it', onclick: at(m.p, m.o) }, h('span', {}, m.q || 'Page ' + m.p), h('br'), h('small', {}, 'Page ' + m.p))) : none('Tap the bookmark icon to save a page here.'); }
   else {
     const l = S.marksOf(R.id).filter((m) => m.t === 'hl' || m.t === 'note' || (m.t === 'ink' && m.s?.length));
-    const pin = box('ns-pins') === R.pos.p, tint = tab2; extra = h('div', {}, l.some((m) => m.c) ? dots(tint, (c) => { tab2 = c; listSheet('notes'); }) : null, h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => { box('ns-pins', pin ? null : R.pos.p); R.from = null; pinned(); closeSheet(); } }, pin ? 'Unpin this page' : `Pin page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => reviewSheet(l.filter((m) => !tab2 || m.c === tab2)) }, 'Review') : null, h('button', { class: 'chip', onclick: () => { const id = S.id(); S.marks.set(id, { t: 'note', book: R.id, p: R.pos.p, o: R.pos.o, n: '', at: Date.now() }); noteSheet(id, true); } }, `Add note to page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => exportNotes() }, 'Export notes') : null, l.length ? h('button', { class: 'chip', onclick: () => More.notesPdf(more, R.id, colMap()) }, 'Notes as a PDF') : null, h('button', { class: 'chip', onclick: () => More.summarySheet(more) }, 'Sum up this chapter'), h('button', { class: 'chip', onclick: () => openXray() }, 'Finance X-Ray'), h('button', { class: 'chip', onclick: () => colorNamesSheet(() => listSheet('notes')) }, 'Name colours')));
+    const pin = box('ns-pins') === R.pos.p, tint = tab2; extra = h('div', {}, l.some((m) => m.c) ? dots(tint, (c) => { tab2 = c; listSheet('notes'); }) : null, h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip', onclick: () => { box('ns-pins', pin ? null : R.pos.p); R.from = null; pinned(); closeSheet(); } }, pin ? 'Unpin this page' : `Pin page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => reviewSheet(l.filter((m) => !tab2 || m.c === tab2)) }, 'Review') : null, h('button', { class: 'chip', onclick: () => { const id = S.id(); S.marks.set(id, { t: 'note', book: R.id, p: R.pos.p, o: R.pos.o, n: '', at: Date.now() }); noteSheet(id, true); } }, `Add note to page ${R.pos.p}`), l.length ? h('button', { class: 'chip', onclick: () => exportNotes() }, 'Export notes') : null, l.length ? h('button', { class: 'chip', onclick: () => More.notesPdf(more, R.id, colMap()) }, 'Notes as a PDF') : null, h('button', { class: 'chip', onclick: () => More.summarySheet(more) }, 'Sum up this chapter'), h('button', { class: 'chip', onclick: () => openRecap() }, 'Where was I? Recap'), h('button', { class: 'chip', onclick: () => openTableAi() }, 'Explain table / chart'), h('button', { class: 'chip', onclick: () => openBookMap(R.id) }, 'Book in 5 minutes'), h('button', { class: 'chip', onclick: () => openXray() }, 'Finance X-Ray'), h('button', { class: 'chip', onclick: () => colorNamesSheet(() => listSheet('notes')) }, 'Name colours')));
     body = l.length ? l.filter((m) => !tab2 || m.c === tab2).map((m) => h('div', { class: 'it ' + (m.c || '') }, h('button', { style: 'width:100%;text-align:left', onclick: m.t === 'ink' ? async () => { closeSheet(); R.pos = { p: m.p, o: 0 }; await setMode('page'); } : at(m.p, m.o) }, m.q ? h('q', {}, m.q.length > 260 ? m.q.slice(0, 260) + '…' : m.q) : null, m.n ? h('em', {}, m.n) : null, m.t === 'ink' ? 'Drawing' : null, h('small', {}, ' Page ' + m.p)), m.t !== 'ink' ? h('div', { class: 'row', style: 'gap:16px' }, h('button', { class: 'dim', style: 'min-height:44px;text-decoration:underline', onclick: () => noteSheet(m.id, true) }, 'Edit'), h('button', { class: 'dim', style: 'min-height:44px;text-decoration:underline', onclick: () => copy(citeText(m)) }, 'Cite')) : null)) : none('Press and hold a word in Book view, then pick a colour or tap Note.');
   }
   sheet('In this book', seg, extra, ...body);
@@ -2074,7 +2145,7 @@ async function showPage() {
     // prepare the next page ahead so turning feels instant
     const ahead = async () => {
       if (run !== pgRun || R.mode !== 'page' || !R.pdf) return;
-      if (Tmod?.isTurning() || tp || activeMorph) { preT = setTimeout(ahead, 80); return; } // every frame belongs to the page that is moving
+      if (Tmod?.isTurning() || tp || document.querySelector('.book-morph')) { preT = setTimeout(ahead, 80); return; } // every frame belongs to the page that is moving
       try {
         const np = await R.pdf.getPage(n + 1); if (run !== pgRun) return;
         const nv1 = np.getViewport({ scale: 1 }), sc = sharp(w, dpr, nv1), nv = np.getViewport({ scale: sc }), nc = document.createElement('canvas');
@@ -2188,6 +2259,7 @@ S.boot().then(() => {
   if (S.lost) setTimeout(() => sheet('Your books could not be loaded', h('p', {}, 'This device did not let Nightstand open its storage. Nothing was deleted.'), h('p', { class: 'dim' }, 'Close Nightstand completely and open it again. If the device is nearly full, make some room first.')), 400);
   if (File.web && File.cloud.renew()) return;
   if (location.hash) history.replaceState(null, '', location.pathname); Native.ready(); syncNow();
+  if (!File.cloud.connected() && folders().length) setTimeout(() => autoSync().catch(() => {}), 4000);
   if (pendingOpen && S.books.has(pendingOpen) && !R.id) { const id = pendingOpen; pendingOpen = null; openBook(id); }
   else if (bootWas && bootLast && S.books.has(bootLast) && !R.id) openBook(bootLast, null, true);
   else if (bookSnapShown) { bookSnapShown = null; $('#rd').hidden = true; $('#lib').hidden = false; tint(); library(true); }
@@ -2196,11 +2268,11 @@ S.boot().then(() => {
   typeof requestIdleCallback === 'function' ? requestIdleCallback(warm, { timeout: 1500 }) : setTimeout(warm, 700);
 });
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown', 'wheel']) addEventListener(t, () => { touched = Date.now(); }, true);
-setInterval(() => { const onNews = !R.id && window.__newsActive?.(); if ((R.id || window.__learnActive?.() || onNews) && !document.hidden && (R.speak || Date.now() - touched < 18e4)) { const b = S.books.get(R.id), id = R.id || (onNews ? 'news' : 'course'); Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(id, (e) => { e.m++; if (!R.id) { e.k = onNews ? 'n' : 'c'; e.t = onNews ? 'Finance news' : 'Course'; e.shelf = onNews ? 'Finance news' : 'Course'; } if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
+setInterval(() => { const onNews = !R.id && window.__newsActive?.(); if ((R.id || window.__learnActive?.() || onNews) && !document.hidden && (R.speak || podInst?.isActive() || Date.now() - touched < 18e4)) { const b = S.books.get(R.id), id = R.id || (onNews ? 'news' : 'course'); Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(id, (e) => { e.m++; if (!R.id) { e.k = onNews ? 'n' : 'c'; e.t = onNews ? 'Finance news' : 'Course'; e.shelf = onNews ? 'Finance news' : 'Course'; } if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
 setInterval(() => { if (!document.hidden) { syncNow(); checkNews(); } }, 6e4); // about once a minute while visible
-window.__ns = { More, more, brighten, R, S, File, Cloud, openFile, syncNow, look, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, openNews, openXray, openRecall, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf, plainTap, plains };
+window.__ns = { More, more, Col, brighten, R, S, File, Cloud, openFile, syncNow, look, autoSync, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, openNews, openXray, openRecall, openTableAi, openRecap, openBookMap, openConcepts, toggleSplit, togglePodcast, ensurePod, stopListen, setMode, getLens, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf, plainTap, plains, colCtx };
 window.__turnDone = () => Tmod?.finishNow();
-window.__back = () => { if (!$('#sheet').hidden) { if (sheetBack) { const f = sheetBack; sheetBack = null; f(); } else closeSheet(); } else if (!$('#def').hidden || (R.id && !$('#sel').hidden)) clearSel(); else if (window.__newsBack?.()) ; else if (window.__learnBack?.()) ; else if (R.tool) setTool(null); else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
+window.__back = () => { if (!$('#sheet').hidden) { if (sheetBack) { const f = sheetBack; sheetBack = null; f(); } else closeSheet(); } else if (!$('#def').hidden || (R.id && !$('#sel').hidden)) clearSel(); else if (window.__newsBack?.()) ; else if (window.__learnBack?.()) ; else if (splMod?.back()) ; else if (R.tool) setTool(null); else if (podInst?.isActive()) { podInst.stop(); chrome(); } else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
 let pushJob = null, pushAgain = false;
 addEventListener('offline', () => { if (!R.id) syncBar(); }); addEventListener('online', () => { if (!R.id) syncBar(); syncNow(); setTimeout(pushAll, 1500); });
@@ -2219,7 +2291,7 @@ function pushAll() {
 }
 const checkNews = () => { try { const c = JSON.parse(localStorage.getItem('ns-news-v1') || 'null'); if (!c || navigator.onLine === false) return; const d = new Date(Date.now() - 6 * 36e5), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (c.day !== today) import('./news.js').then((m) => m.checkMorning()).catch(() => {}); } catch { /* ignore */ } };
 setTimeout(pushAll, 4000); setTimeout(checkNews, 5000); setTimeout(sortOld, 6000); setTimeout(() => { if (!document.hidden && !R.id) getCov().then((C) => C.startIdleCovers(covCtx())).catch(() => {}); }, 9000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000); setInterval(() => { if (!document.hidden && !R.id) { sortOnline(); brighten().catch(() => {}); } }, 25000);
-addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); checkNews(); } });
+addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); checkNews(); if (!File.cloud.connected() && folders().length) setTimeout(() => autoSync().catch(() => {}), 3000); } });
 setTimeout(() => More.checkFeeds(more), 9000);
 window.__resume = () => { if (!document.hidden) { setTimeout(() => More.checkFeeds(more), 4000); setTimeout(pushAll, 1500); syncNow(); checkNews(); } };
 window.__online = () => { setTimeout(pushAll, 1500); syncNow(); checkNews(); };

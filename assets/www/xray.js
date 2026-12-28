@@ -95,15 +95,13 @@ export async function openXray(ctx) {
     return;
   }
 
-  let ac = null;
   const run = async (force = false) => {
-    ac?.abort();
-    ac = new AbortController();
+    const ac = new AbortController();
     const status = h('p', { class: 'dim', role: 'status' }, 'Sampling key pages across this document…');
     const out = h('div');
     const actions = h('div', { class: 'row', style: 'margin-top:14px;flex-wrap:wrap', hidden: true });
     sheet('Finance X-Ray', h('p', { class: 'dim', style: 'margin:0 0 10px' }, title), status, out, actions);
-    onClose?.(() => ac?.abort());
+    onClose?.(() => ac.abort());
 
     const { pages, text } = await samplePages(R);
     if (ac.signal.aborted) return;

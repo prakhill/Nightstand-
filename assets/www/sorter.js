@@ -3,7 +3,7 @@ import { score as matchScore } from './match.js';
 // Offline kind (book | paper | article | document), shelf/field/type & topic classifier
 // with optional idle Open Library subject fallback (lazy-loaded, never at launch).
 
-export const RULE_VERSION = 3;
+export const RULE_VERSION = 4;
 
 export const SHELVES = [
   'Finance', 'Economics', 'Business', 'Philosophy', 'Psychology', 'Self-help',
@@ -657,7 +657,7 @@ const AUTHORS = [
   ['Law', 'Jurisprudence', 'ronald dworkin|h l a hart'],
 
   ['Religion', 'Hinduism', 'adi shankara|shankara|shankaracharya|swami vivekananda|vivekananda|ramakrishna|sri aurobindo|aurobindo|ramana maharshi|patanjali|tulsidas|valmiki|vyasa|gospel of sri ramakrishna|complete works of swami vivekananda|bhagavad gita as it is'],
-  ['Religion', 'Spirituality', 'paramahansa yogananda|yogananda|alan watts|autobiography of a yogi'],
+  ['Religion', 'Spirituality', 'paramahansa yogananda|yogananda|autobiography of a yogi'],
   ['Religion', 'Buddhism', 'gautama buddha|buddha|dalai lama|thich nhat hanh'],
   ['Religion', 'Islam', 'jalaluddin rumi|rumi'],
   ['Religion', 'Christianity', 'saint augustine|thomas aquinas|aquinas|martin luther|c s lewis|mere christianity|confessions of saint augustine'],
@@ -693,8 +693,55 @@ const AUTHORS = [
   ['Art and design', 'Art history', 'e h gombrich'],
 
   ['Parenting and relationships', 'Parenting', 'emily oster'],
-  ['Parenting and relationships', 'Marriage and couples', 'john gottman|esther perel|gary chapman']
+  ['Parenting and relationships', 'Marriage and couples', 'john gottman|esther perel|gary chapman'],
+
+  // v4: landmark names and titles (an author and their titles stay on one shelf, so they never cancel out)
+  ['Philosophy', 'Existentialism', 'jordan peterson|jordan b peterson|maps of meaning'],
+  ['Philosophy', 'Ethics', '12 rules for life|twelve rules for life|alain de botton|consolations of philosophy'],
+  ['Philosophy', 'Metaphysics', 'sam harris'],
+  ['Philosophy', 'Eastern', 'alan watts|j krishnamurti|jiddu krishnamurti|the way of zen|freedom from the known'],
+  ['Philosophy', 'Political philosophy', 'byung chul han|the burnout society|slava zizek'],
+  ['Psychology', 'Neuroscience', 'iain mcgilchrist|master and his emissary|robert sapolsky|robert m sapolsky|why zebras dont get ulcers'],
+  ['Psychology', 'Social', 'coddling of the american mind|the anxious generation'],
+  ['Psychology', 'Psychoanalysis', 'man and his symbols|memories dreams reflections'],
+  ['Finance', 'Investing', 'principles life and work|poor charlies almanack|diamonds in the dust|vivek kaul|michael lewis|the big short|flash boys|liars poker'],
+  ['Finance', 'Options and trading', 'edward thorp|edward o thorp'],
+  ['Finance', 'Personal finance', 'lets talk mutual funds|naval ravikant|almanack of naval ravikant'],
+  ['Economics', 'Development', 'ruchir sharma|breakout nations'],
+  ['Economics', 'Microeconomics', 'tim harford|undercover economist'],
+  ['Economics', 'Trade and policy', 'mariana mazzucato|kate raworth|doughnut economics'],
+  ['Business', 'Management', 'reed hastings|no rules rules|ed catmull|creativity inc'],
+  ['Business', 'Startups', 'reid hoffman|blitzscaling'],
+  ['History', 'World history', 'homo deus|21 lessons for the 21st century'],
+  ['History', 'Indian history', 'land of the seven rivers|inglorious empire|an era of darkness'],
+  ['Health and fitness', '', 'andrew huberman'],
+  ['Self-help', 'Productivity', 'oliver burkeman|four thousand weeks|digital minimalism|so good they cant ignore you'],
+  ['Biography', 'Founders and leaders', 'ron chernow|nelson mandela|long walk to freedom'],
+  ['Biography', 'Memoir', 'michelle obama|diary of a young girl|a p j abdul kalam|apj abdul kalam'],
+  ['Politics', 'Geopolitics', 'tim marshall|prisoners of geography|s jaishankar|the india way'],
+  ['Religion', 'Hinduism', 'eknath easwaran'],
+  ['Religion', 'Comparative', 'huston smith'],
+  ['Fiction', 'Fantasy', 'amish tripathi|immortals of meluha|secret of the nagas|oath of the vayuputras'],
+  ['Fiction', 'Sci-fi', 'andy weir|project hail mary|three body problem'],
+  ['Fiction', 'Mystery and thriller', 'dan brown|da vinci code'],
+  ['Fiction', 'Literary', 'khaled hosseini|the kite runner|a thousand splendid suns|elena ferrante']
 ];
+
+// Titles made of everyday words. They count only when they are the whole main title ("Principles.pdf",
+// "Principles: Life and Work") and no known author is named, so "Principles of Economics" is left alone.
+const EXACT_TITLES = [
+  ['Finance', 'Investing', 'principles|most important thing'],
+  ['Finance', 'Options and trading', 'skin in the game'],
+  ['Finance', 'Personal finance', 'same as ever'],
+  ['Philosophy', 'Ethics', 'beyond order'],
+  ['Philosophy', 'Metaphysics', 'waking up'],
+  ['Psychology', 'Neuroscience', 'behave'],
+  ['History', 'World history', 'nexus'],
+  ['History', 'Indian history', 'the anarchy'],
+  ['Medicine', 'Oncology', 'the gene']
+];
+// A surname too common to match anywhere: it must stand alone between separators or in the author field.
+const EXACT_NAMES = [['Philosophy', 'Eastern', 'krishnamurti']];
 
 const SPECIAL = [
   [/c\+\+/gi, ' cplusplus '],
@@ -776,6 +823,32 @@ for (const [shelf, topic, weight, list] of TOPIC_LEX) {
 for (const [shelf, topic, list] of AUTHORS) {
   const si = IDX[shelf], ti = topic ? (TOPIC_IDX[si].get(topic) || 0) : 0;
   indexList(AUTHOR_MAP, FIRST_AUTH, si, ti, list, 1, true);
+}
+const exactMap = (rows) => new Map(rows.flatMap(([shelf, topic, list]) => {
+  const si = IDX[shelf];
+  return list.split('|').map((k) => [k, [si, TOPIC_IDX[si].get(topic) || 0, k.includes(' ') ? 12 : 8]]); // one word alone is weaker evidence
+}));
+const EXACT_TITLE_MAP = exactMap(EXACT_TITLES), EXACT_NAME_MAP = exactMap(EXACT_NAMES);
+const SEG_RE = /\s+[-–—|]+\s+|[:;,()[\]{}]|_\s|_-_|\s+by\s+/i;
+
+// "Man's Search" and "Man_s Search" both arrive as man + s: scan the glued spelling (mans) as well.
+function scanAuthors(toks, onHit) {
+  scanTokens(toks, AUTHOR_MAP, FIRST_AUTH, MAX_AUTH_N, onHit);
+  if (!toks.some((w, i) => i && (w === 's' || w === 't' || w === 're'))) return;
+  const glued = [];
+  for (const w of toks) {
+    if (glued.length && (w === 's' || w === 't' || w === 're')) glued[glued.length - 1] += w;
+    else glued.push(w);
+  }
+  scanTokens(glued, AUTHOR_MAP, FIRST_AUTH, MAX_AUTH_N, onHit);
+}
+
+function exactHit(rawTitle, rawAuthor) {
+  const segs = rawTitle.replace(EXT_RE, '').split(SEG_RE).map((x) => tokenize(x, true).join(' ')).filter(Boolean);
+  for (const x of [...segs, tokenize(rawAuthor).join(' ')]) { const hit = EXACT_NAME_MAP.get(x); if (hit) return hit; }
+  // the app passes the book's title and its file name in one string: "Nexus Nexus.epub"
+  const main = (segs[0] || '').replace(/^(.+) \1$/, '$1');
+  return EXACT_TITLE_MAP.get(main) || EXACT_TITLE_MAP.get(main.replace(/^the /, ''));
 }
 
 /* ---------- Paper field + topic index & arXiv categories ---------- */
@@ -1118,7 +1191,7 @@ export function classifyKind({ title, author, folder, text, article, pages, epub
   const titleToks = tokenize(rawTitle, true);
   if (titleToks.length) {
     let authHit = false;
-    scanTokens(titleToks, AUTHOR_MAP, FIRST_AUTH, MAX_AUTH_N, () => { authHit = true; });
+    scanAuthors(titleToks, () => { authHit = true; });
     if (authHit) bookScore += 4.5;
   }
   if (author) {
@@ -1654,6 +1727,7 @@ export function classify({ title, author, folder, subjects, text, article, pages
   }
 
   // Author metadata evidence
+  let knownName = false;
   if (rawAuthor) {
     const authToks = tokenize(rawAuthor, false);
     if (authToks.length) {
@@ -1662,6 +1736,7 @@ export function classify({ title, author, folder, subjects, text, article, pages
         for (const [s, t, id] of hits) {
           if (seenA.has(id)) continue;
           seenA.add(id);
+          knownName = true;
           titleHits[s] += 10.5;
           if (t) addTopic(s, t, 8.0, true, true);
         }
@@ -1689,14 +1764,20 @@ export function classify({ title, author, folder, subjects, text, article, pages
       }
     });
     const seenA = new Set();
-    scanTokens(titleToks, AUTHOR_MAP, FIRST_AUTH, MAX_AUTH_N, (hits) => {
+    scanAuthors(titleToks, (hits) => {
       for (const [s, t, id] of hits) {
         if (seenA.has(id)) continue;
         seenA.add(id);
+        knownName = true;
         titleHits[s] += 10.0;
         if (t) addTopic(s, t, 8.5, true, true);
       }
     });
+    const exact = knownName ? undefined : exactHit(rawTitle, rawAuthor);
+    if (exact) {
+      titleHits[exact[0]] += exact[2];
+      if (exact[1]) addTopic(exact[0], exact[1], 8.0, true, true);
+    }
     if (histWordBoost > 0 && RE_HIST_OF.test(titleToks.join(' '))) {
       let otherMax = 0;
       for (let i = 0; i < numShelves; i++) if (i !== HIS && i !== RP && titleHits[i] > otherMax) otherMax = titleHits[i];
@@ -1907,6 +1988,46 @@ export async function lookupOnline(book, { id, author = '', text = '', lookupOn,
     const gotNewTopic = !book.topic && mapped.topic;
     if (gotNewShelf || gotNewTopic) {
       return { status: 'ok', shelf: book.shelf || mapped.shelf, topic: book.topic || mapped.topic };
+    }
+  }
+
+  // Fallback to Google Books public metadata (great global & Indian coverage for books missing from Open Library)
+  let gRes;
+  try {
+    const gbQ = qAuthor ? `intitle:${qTitle} inauthor:${qAuthor}` : `intitle:${qTitle}`;
+    const gbUrl = `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(gbQ)}&maxResults=3&printType=books`;
+    gRes = await doFetch('/_web?u=' + encodeURIComponent(gbUrl) + '&max=200000');
+  } catch {
+    return { status: 'offline' };
+  }
+  if (!gRes) return { status: 'offline' };
+  const gErr = gRes.headers?.get?.('X-Err') || '';
+  if (gErr === 'web' || gRes.status === 0 || gRes.status >= 500 || gRes.status === 429) {
+    return { status: 'offline' };
+  }
+  if (gRes.ok) {
+    const gData = await gRes.json().catch(() => null);
+    if (!gData) return { status: 'offline' };
+    const items = Array.isArray(gData.items) ? gData.items : [];
+    for (const it of items) {
+      const vi = it?.volumeInfo;
+      if (!vi?.title) continue;
+      const asDoc = { title: vi.title, author_name: Array.isArray(vi.authors) ? vi.authors : [] };
+      const scoreOk = matchScore({ title: wantTitle, author: wantAuthor }, { title: vi.title, author: asDoc.author_name }) > 0;
+      if (!scoreOk) continue;
+      const titleMatch = sigWords(vi.title).size > 0 && [...sigWords(vi.title)].filter((w) => sigWords(book.title).has(w)).length >= Math.min(2, sigWords(vi.title).size);
+      if (!docAgrees(asDoc, book.title, qAuthor, text) && !(!qAuthor && titleMatch)) continue;
+      const cats = Array.isArray(vi.categories) ? vi.categories : [];
+      let mapped = mapSubjects(cats, book.shelf || null);
+      if (!mapped.shelf && (cats.length || vi.description)) {
+        const cl = classify({ title: book.title, author: qAuthor || (asDoc.author_name[0] || ''), subjects: cats, text: String(vi.description || '').slice(0, 3000) });
+        if (cl.shelf) mapped = { shelf: cl.shelf, topic: cl.topic };
+      }
+      const gotNewShelf = !book.shelf && mapped.shelf;
+      const gotNewTopic = !book.topic && mapped.topic;
+      if (gotNewShelf || gotNewTopic) {
+        return { status: 'ok', shelf: book.shelf || mapped.shelf, topic: book.topic || mapped.topic };
+      }
     }
   }
 
