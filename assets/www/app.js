@@ -160,8 +160,9 @@ const covObs = typeof IntersectionObserver !== 'undefined' ? new IntersectionObs
 const CLOTH = [
   ['#243b53', '#f0f4f8'], ['#2d4a3e', '#eef5f0'], ['#5c2a2e', '#f9ecec'], ['#6b4f2a', '#faf3e6'], ['#334155', '#f1f5f9'],
   ['#4a3254', '#f6eef9'], ['#6e3b2e', '#fbf0ec'], ['#1f4e52', '#eaf5f5'], ['#3b3a36', '#f4f3ef'], ['#434f2c', '#f2f5eb'],
+  ['#4f2d3a', '#f9eff2'], ['#283e56', '#eef4fa'], ['#5a4228', '#faf3ea'], ['#2b4640', '#edf6f4'],
 ];
-function hashStr(s) { let x = 2166136261; for (let i = 0; i < s.length; i++) x = Math.imul(x ^ s.charCodeAt(i), 16777619); return x >>> 0; }
+function hashStr(s) { let x = 2166136261; for (let i = 0; i < s.length; i++) x = Math.imul(x ^ s.charCodeAt(i), 16777619); x ^= x >>> 16; x = Math.imul(x, 2246822507); x ^= x >>> 13; return x >>> 0; }
 function splitTitleAuthor(b) {
   const t = String(b?.title || 'Untitled').trim();
   if (b?.author) return [t, String(b.author).trim()];
@@ -175,6 +176,14 @@ function madeCoverEl(b) {
     h('div', { class: 'mt' }, title),
     author ? h('div', { class: 'ma' }, author) : null);
 }
+function spineStyle(b) {
+  const [title, author] = splitTitleAuthor(b);
+  const [, ink] = CLOTH[hashStr(title + '|' + author) % CLOTH.length];
+  const hPx = 184 + (hashStr((b?.title || '') + '|h') % 5) * 7;
+  const pg = Number(b?.pages) || 0;
+  const wPx = pg > 440 ? 62 : pg > 260 ? 56 : pg > 120 ? 52 : pg > 0 ? 48 : 50 + (hashStr((b?.title || '') + '|w') % 3) * 4;
+  return `--sp-h:${hPx}px;--sp-w:${wPx}px;--sp-ink:${ink}`;
+}
 async function loadCover(id, box) {
   const b = S.books.get(id);
   if (b?.cover?.mode === 'made') return;
@@ -185,12 +194,12 @@ async function loadCover(id, box) {
     box.replaceChildren(h('img', { src: u, alt: '', decoding: 'async' }), ...(prog ? [prog] : []));
   } else if (!u) covers.delete(id);
 }
-function cover(id, box, eager) {
+function cover(id, box, eager, spineOnly = false) {
   const b = S.books.get(id);
   const pct = b && (b.opened || b.pct || b.done) ? pctOf(b) : 0;
   const prog = pct > 0 ? h('span', { class: 'prog' }, h('i', { style: `width:${pct}%` })) : null;
   box.replaceChildren(madeCoverEl(b), ...(prog ? [prog] : []));
-  if (b?.cover?.mode === 'made') return;
+  if (spineOnly || b?.cover?.mode === 'made') return;
   if (eager || !covObs) loadCover(id, box); else { box.dataset.cid = id; covObs.observe(box); }
 }
 const covCtx = () => ({ S, R, h, sheet, closeSheet, toast, lookupOn: lookupSetting, covers, library, madeCoverEl, makeOwnCover: async (id, force) => { const f = await S.file(id).catch(() => null); if (!f) return; const pdf = await openPdf(f, true).catch(() => null); if (!pdf) return; try { await makeCover(id, pdf, force); } finally { pdf.destroy?.(); } } });
@@ -231,8 +240,8 @@ const day = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).p
 function reading() { // minutes today and days in a row, over all devices
   const sum = {}; for (const m of Object.values(Cloud.days())) for (const [k, n] of Object.entries(m)) sum[k] = (sum[k] || 0) + n; const d = new Date(); let row = 0; if (!sum[day(d)]) d.setDate(d.getDate() - 1); while (sum[day(d)]) { row++; d.setDate(d.getDate() - 1); } return { today: sum[day()] || 0, row };
 }
-const LV = { sort: 'opened', kind: '', shelf: '', topic: '', q: '', view: 'shelf' }; try { Object.assign(LV, JSON.parse(localStorage.getItem('ns-view') || '{}'), { q: '' }); } catch { /* defaults */ }
-const setLV = (k, v) => { if (k === 'kind' && LV.kind !== v) { LV.shelf = ''; LV.topic = ''; } if (k === 'shelf' && LV.shelf !== v) LV.topic = ''; LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, kind: LV.kind, shelf: LV.shelf, topic: LV.topic, view: LV.view })); library(true); };
+const LV = { sort: 'title', kind: '', shelf: '', topic: '', q: '', view: 'shelf', sortMe: 0 }; try { const saved = JSON.parse(localStorage.getItem('ns-view') || '{}'); Object.assign(LV, saved, { q: '' }); if (!saved.sortMe && LV.sort === 'opened') LV.sort = 'title'; } catch { /* defaults */ }
+const setLV = (k, v) => { if (k === 'kind' && LV.kind !== v) { LV.shelf = ''; LV.topic = ''; } if (k === 'shelf' && LV.shelf !== v) LV.topic = ''; if (k === 'sort') LV.sortMe = 1; LV[k] = v; mem('ns-view', JSON.stringify({ sort: LV.sort, sortMe: LV.sortMe, kind: LV.kind, shelf: LV.shelf, topic: LV.topic, view: LV.view })); library(true); };
 let feed = [], libSig = '', bookRev = 0, pendingOpen = null, snapLibT = 0, gridMore = null; // new files in your Drive folders, not opened yet
 const PAGE_TILES = 48;
 const gridObs = typeof IntersectionObserver !== 'undefined' ? new IntersectionObserver((es) => {
@@ -249,18 +258,18 @@ function saveLibSnap(first, qList, shelves, groups) {
       const top = [];
       for (const [n, l] of groups) {
         if (top.length >= 24) break;
-        const take = l.slice(0, 24 - top.length).map(([id, b]) => [id, b.title, pctOf(b), b.opened || b.pct ? pctOf(b) + '%' : 'New']);
+        const take = l.slice(0, 24 - top.length).map(([id, b]) => [id, b.title, pctOf(b), b.opened || b.pct ? pctOf(b) + '%' : 'New', b.author || '', b.pages || 0]);
         if (take.length) top.push([n, l.length, take]);
       }
       const f = first ? [first[0], first[1].title, pctOf(first[1]), first[1].pos?.p || 1, first[1].pages] : null;
       const u = qList.slice(0, 12).map((id) => [id, S.books.get(id)?.title || '']);
-      localStorage.setItem('ns-snap-lib', JSON.stringify({ v: 1, n: S.books.size, f, u, s: shelves.slice(0, 20), g: top }));
+      localStorage.setItem('ns-snap-lib', JSON.stringify({ v: 2, n: S.books.size, f, u, s: shelves.slice(0, 20), g: top }));
     } catch { /* ignore */ }
   }, 250);
 }
 function paintLibSnap() {
   let d; try { d = JSON.parse(localStorage.getItem('ns-snap-lib') || 'null'); } catch { return false; }
-  if (!d || d.v !== 1 || !d.n) return false;
+  if (!d || (d.v !== 1 && d.v !== 2) || !d.n) return false;
   $('#empty').hidden = true; $('#tools').hidden = false; $('#sort').value = LV.sort;
   if (d.f) {
     const [id, title, pct, p, pages] = d.f, cv = h('div', { class: 'cv' }, h('span', {}, title)), bar = h('i'); bar.style.width = pct + '%';
@@ -276,11 +285,13 @@ function paintLibSnap() {
     $('#shelves').hidden = false;
     $('#shelves').replaceChildren(...['', ...d.s].map((x) => h('button', { class: 'chip' + (LV.shelf === x ? ' on' : ''), onclick: () => setLV('shelf', x) }, x || 'All')));
   }
+  $('#grid').classList.toggle('shelf', LV.view === 'shelf');
   const nodes = [];
   for (const [n, cnt, items] of d.g || []) {
     if (n) nodes.push(h('h2', {}, n, h('small', {}, ` ${cnt}`)));
-    for (const [id, title, , note] of items) {
-      nodes.push(h('div', { class: 'bk' }, h('button', { class: 'open', onclick: () => openOrQueue(id) }, h('div', { class: 'cv' }, h('span', {}, title)), h('b', {}, title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + title, () => { if (S.books.has(id)) bookSheet(id); }))));
+    for (const [id, title, , note, author, pages] of items) {
+      const fake = { title, author: author || '', pages: pages || 0 };
+      nodes.push(h('div', { class: 'bk', style: LV.view === 'shelf' ? spineStyle(fake) : '' }, h('button', { class: 'open', onclick: () => openOrQueue(id) }, h('div', { class: 'cv' }, madeCoverEl(fake)), h('b', {}, title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + title, () => { if (S.books.has(id)) bookSheet(id); }))));
     }
   }
   $('#grid').replaceChildren(...nodes);
@@ -331,14 +342,15 @@ function library(force) {
   if (topics.length >= 2) $('#topics').replaceChildren(...['', ...topics].map((x) => h('button', { class: 'chip' + (LV.topic === x ? ' on' : ''), onclick: () => setLV('topic', x) }, x || 'All')));
   const q = LV.q.toLowerCase(), by = { opened: () => 0, title: (a, b) => a[1].title.localeCompare(b[1].title, undefined, { numeric: true }), added: (a, b) => b[1].added - a[1].added, left: (a, b) => (pctOf(a[1]) === 100) - (pctOf(b[1]) === 100) || pctOf(b[1]) - pctOf(a[1]) }[LV.sort] || (() => 0);
   const shown = byKind.filter(([, b]) => (!LV.shelf || catOf(b) === LV.shelf) && (!LV.topic || topicOf(b) === LV.topic) && (!q || `${b.title} ${b.shelf || ''} ${b.field || ''} ${b.topic || ''}`.toLowerCase().includes(q))).sort(by);
+  const isShelf = LV.view === 'shelf';
   const tileOf = ([id, b]) => {
-    const cv = h('div', { class: 'cv' }); cover(id, cv, false);
+    const cv = h('div', { class: 'cv' }); cover(id, cv, false, isShelf);
     const baseNote = saving.has(id) ? 'Saving…' : b.missing ? 'Not in Drive any more' : !b.drive?.sha ? 'Not downloaded yet' : unsaved(b) && !b.drive.off ? 'Waiting to save' : b.opened || b.pct ? pctOf(b) + '%' : 'New';
     const rt = rtMap[id];
     const note = rt?.v ? `${baseNote} · ★ ${Number(rt.v).toFixed(1)}` : baseNote;
-    return h('div', { class: 'bk', 'data-bid': id }, h('button', { class: 'open', onclick: () => openBook(id, null, false, cv) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
+    return h('div', { class: 'bk', 'data-bid': id, style: isShelf ? spineStyle(b) : '' }, h('button', { class: 'open', onclick: () => openBook(id, null, false, cv) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
   };
-  const groups = shelves.length && !LV.shelf && !q ? [...shelves, ''].map((x) => [x || 'Not sorted', shown.filter(([, b]) => catOf(b) === x)]).filter(([, l]) => l.length) : [['', shown]];
+  const groups = shelves.length && !LV.shelf && !q ? [...shelves, ''].map((x) => [x || 'General reading', shown.filter(([, b]) => catOf(b) === x)]).filter(([, l]) => l.length) : [['', shown]];
   const flat = [];
   for (const [n, l] of groups) { if (n) flat.push({ h: n, c: l.length }); for (const x of l) flat.push({ b: x }); }
   let at = 0; gridObs?.disconnect(); gridMore = null;
@@ -629,17 +641,41 @@ function browseSheet(o = {}) {
   }, (e) => { if (run === fRunN) st.textContent = File.why(e); }); load();
 }
 function fileSheet(at = null, q = '') {
-  const fs = folders().filter((f) => !File.isDrive(f.uri) || File.cloud.connected()), run = ++fRunN, st = h('p', { class: 'dim', role: 'status' }), out = h('div', fs.length ? { style: 'min-height:60vh' } : {}), all = [], wide = 'width:100%;margin-top:14px';
-  const box = h('input', { type: 'search', placeholder: 'Search your folders', value: q, 'aria-label': 'Search your folders', style: 'margin-top:14px', oninput: () => draw() });
-  const draw = () => { const t = box.value.trim().toLowerCase(), l = all.filter((f) => (f.name || '').toLowerCase().includes(t)).sort((x, y) => y.mod - x.mod); out.replaceChildren(...l.slice(0, 200).map((f) => h('button', { class: 'it', onclick: () => { closeSheet(); openFile(f); } }, h('span', { class: 'row' }, h('span', { class: 'grow' }, f.name), h('small', {}, f.size ? mb(f.size) : ''))))); if (fs.length && !l.length && !st.textContent) out.append(h('p', { class: 'dim' }, 'No books here.')); };
-  sheet('Open a book', h('button', { class: 'btn', style: wide, onclick: () => browseSheet() }, icon('drive'), File.cloud.connected() ? 'Google Drive' : 'Connect Google Drive'),
-    h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: async () => { const l = await File.pick(false).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); l.length === 1 ? openFile(l[0]) : importMany(l); } }, File.web ? 'This device' : 'This device or another app'),
-    h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: pickFolder }, 'A whole folder'),
-    File.web ? null : h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => linkSheet() }, 'An article or blog'),
-    File.web ? null : h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => More.feedSheet(more) }, 'Writers you follow'),
-    fs.length ? box : null, fs.length ? h('div', { class: 'wrap', style: 'margin-top:12px' }, h('button', { class: 'chip' + (at ? '' : ' on'), onclick: () => fileSheet() }, 'All'), ...fs.map((f) => h('button', { class: 'chip' + (at === f.uri ? ' on' : ''), onclick: () => fileSheet(f.uri) }, f.name))) : null, st, out,
-    h('div', { class: 'wrap', style: 'margin-top:14px' }, at ? h('button', { class: 'chip', onclick: async () => { await setFolders(folders().filter((f) => f.uri !== at)); feed = []; look(true); fileSheet(); } }, 'Stop showing this folder') : null));
-  (async () => { if (fs.length) st.textContent = 'Reading your folders…'; let bad = ''; for (const f of fs) { if (at && f.uri !== at) continue; try { all.push(...await File.list(f.uri)); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
+  const fs = folders().filter((f) => !File.isDrive(f.uri) || File.cloud.connected()), run = ++fRunN, st = h('p', { class: 'dim', role: 'status', style: 'margin:8px 0 4px;font-size:13.5px' }), out = h('div', {}), all = [];
+  const box = h('input', { type: 'search', placeholder: 'Filter files in your folders', value: q, 'aria-label': 'Search your folders', style: 'margin-top:10px', oninput: () => draw() });
+  const extOf = (name) => { const m = String(name || '').match(/\.([a-z0-9]{2,5})$/i); return m ? m[1].toUpperCase() : 'FILE'; };
+  const cleanName = (name) => String(name || '').replace(/\.(pdf|epub|docx?|txt|zip)$/i, '').replace(/[_]+/g, ' ').trim() || name;
+  const draw = () => {
+    const t = box.value.trim().toLowerCase(), l = all.filter((f) => (f.name || '').toLowerCase().includes(t)).sort((x, y) => y.mod - x.mod);
+    out.replaceChildren(...l.slice(0, 200).map((f) => h('button', { class: 'open-file', onclick: () => { closeSheet(); openFile(f); } },
+      h('span', { class: 'open-ext' }, extOf(f.name)),
+      h('span', { class: 'open-fname' }, cleanName(f.name)),
+      f.size ? h('span', { class: 'open-fsize' }, mb(f.size)) : null)));
+    if (fs.length && !l.length && !st.textContent) out.append(h('p', { class: 'dim', style: 'font-size:14px;margin:8px 0' }, t ? 'No matching files.' : 'No books in this folder yet.'));
+  };
+  const svgIc = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); s.append(p); return s; };
+  const card = (d, title, sub, onclick) => h('button', { class: 'open-card', onclick }, svgIc(d), h('b', {}, title), h('small', {}, sub));
+  const conn = File.cloud.connected();
+  sheet('Open a book',
+    h('button', { class: 'open-hero', onclick: () => browseSheet() },
+      icon('drive'),
+      h('span', {}, h('b', {}, conn ? 'Google Drive' : 'Connect Google Drive'), h('small', {}, conn ? 'Browse folders and sync across devices' : 'Sync books, highlights, and notes safely')),
+      h('span', { class: 'chev', 'aria-hidden': 'true' }, '›')),
+    h('div', { class: 'open-sec' }, 'From this device'),
+    h('div', { class: 'open-grid' },
+      card('M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6', File.web ? 'This device' : 'This device or another app', 'PDF, EPUB, Word, or ZIP', async () => { const l = await File.pick(false).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); l.length === 1 ? openFile(l[0]) : importMany(l); }),
+      card('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'A whole folder', 'Import every book inside', pickFolder)),
+    File.web ? null : h('div', { class: 'open-sec' }, 'From the web'),
+    File.web ? null : h('div', { class: 'open-grid' },
+      card('M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 1 0 7.07 7.07L13 19.07', 'An article or blog', 'Save any web link cleanly', () => linkSheet()),
+      card('M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16M5 19a1 1 0 1 0 0.01 0', 'Writers you follow', 'Blogs and newsletters', () => More.feedSheet(more))),
+    fs.length ? h('div', { class: 'open-fhead' }, h('div', { class: 'open-sec' }, 'Saved folders'), at ? h('button', { class: 'chip', style: 'min-height:44px;padding:0 12px;font-size:13px', onclick: async () => { await setFolders(folders().filter((f) => f.uri !== at)); feed = []; look(true); fileSheet(); } }, 'Stop showing this folder') : null) : null,
+    fs.length ? h('div', { class: 'wrap' }, h('button', { class: 'chip' + (at ? '' : ' on'), onclick: () => fileSheet() }, 'All'), ...fs.map((f) => h('button', { class: 'chip' + (at === f.uri ? ' on' : ''), onclick: () => fileSheet(f.uri) }, f.name))) : null,
+    fs.length ? box : null,
+    fs.length ? st : null,
+    fs.length ? out : null);
+  if (!fs.length) return;
+  (async () => { st.textContent = 'Reading your folders…'; let bad = ''; for (const f of fs) { if (at && f.uri !== at) continue; try { all.push(...await File.list(f.uri)); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
 }
 /* a whole folder or a zip: every book in it, folders inside folders too */
 const addFolder = async (uri, name) => { await setFolders([...folders().filter((f) => f.uri !== uri), { uri, name }]); toast('Looking through the folder…'); try { askMany(await File.list(uri), name); } catch (e) { sheet('Could not read this folder', h('p', {}, File.why(e))); } };
@@ -778,7 +814,7 @@ async function refresh(id, uri, quick) {
 async function slides(pdf) { if (pdf.epub) return false; const v = (await pdf.getPage(Math.min(2, pdf.numPages))).getViewport({ scale: 1 }); return v.width > v.height * 1.05; }
 // which shelf a new book goes on: by its title, its folder and its first pages; else the name of the folder it came from
 const PLAIN = /^(downloads?|documents?|books?|e-?books?|pdfs?|files?|new folder.*|my files|nightstand|folder|misc|others?|storage|primary|sdcard|telegram.*|whatsapp.*|\d*)$/i;
-const SORT_VER = 2;
+const SORT_VER = 3;
 async function sortBook(pdf, title, folder = '', art, opts = {}) {
   let text = '', author = '', subjects = [], twoCol = false;
   try {
@@ -1076,9 +1112,6 @@ function morphBook(fromEl, opening) { // cover leads open on its spine, then the
     show();
     for (const a of all) { a.onfinish = null; a.cancel(); }
     wrap.remove();
-    if (!opening && !aborted && fromEl.isConnected && !stillScreen()) {
-      fromEl.animate([{ transform: 'translateY(-3px) scale(1.015)' }, { transform: 'translateY(1px) scale(.995)', offset: .55 }, { transform: 'none' }], { duration: 220, easing: 'cubic-bezier(.22,1,.36,1)' });
-    }
   };
   activeMorph = done; all[0].onfinish = () => done(false);
 }
@@ -1127,9 +1160,7 @@ for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { R.still 
 function closeBook() {
   if (!R.id) return; stopMorph(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); mem('ns-open', ''); const was = R.id; if (!R.still) savePos(true); R.still = false; clearTimeout(pT); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   dropKept(); R.on = null; R.readySec?.clear(); cv.width = cv.height = 0;
-  hideDef(); R.id = R.pdf = R.x = R.sec = null; plainSync(); $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
-  const backCv = document.querySelector(`#grid [data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
-  if (backCv) morphBook(backCv, false);
+  hideDef(); R.id = R.pdf = R.x = R.sec = null; stopPlainAnim(); plainSync(); $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
   if (location.hash === '#reading') history.back();
   if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon(); if (phoneSync()) setTimeout(pushAll, 1500);
   if (newer.delete(was)) setTimeout(() => { const b = S.books.get(was); if (b && R.id !== was && !saving.has(was)) refresh(was, b.drive.uri, true).catch(() => { /* next time */ }); }, 400);
@@ -1239,10 +1270,13 @@ async function loadSec(k, at) {
   setTimeout(() => { prepSec(k + 1, run, id); if (!SMALL && k > 0) prepSec(k - 1, run, id); }, opening ? 350 : 0);
 }
 function measure() {
-  const W = book.clientWidth, H = book.clientHeight; if (!W) return; const two = W > 900 && W > H, m = P.m + (two ? 24 : Math.max(0, (W - 720) / 2));
-  flow.style.setProperty('--m', m + 'px'); flow.style.setProperty('--cw', (two ? (W - 4 * m) / 2 : W - 2 * m) + 'px'); root.style.setProperty('--ph', H + 'px');
+  const br = book.getBoundingClientRect(), W = br.width, H = br.height; if (!W) return;
+  dropReady();
+  const two = W > 900 && W > H, m = P.m + (two ? 24 : Math.max(0, (W - 720) / 2));
+  const cw = Math.max(120, Math.floor(two ? (W - 4 * m) / 2 : W - 2 * m) - 4);
+  flow.style.setProperty('--m', m + 'px'); flow.style.setProperty('--cw', cw + 'px'); root.style.setProperty('--ph', H + 'px');
   $('#end').style.left = 0; book.scrollLeft = 0; const last = flow.lastElementChild; let r = 0; if (last) for (const c of last.getClientRects()) r = Math.max(r, c.right);
-  R.W = W; R.pages = Math.max(1, Math.ceil((r - book.getBoundingClientRect().left - 2) / W)); $('#end').style.left = R.pages * W - 1 + 'px';
+  R.W = W; R.pages = Math.max(1, Math.ceil((r - br.left - 2) / W)); $('#end').style.left = Math.round(R.pages * W) - 1 + 'px';
 }
 const rectOf = (e) => e.getClientRects()[0] || e.getBoundingClientRect();
 function place() { // show the screen that holds R.pos
@@ -1316,7 +1350,7 @@ async function turn(d) {
   if (o.back) o.front = pageCopy(R.page, null); else if (o.two) o.rear = pageCopy(R.page, d > 0 ? 'left' : 'right');
   play(o);
 }
-const twoUp = () => book.clientWidth > 900 && book.clientWidth > book.clientHeight;
+const twoUp = () => { const br = book.getBoundingClientRect(); return br.width > 900 && br.width > br.height; };
 // Copies of the page on screen, made while it is being read, so that a turn starts at once
 let ready = null, readyT = 0; const sigOf = (two) => [R.id, R.k, R.page, R.W, book.clientHeight, two, P.paper, P.font, P.size, P.lh, P.m, P.just, plains.has(plainKey())].join(':');
 const pageCopy = (page, half) => { const w = Tmod.snapBook(book, flow, page, R.W, half), p = plains.get(plainKey(page)); if (p) { const c = drawPlain(document.createElement('div'), p); c.style.width = R.W + 'px'; c.style.left = half === 'right' ? -R.W / 2 + 'px' : 0; c.style.right = 'auto'; w.append(c); } return w; };
@@ -1381,15 +1415,27 @@ $('#pin').onclick = async () => { const p = Math.min(R.N, box('ns-pins')), back 
 /* top bar */
 /* the bulb: this page said again in simple words, in the place of the page; tapped again, the original is back */
 const plains = new Map(), plainWork = new Map(); // rewritten pages that are switched on; pages being rewritten
+let _scram, plainScramStop = null, plainResStop = null, plainScramKey = '';
+const getScram = () => (_scram ||= import('./scramble.js'));
+function stopPlainAnim() {
+  if (plainScramStop) { const f = plainScramStop; plainScramStop = null; f(false); }
+  if (plainResStop) { const f = plainResStop; plainResStop = null; f(); }
+  plainScramKey = '';
+  const sc = $('#plainScram'); if (sc && !sc.hidden) { sc.hidden = true; sc.replaceChildren(); }
+}
 const plainKey = (page = R.page) => R.mode === 'page' ? `${R.id}:o${R.pos?.p}` : R.sec ? `${R.id}:${R.k}:${edge(page)}:${edge(page + 1)}:${P.size}:${R.W}` : '';
 const plainAt = () => [innerWidth, innerHeight, P.size, P.font, P.lh, P.m, P.just, $('#view').clientHeight].join();
 const plainOn = () => plains.size > 0 && plains.has(plainKey());
 function plainSync(page) {
   const el = $('#plain'), k = R.id && R.x ? plainKey(page) : '', p = plains.get(k), b = $('#top .bulb'); b?.classList.toggle('lit', !!p); b?.classList.toggle('busy', plainWork.has(k)); b?.setAttribute('aria-pressed', !!p); $('#plainOff').hidden = !p;
-  if (!p) { if (!el.hidden) { el.hidden = true; el.replaceChildren(); el._k = ''; } return; } const kk = k + plainAt(); if (el._k === kk) return; el._k = kk; el.hidden = false; drawPlain(el, p); fitPlain(el, p);
+  if (plainScramKey && plainScramKey !== k) { if (plainScramStop) { const f = plainScramStop; plainScramStop = null; f(false); } plainScramKey = ''; const sc = $('#plainScram'); if (sc) { sc.hidden = true; sc.replaceChildren(); } }
+  if (!p) { if (plainResStop) { const f = plainResStop; plainResStop = null; f(); } if (!el.hidden) { el.hidden = true; el.replaceChildren(); el._k = ''; } return; }
+  const kk = k + plainAt(); if (el._k === kk) return;
+  if (plainResStop) { const f = plainResStop; plainResStop = null; f(); }
+  el._k = kk; el.hidden = false; drawPlain(el, p); fitPlain(el, p);
 }
 function drawPlain(el, p) {
-  el.className = 'plain flowc' + (flow.classList.contains('just') ? ' just' : '') + (p.tight && p.at === plainAt() ? ' tight' : ''); if (R.mode === 'book') { el.style.cssText = flow.style.cssText; } else { el.style.cssText = ''; const w = $('#view').clientWidth; el.style.setProperty('--cw', (twoUp() || (w > 900 && w > innerHeight) ? (w - 4 * P.m) / 2 : Math.max(200, w - 2 * P.m)) + 'px'); }
+  el.className = 'plain flowc' + (flow.classList.contains('just') ? ' just' : '') + (p.tight && p.at === plainAt() ? ' tight' : ''); if (R.mode === 'book') { el.style.cssText = flow.style.cssText; } else { el.style.cssText = ''; const vr = $('#view').getBoundingClientRect(), w = vr.width, two = twoUp() || (w > 900 && w > vr.height); el.style.setProperty('--cw', (two ? Math.max(160, Math.floor((w - 4 * P.m) / 2) - 4) : Math.max(200, Math.floor(w - 2 * P.m) - 4)) + 'px'); }
   if (p.fs && p.at === plainAt()) el.style.fontSize = p.fs; if (p.fig && p.at === plainAt()) el.style.setProperty('--fig', p.fig); el.replaceChildren(...p.blocks.map((b) => b.fig ? plainFig(b.fig) : b.rows ? plainTable(b, p.at === plainAt()) : h(b.head ? 'h' + b.head : b.li ? 'div' : 'p', { class: b.li ? 'li' : b.sm ? 'sm' : b.first ? 'first' : '' }, b.t))); return el;
 }
 function plainTable(b, same) { // the rows of the page as they stood, in their columns
@@ -1442,13 +1488,27 @@ async function plainBlocks() { // what stands on the screen, piece by piece; pic
   const o = [...by].sort(([a], [b]) => a.compareDocumentPosition(b) & 4 ? -1 : 1).map(([, v]) => v).filter((b) => b.fig || (b.t = b.t.replace(/\s+/g, ' ').trim())); return { blocks: o };
 }
 async function plainTap() {
-  const k = plainKey(); if (!R.x || !k) return; if (plains.delete(k)) { plainSync(); readySoon(); return; } if (plainWork.has(k)) return; plainWork.set(k, 1); plainSync();
-  const id = R.id, at = plainAt(), done = () => { plainWork.delete(k); if (R.id) plainSync(); }, AI = await import('./ai.js').catch(() => null); if (!AI || R.id !== id || plainKey() !== k) return done(); if (AI.hasConsent() !== true) return done(), sheet('This page in simple words', h('p', {}, 'The words of the page are sent to Google Gemini, which writes them again in simple words. You are asked this only once.'), h('button', { class: 'btn', style: 'width:100%', onclick: () => { AI.setConsent(true); closeSheet(); plainTap(); } }, 'Allow'));
+  const k = plainKey(); if (!R.x || !k) return; if (plains.delete(k)) { stopPlainAnim(); plainSync(); readySoon(); return; } if (plainWork.has(k)) return; plainWork.set(k, 1); plainSync();
+  const id = R.id, at = plainAt(), done = () => { plainWork.delete(k); if (plainScramKey === k) stopPlainAnim(); if (R.id) plainSync(); }, AI = await import('./ai.js').catch(() => null); if (!AI || R.id !== id || plainKey() !== k) return done(); if (AI.hasConsent() !== true) return done(), sheet('This page in simple words', h('p', {}, 'The words of the page are sent to Google Gemini, which writes them again in simple words. You are asked this only once.'), h('button', { class: 'btn', style: 'width:100%', onclick: () => { AI.setConsent(true); closeSheet(); plainTap(); } }, 'Allow'));
   clearSel(); const got = await plainBlocks().catch(() => null); if (!got || R.id !== id || plainKey() !== k) return done(); const { blocks } = got, words = blocks.filter((b) => !b.fig && !b.rows); if (words.reduce((n, b) => n + b.t.length, 0) < 60) return done(), toast('There are too few words on this page');
+  const SC = await getScram().catch(() => null);
+  let animateDone = false;
   try {
     const b = S.books.get(id), parts = [[]]; let n = 0; for (const w of words) { const s = (w.head ? '# ' : '') + w.t; for (let i = 0; i < s.length; i += 5400) { const c = s.slice(i, i + 5400); if (n + c.length > 5600) { parts.push([]); n = 0; } parts.at(-1).push(c); n += c.length + 2; } }
     const size = (t) => t.split(/\s+/).length, right = (t, from) => t.length >= from.length * .4 && size(t) >= size(from) * .6 && size(t) <= size(from) * 1.6 + 20; // never half a page, nor one so long that its letters get tiny
-    const said = (await Promise.all(parts.map(async (l) => { const text = l.join('\n\n'), old = await AI.getCached(S, 'rewrite', '', b?.title, text); if (old && right(old.text, text)) return old.text; const r = await AI.streamExplain({ mode: 'rewrite', text, title: b?.title, author: b?.author }); if (!r.whole || !right(r.text, text)) throw { code: 'busy' }; await AI.putCached(S, 'rewrite', '', b?.title, text, r.text, r.left); return r.text; }))).join('\n\n');
+    const cached = await Promise.all(parts.map(async (l) => { const text = l.join('\n\n'), old = await AI.getCached(S, 'rewrite', '', b?.title, text); return old && right(old.text, text) ? old.text : null; }));
+    if (R.id !== id || plainKey() !== k) return done();
+    if (SC && cached.some((x) => !x)) {
+      const sc = $('#plainScram');
+      if (sc) {
+        stopPlainAnim();
+        const tmp = { blocks };
+        sc.hidden = false; drawPlain(sc, tmp); fitPlain(sc, tmp);
+        plainScramKey = k;
+        plainScramStop = SC.startScrambleWait(sc);
+      }
+    }
+    const said = (await Promise.all(parts.map(async (l, idx) => { if (cached[idx]) return cached[idx]; const text = l.join('\n\n'); const r = await AI.streamExplain({ mode: 'rewrite', text, title: b?.title, author: b?.author }); if (!r.whole || !right(r.text, text)) throw { code: 'busy' }; await AI.putCached(S, 'rewrite', '', b?.title, text, r.text, r.left); return r.text; }))).join('\n\n');
     const lists = words.some((w) => w.li), l = said.replace(/\*\*/g, '').split(lists ? /\n\s*\n|\n(?=# |[-*•–] |\d+[.)] )/ : /\n\s*\n|\n(?=# )/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).map((t) => { const head = /^#+ /.test(t), li = lists && !head && /^([-*•–]|\d+[.)]) /.test(t); return { head: head ? 3 : 0, li, t: li ? t.replace(/^[-*–] /, '• ') : t.replace(/^#+ /, '') }; }); if (!l.length) throw { code: 'busy' };
     if (l.length === words.length) l.forEach((x, i) => { const w = words[i]; x.sm = w.sm && !x.head; if (w.li && !x.li && !x.head) { x.li = true; const m = w.t.match(/^([•·▪◦‣*–-]|\(?[\da-z]{1,2}[.)])\s/i); if (m) x.t = m[1] + ' ' + x.t; } }); // a list stays a list, a title keeps its size
     const big = words.filter((w) => w.head), now3 = l.filter((x) => x.head); if (big.length === now3.length) now3.forEach((x, i) => x.head = big[i].head); if (words[0].cont && !words[0].li && !l[0].head && !l[0].li) l[0].first = true;
@@ -1457,9 +1517,16 @@ async function plainTap() {
       const upTo = (share) => { while (at < l.length && (same ? at < share : (n + len(l[at]) / 2) / now <= share)) { n += len(l[at]); out.push(l[at++]); } }; let seen = 0;
       for (const x of blocks) if (x.fig || x.rows) { upTo(same ? seen : was / all); out.push(x.rows ? x : { fig: x.fig }); } else { was += len(x); seen++; } out.push(...l.slice(at)); }
     plains.set(k, { blocks: out }); if (plains.size > 60) plains.delete(plains.keys().next().value);
+    animateDone = R.id === id && plainKey() === k;
     if (R.id === id && at !== plainAt() && !plainOn()) toast('The page has a new shape now. Tap the bulb again.');
   } catch (e) { if (R.id === id) toast({ offline: 'There is no internet right now.', auth: 'Connect Google Drive first: it is also the key to Gemini.', limit: 'The free limit for today is used up. It works again tomorrow.' }[e?.code] || 'The page could not be rewritten just now. Tap the bulb again.'); }
-  plainWork.delete(k); if (R.id) { plainSync(); dropReady(); readySoon(); }
+  plainWork.delete(k);
+  if (plainScramKey === k) stopPlainAnim();
+  if (R.id) {
+    plainSync();
+    if (animateDone && SC && !$('#plain').hidden) plainResStop = SC.animateResolve($('#plain'), 260);
+    dropReady(); readySoon();
+  }
 }
 addEventListener('resize', () => { if (plainOn()) setTimeout(() => R.id && plainSync(), 150); });
 $('#plainOff').onclick = () => { if (plainOn()) plainTap(); };

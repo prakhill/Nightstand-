@@ -140,7 +140,7 @@ async function ensureSession(fresh, signal) {
 export function buildBody(p) {
   const mode = ['explain', 'simpler', 'hindi', 'ask', 'stats', 'rewrite', 'news', 'brief', 'xray'].includes(p.mode) ? p.mode : 'explain';
   const body = {
-    text: clip(p.text, 6000),
+    text: clip(p.text, mode === 'news' ? 9000 : 6000),
     before: clip(p.before, 3000),
     title: clip(p.title, 200),
     author: clip(p.author, 200),

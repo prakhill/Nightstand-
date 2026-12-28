@@ -127,6 +127,7 @@ const cases = [
   { name: 'Null: Tax invoice', input: { title: 'Tax Invoice 2026-04.pdf', folder: 'Downloads', text: 'Invoice total Rs 4,500' }, want: null },
   { name: 'Null: Payment receipt', input: { title: 'Payment_Receipt_8821.pdf', folder: '', text: 'Received with thanks' }, want: null },
   { name: 'Null: Single word repeated 200 times', input: { title: 'Test.txt', folder: '', text: Array(200).fill('valuation').join(' ') }, want: null },
+  { name: 'Null: Frozen Assets title only does not hijack to Children', input: { title: 'Frozen Assets', folder: '', text: '' }, want: null },
   { name: 'Null: Long 12k neutral text with one stray finance mention', input: { title: 'Trip_Diary.txt', folder: 'Downloads', text: ('We drove past the pine forests, stopped for hot tea by the roadside stall, packed our jackets, and watched clouds drift over the valley. ').repeat(85) + 'Later someone mentioned mutual fund paperwork at home.' }, want: null }
 ];
 
@@ -323,13 +324,35 @@ const REAL_TITLES = [
   // Comics
   ['Persepolis: The Story of a Childhood - Graphic Novel.epub', 'Comics', 'Graphic novels'],
   ['Naruto Vol 1 - Shonen Manga.pdf', 'Comics', 'Manga'],
+  ['Pokémon Adventures Vol 1 - Pikachu.pdf', 'Comics', 'Manga'],
+  ['Official Pokédex Deluxe Essential Handbook.pdf', 'Comics', 'Manga'],
+  ['Demon Slayer Vol 1.epub', 'Comics', 'Manga'],
+  ['Chacha Chaudhary and Sabu.pdf', 'Comics', 'Graphic novels'],
   ['Batman: Year One - DC Comics.pdf', 'Comics', 'Superheroes'],
 
   // Children
   ['Matilda - Roald Dahl.epub', 'Children', 'Middle grade'],
   ['Harry Potter and the Philosophers Stone - J. K. Rowling.epub', 'Children', 'Middle grade'],
+  ['The Famous Five on a Treasure Island - Enid Blyton.epub', 'Children', 'Middle grade'],
+  ['Grandma Bag of Stories - Sudha Murty.epub', 'Children', 'Middle grade'],
   ['Goodnight Moon - Picture Book.epub', 'Children', 'Picture books'],
+  ['Kids Coloring Book Ages 4 to 8.pdf', 'Children', 'Picture books'],
   ['Panchatantra Fables and Folk Tales.epub', 'Children', 'Fairy tales'],
+
+  // Games and hobbies
+  ['Minecraft Official Beginners Handbook.pdf', 'Games and hobbies', 'Video games'],
+  ['500 Challenging Sudoku Puzzles.pdf', 'Games and hobbies', 'Board games and puzzles'],
+  ['Guinness World Records 2026.pdf', 'Games and hobbies', 'Hobbies and trivia'],
+
+  // Regression: format/ambiguous words must never hijack serious books
+  ['Encyclopedia of Chart Patterns - Technical Analysis.pdf', 'Finance', 'Options and trading'],
+  ['The Encyclopedia of Trading Strategies.pdf', 'Finance', null],
+  ['The Almanac of Finance.pdf', 'Finance', null],
+  ['Encyclopedia of Philosophy.pdf', 'Philosophy', null],
+  ['Encyclopedia of Medicine.pdf', 'Medicine', null],
+  ['Encyclopedia of Mathematics.pdf', 'Maths', null],
+  ['Hollywood Economics.pdf', 'Economics', null],
+  ['Liars Poker - Wall Street Bond Trading.epub', 'Finance', null],
 
   // Art and design
   ['The Story of Art - E. H. Gombrich.pdf', 'Art and design', 'Art history'],

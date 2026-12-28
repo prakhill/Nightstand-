@@ -3,13 +3,13 @@ import { score as matchScore } from './match.js';
 // Offline kind (book | paper | article | document), shelf/field/type & topic classifier
 // with optional idle Open Library subject fallback (lazy-loaded, never at launch).
 
-export const RULE_VERSION = 2;
+export const RULE_VERSION = 3;
 
 export const SHELVES = [
   'Finance', 'Economics', 'Business', 'Philosophy', 'Psychology', 'Self-help',
   'Science', 'Medicine', 'Health and fitness', 'Technology', 'Programming and AI',
   'Engineering', 'Maths', 'History', 'Biography', 'Politics', 'Law', 'Religion',
-  'Fiction', 'Poetry', 'Comics', 'Children', 'Art and design', 'Music', 'Travel',
+  'Fiction', 'Poetry', 'Comics', 'Children', 'Games and hobbies', 'Art and design', 'Music', 'Travel',
   'Cooking', 'Nature', 'Sports', 'Parenting and relationships', 'Education and exams',
   'Language and writing', 'Research papers'
 ];
@@ -39,6 +39,7 @@ export const TOPICS = {
   'Poetry': ['Classic poetry', 'Modern poetry', 'Indian poetry', 'Anthologies'],
   'Comics': ['Manga', 'Graphic novels', 'Superheroes'],
   'Children': ['Picture books', 'Middle grade', 'Young adult', 'Fairy tales'],
+  'Games and hobbies': ['Video games', 'Board games and puzzles', 'Hobbies and trivia'],
   'Art and design': ['Design and UX', 'Architecture', 'Art history', 'Photography', 'Drawing and painting'],
   'Music': ['Music theory', 'History and biography', 'Instruments', 'Classical'],
   'Travel': ['Travelogues', 'Guides', 'Adventure'],
@@ -188,8 +189,9 @@ addF('Fiction', 'Romance', ['romance']);
 addF('Fiction', 'Classics', ['classics']);
 addF('Poetry', '', ['poetry', 'poems', 'verse']);
 addF('Comics', '', ['comics', 'comic', 'graphic novels', 'graphic novel']);
-addF('Comics', 'Manga', ['manga']);
-addF('Children', '', ['children', 'childrens', 'kids', 'young adult', 'ya', 'picture books']);
+addF('Comics', 'Manga', ['manga', 'anime', 'manhwa', 'pokemon']);
+addF('Children', '', ['children', 'childrens', 'kids', 'young adult', 'ya', 'picture books', 'bedtime']);
+addF('Games and hobbies', '', ['games', 'gaming', 'video games', 'puzzles', 'hobbies', 'dnd', 'rpg', 'minecraft', 'board games']);
 addF('Art and design', '', ['art', 'arts', 'design', 'art and design', 'architecture', 'photography', 'ux', 'ui']);
 addF('Music', '', ['music', 'musical', 'sheet music', 'guitar', 'piano']);
 addF('Travel', '', ['travel', 'travelogue', 'travelogues', 'guidebooks', 'guides']);
@@ -304,17 +306,22 @@ const LEX = [
     'lines|song|songs|sing|beauty|sorrow|love|night|dawn'
   ],
   ['Comics',
-    'comics|comic book|comic strip|graphic novel|graphic novels|manga|manhwa|manhua|anime|shonen|seinen|shojo|isekai|tankobon|superhero|superheroes|marvel comics|dc comics|batman|spider man|x men|avengers|watchmen|sandman|maus|persepolis|tintin|asterix|calvin and hobbes|peanuts|garfield|amar chitra katha|tinkle',
-    'comic|cartoon|cartoons|cartoonist|illustrator|panels|speech bubble|issue|volume|omnibus|webtoon|cosplay|villain|sidekick|cape|costume',
+    'comics|comic book|comic strip|graphic novel|graphic novels|manga|manhwa|manhua|anime|shonen|seinen|shojo|isekai|tankobon|superhero|superheroes|marvel comics|dc comics|batman|spider man|spiderman|x men|avengers|superman|iron man|mighty thor|thor comics|incredible hulk|wolverine|deadpool|watchmen|sandman|maus|persepolis|tintin|asterix|calvin and hobbes|peanuts|garfield|archie|amar chitra katha|tinkle|chacha chaudhary|suppandi|pokemon|pikachu|pokedex|charizard|ash ketchum|digimon|yu gi oh|naruto|one piece manga|dragon ball|goku|attack on titan|demon slayer|jujutsu kaisen|bleach manga|death note|berserk|chainsaw man|my hero academia|fullmetal alchemist|hunter x hunter|spy x family|doraemon|shinchan|chhota bheem',
+    'comic|cartoon|cartoons|cartoonist|illustrator|panels|speech bubble|issue|volume|omnibus|webtoon|cosplay|villain|sidekick|cape|costume|trainer|pokeball|evolution|gym leader|kanto|johto|charizard|eevee|bulbasaur|squirtle|mewtwo',
     'hero|heroes|art|drawn|drawings|ink'
   ],
   ['Children',
-    'childrens book|children book|picture book|picture books|bedtime story|bedtime stories|fairy tale|fairy tales|folktale|folktales|fable|fables|nursery rhyme|nursery rhymes|young adult|middle grade|chapter book|board book|panchatantra|jataka tales|aesops fables|grimms fairy|hans christian andersen|alice in wonderland|alices adventures in wonderland|charlottes web|the little prince|winnie the pooh|peter pan|matilda|charlie and the chocolate factory|harry potter|percy jackson|chronicles of narnia|narnia|diary of a wimpy kid|cat in the hat|goodnight moon|very hungry caterpillar|where the wild things are|anne of green gables|secret garden|wind in the willows|treasure island|jungle book|malgudi schooldays',
-    'kids|children|child|storybook|bedtime|princess|prince|giant|ogre|fairy|fairies|magic|magical|talking animal|bunny|teddy|playground|treehouse|adventure|wonderland|narnia|hogwarts',
+    'childrens book|children book|picture book|picture books|bedtime story|bedtime stories|fairy tale|fairy tales|folktale|folktales|fable|fables|nursery rhyme|nursery rhymes|young adult|middle grade|chapter book|board book|coloring book|colouring book|activity book|kids book|books for kids|stories for kids|stories for children|panchatantra|jataka tales|akbar birbal|tenali rama|aesops fables|grimms fairy|hans christian andersen|alice in wonderland|alices adventures in wonderland|charlottes web|the little prince|winnie the pooh|peter pan|matilda|charlie and the chocolate factory|harry potter|percy jackson|chronicles of narnia|narnia|diary of a wimpy kid|cat in the hat|dr seuss|goodnight moon|very hungry caterpillar|where the wild things are|anne of green gables|secret garden|wind in the willows|treasure island|jungle book|malgudi schooldays|goosebumps|magic tree house|geronimo stilton|famous five|secret seven|nancy drew|hardy boys|enid blyton|roald dahl|ruskin bond|sudha murty|beatrix potter|peppa pig|paw patrol|disney princess|disney storybook|pixar storybook|frozen storybook|elsa and anna',
+    'kids|children|child|storybook|bedtime|princess|prince|giant|ogre|fairy|fairies|magic|magical|talking animal|bunny|teddy|playground|treehouse|adventure|wonderland|narnia|hogwarts|toddler|preschool|kindergarten|ages 4|ages 5|ages 6|ages 7|ages 8|young readers|illustrated story',
     'little|young|boy|girl|school|friends|play|fun|animal|animals'
   ],
+  ['Games and hobbies',
+    'video game|video games|gaming|game guide|game strategy guide|game walkthrough|minecraft|roblox|zelda|legend of zelda|super mario|nintendo|playstation|xbox|esports|dungeons and dragons|dungeons & dragons|tabletop rpg|warhammer|magic the gathering|board game|board games|card game|poker strategy|texas holdem|contract bridge|sudoku|crossword|puzzle book|riddle book|brain teaser book|origami|knitting|crochet|woodworking|diy projects|magic tricks|lego|model making|collectibles|stamp collecting|coin collecting|trivia book|quiz book|guinness world records|fun facts',
+    'gamer|gamers|gameplay|console|joystick|controller|dungeon|dice|quests|crafting|puzzle|puzzles|riddle|hobby|hobbies|collector|fandom|cheats|levels|bosses',
+    'play|playing|fun|guide|rules|tricks|facts'
+  ],
   ['Art and design',
-    'art and design|art history|fine art|modern art|contemporary art|abstract art|impressionism|surrealism|cubism|baroque|renaissance art|graphic design|industrial design|product design|user experience|ux design|ui design|interaction design|typography|typeface|color theory|colour theory|composition|perspective drawing|oil painting|watercolor|watercolour|acrylic painting|sketching|figure drawing|sculpture|ceramics|pottery|printmaking|calligraphy|architecture|architectural|urban design|interior design|landscape architecture|photography|photographic|shutter speed|aperture|iso|darkroom|portrait photography|street photography|fashion design|bauhaus|minimalist design|design systems|design of everyday things|ways of seeing',
+    'art and design|art history|fine art|modern art|contemporary art|abstract art|impressionism|surrealism|cubism|baroque|renaissance art|graphic design|industrial design|product design|user experience|ux design|ui design|interaction design|typography|typeface|color theory|colour theory|composition|perspective drawing|oil painting|watercolor|watercolour|acrylic painting|sketching|figure drawing|sculpture|ceramics|pottery|printmaking|calligraphy|architecture|architectural|urban design|interior design|landscape architecture|photography|photographic|shutter speed|aperture|iso|darkroom|portrait photography|street photography|fashion design|bauhaus|minimalist design|design systems|design of everyday things|ways of seeing|cinema|filmmaking|film history|cinematography|film director|screenplay|bollywood cinema|hollywood cinema|animation studio|studio ghibli',
     'art|arts|artist|artists|artwork|design|designer|designers|aesthetic|aesthetics|gallery|museum|exhibition|painting|painter|canvas|brush|pigment|palette|sketch|drawing|illustration|print|poster|layout|grid|font|fonts|logo|branding|architect|building|facade|spatial|photograph|photographer|camera|lens|exposure|lighting|studio|craft|visual',
     'color|colour|shape|form|line|texture|light|shadow|style|creative|creativity'
   ],
@@ -334,7 +341,7 @@ const LEX = [
     'eat|eating|dinner|lunch|breakfast|serve|serving|fresh|hot|warm|pan|pot|bowl'
   ],
   ['Nature',
-    'nature|natural history|wildlife|ecology|ecosystem|ecosystems|biodiversity|conservation|climate change|global warming|rewilding|deforestation|endangered species|national park|rainforest|wetlands|coral reef|marine life|oceanography|botany|botanical|horticulture|gardening|permaculture|forestry|trees|mycology|fungi|mushrooms|ornithology|birdwatching|birding|entomology|insects|zoology|mammals|reptiles|amphibians|wildflowers|field guide|hidden life of trees|silent spring|walden|sand county almanac|braiding sweetgrass|overstory|entangled life',
+    'nature|natural history|wildlife|ecology|ecosystem|ecosystems|biodiversity|conservation|climate change|global warming|rewilding|deforestation|endangered species|national park|rainforest|wetlands|coral reef|marine life|oceanography|botany|botanical|horticulture|gardening|houseplants|permaculture|forestry|trees|mycology|fungi|mushrooms|ornithology|birdwatching|birding|entomology|insects|zoology|mammals|reptiles|amphibians|wildflowers|field guide|dog training|puppy training|pet care|cat behavior|aquarium|veterinary|hidden life of trees|silent spring|walden|sand county almanac|braiding sweetgrass|overstory|entangled life',
     'naturalist|ecologist|botanist|zoologist|environment|environmental|habitat|flora|fauna|forest|forests|woods|woodland|jungle|savanna|tundra|meadow|prairie|wilderness|mountain|mountains|glacier|river|watershed|ocean|seas|coast|reef|bird|birds|whale|whales|wolf|wolves|tiger|tigers|elephant|elephants|bees|pollinator|soil|compost|seeds|plant|plants|tree|leaves|roots|seasons|migration|predator|prey|symbiosis',
     'wild|earth|land|water|sky|sun|rain|wind|green|animal|animals|life'
   ],
@@ -504,14 +511,18 @@ const TOPIC_LEX = [
   ['Poetry', 'Indian poetry', 3, 'gitanjali|ghazal|ghazals|kabir|mirza ghalib|tagore|faiz|gulzar'],
   ['Poetry', 'Anthologies', 2, 'anthology|collected poems|selected poems|complete poems|book of poems'],
 
-  ['Comics', 'Manga', 3, 'manga|manhwa|manhua|shonen|seinen|shojo|isekai|tankobon|anime|naruto|one piece|berserk|death note|attack on titan|akira'],
-  ['Comics', 'Graphic novels', 3, 'graphic novel|graphic novels|persepolis|sandman|fun home|blankets|tintin|asterix|calvin and hobbes'],
-  ['Comics', 'Superheroes', 3, 'superhero|superheroes|marvel comics|dc comics|batman|spider man|x men|avengers|superman|justice league'],
+  ['Comics', 'Manga', 3, 'manga|manhwa|manhua|shonen|seinen|shojo|isekai|tankobon|anime|naruto|one piece manga|berserk|death note|attack on titan|akira|pokemon|pikachu|pokedex|dragon ball|demon slayer|jujutsu kaisen|bleach manga|doraemon|shinchan|digimon'],
+  ['Comics', 'Graphic novels', 3, 'graphic novel|graphic novels|persepolis|sandman|fun home|blankets|tintin|asterix|calvin and hobbes|amar chitra katha|tinkle|chacha chaudhary|archie|peanuts|garfield'],
+  ['Comics', 'Superheroes', 3, 'superhero|superheroes|marvel comics|dc comics|batman|spider man|spiderman|x men|avengers|superman|justice league|iron man|wolverine|deadpool'],
 
-  ['Children', 'Picture books', 3, 'picture book|picture books|board book|bedtime story|bedtime stories|goodnight moon|very hungry caterpillar|where the wild things are|cat in the hat'],
-  ['Children', 'Middle grade', 3, 'middle grade|chapter book|matilda|charlie and the chocolate factory|diary of a wimpy kid|percy jackson|harry potter|narnia|anne of green gables|secret garden|wind in the willows|treasure island|jungle book'],
+  ['Children', 'Picture books', 3, 'picture book|picture books|board book|bedtime story|bedtime stories|goodnight moon|very hungry caterpillar|where the wild things are|cat in the hat|dr seuss|coloring book|colouring book|activity book|nursery rhyme|peppa pig|paw patrol'],
+  ['Children', 'Middle grade', 3, 'middle grade|chapter book|matilda|charlie and the chocolate factory|diary of a wimpy kid|percy jackson|harry potter|narnia|anne of green gables|secret garden|wind in the willows|treasure island|jungle book|goosebumps|geronimo stilton|famous five|secret seven|enid blyton|roald dahl|sudha murty|kids book|books for kids'],
   ['Children', 'Young adult', 3, 'young adult|hunger games|divergent|fault in our stars|maze runner|twilight|perks of being a wallflower'],
-  ['Children', 'Fairy tales', 3, 'fairy tale|fairy tales|folktale|folktales|fable|fables|panchatantra|jataka tales|aesops fables|grimms|andersen|alice in wonderland|alices adventures in wonderland|peter pan|winnie the pooh'],
+  ['Children', 'Fairy tales', 3, 'fairy tale|fairy tales|folktale|folktales|fable|fables|panchatantra|jataka tales|akbar birbal|tenali rama|aesops fables|grimms|andersen|alice in wonderland|alices adventures in wonderland|peter pan|winnie the pooh'],
+
+  ['Games and hobbies', 'Video games', 3, 'video game|video games|gaming|game guide|game strategy guide|game walkthrough|minecraft|roblox|zelda|super mario|nintendo|playstation|xbox|esports'],
+  ['Games and hobbies', 'Board games and puzzles', 3, 'dungeons and dragons|tabletop rpg|warhammer|board game|board games|card game|poker strategy|texas holdem|contract bridge|sudoku|crossword|puzzle book|riddle book|brain teaser book'],
+  ['Games and hobbies', 'Hobbies and trivia', 3, 'origami|knitting|crochet|woodworking|diy projects|magic tricks|lego|trivia book|quiz book|guinness world records|fun facts|collectibles'],
 
   ['Art and design', 'Design and UX', 3, 'graphic design|industrial design|product design|user experience|ux design|ui design|interaction design|typography|typeface|design systems|dont make me think|bauhaus|logo|layout'],
   ['Art and design', 'Architecture', 3, 'architecture|architectural|architect|urban design|interior design|landscape architecture|building|facade|spatial'],
@@ -1427,6 +1438,7 @@ const SUBJECT_RULES = [
   [/\b(?:picture books|stories in rhyme|bedtime)\b/, 'Children', 'Picture books'],
   [/\b(?:fairy tales|fables|folktales)\b/, 'Children', 'Fairy tales'],
   [/\b(?:young adult fiction|young adult|juvenile fiction -- young adult)\b/, 'Children', 'Young adult'],
+  [/\b(?:video games|computer games|gaming|minecraft|board games|puzzles|crosswords|hobbies|crafts)\b/, 'Games and hobbies', null],
   [/\b(?:children's|childrens|juvenile fiction|juvenile literature|middle grade)\b/, 'Children', 'Middle grade'],
 
   [/\b(?:science fiction|sci-fi|dystopias|cyberpunk|space opera)\b/, 'Fiction', 'Sci-fi'],
@@ -1768,7 +1780,7 @@ export function classify({ title, author, folder, subjects, text, article, pages
   if (best < 0 || bestScore < 5.5) return { kind, shelf: null, field: null, topic: null };
   if (titleHits[best] === 0 && fInfo.exact !== best && textDistinct[best] < 2) return { kind, shelf: null, field: null, topic: null };
   if (secondScore > 0 && (bestScore < secondScore * 1.3 || bestScore - secondScore < 1.8)) {
-    if (!(best === BIO && titleHits[BIO] >= 7.0)) return { kind, shelf: null, field: null, topic: null };
+    if (!(titleHits[best] >= 7.0 && bestScore >= secondScore * 1.15)) return { kind, shelf: null, field: null, topic: null };
   }
   return { kind, shelf: SHELVES[best], field: null, topic: pickTopic(best, topicScores, topicDistinct, topicStrong) };
 }

@@ -1269,13 +1269,19 @@ look: async () => {
     await p.goto(HOME); await p.waitForFunction(() => window.__ns?.S.booted);
     await p.evaluate(async () => {
       const { S } = window.__ns;
-      for (let i = 0; i < 6; i++) S.save('books', 'sz-' + i, { title: 'Sample Book ' + i, author: 'Author ' + i, shelf: i < 3 ? 'Finance' : 'Philosophy', size: 10000, pages: 100, added: Date.now(), pct: i === 0 ? 0.4 : 0, opened: i === 0 ? Date.now() : 0, drive: { off: 'text' } });
+      for (let i = 0; i < 6; i++) S.save('books', 'sz-' + i, { title: 'Sample Book ' + i, author: 'Author ' + i, shelf: i < 3 ? 'Finance' : i < 5 ? 'Philosophy' : '', size: 10000, pages: 90 + i * 95, added: Date.now(), pct: i === 0 ? 0.4 : 0, opened: i === 0 ? Date.now() : 0, drive: { off: 'text' } });
       window.__ns.covCtx().library(true);
     });
     await p.click('#viewTog button[data-v="shelf"]');
     await p.waitForTimeout(150);
     const over = await p.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
     const smallTap = await p.evaluate(() => [...document.querySelectorAll('#viewTog button, #grid.shelf .bk .open, #grid.shelf .bk .ic')].some((x) => x.getBoundingClientRect().height < 43));
+    const shelfMeta = await p.evaluate(() => {
+      const grid = document.querySelector('#grid');
+      const heads = [...grid.querySelectorAll('h2')].map((x) => x.innerText);
+      const spines = [...grid.querySelectorAll('.bk .open')].map((x) => { const r = x.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+      return { heads, spines, progH: document.querySelector('#grid.shelf .cv .prog')?.getBoundingClientRect().height || 0 };
+    });
     if (tag === 'tab-land' || tag === 'poco-port') {
       if (tag === 'tab-land') await p.evaluate(() => document.querySelector('#grid').scrollIntoView());
       await shot(p, `look-shelf-${tag}-day`);
@@ -1283,6 +1289,57 @@ look: async () => {
       await p.waitForTimeout(100);
       await shot(p, `look-shelf-${tag}-night`);
       await p.evaluate(() => { document.documentElement.dataset.paper = 'paper'; });
+    }
+    if (tag === 'poco-port') {
+      check('hardcover spines stand upright, progress bar is crisp, and never shows Not sorted',
+        shelfMeta.spines.every((s) => s.h >= 180 && s.w >= 46 && s.w <= 66) && shelfMeta.progH <= 5 && !shelfMeta.heads.some((x) => /Not sorted/i.test(x)) && shelfMeta.heads.some((x) => /General reading/i.test(x)),
+        JSON.stringify(shelfMeta));
+      await p.click('#add');
+      await p.waitForSelector('#sheet .open-hero');
+      await p.waitForTimeout(450);
+      const openInfo = await p.evaluate(() => ({
+        hero: !!document.querySelector('#sheet .open-hero'),
+        cards: document.querySelectorAll('#sheet .open-card').length,
+        over: document.documentElement.scrollWidth > document.documentElement.clientWidth + 1,
+        small: [...document.querySelectorAll('#sheet .open-hero, #sheet .open-card')].some((x) => x.getBoundingClientRect().height < 44),
+      }));
+      await shot(p, 'look-files-poco-port');
+      check('Open a book sheet uses clean grouped cards without overflow', openInfo.hero && openInfo.cards >= 2 && !openInfo.over && !openInfo.small, JSON.stringify(openInfo));
+      await p.evaluate(() => __back());
+    }
+    if (tag === 'tab-land') {
+      // Exact Galaxy Tab A9 fractional CSS width (1006.57px) must keep 2-page spread live & across page turns
+      const fracTwo = await p.evaluate(async () => {
+        const { S, openBook, turn } = window.__ns;
+        const para = (i) => `Section ${i}. The central bank sets short-term interest rates to balance growth and inflation across the economy. When liquidity tightens, bond yields adjust immediately.\n\n`;
+        const body = Array.from({ length: 48 }, (_, i) => para(i + 1)).join('');
+        await S.putFile('frac-tab', new Blob([body], { type: 'text/plain' }));
+        S.save('books', 'frac-tab', { title: 'Fractional Spread Test', shelf: 'Finance', size: body.length, pages: 1, added: Date.now(), drive: { off: 'text' } });
+        document.documentElement.style.setProperty('--sl', '0.43px');
+        await openBook('frac-tab');
+        await new Promise((r) => setTimeout(r, 450));
+        const colCount = () => {
+          const b = document.querySelector('#book').getBoundingClientRect(), mid = b.left + b.width / 2;
+          let left = 0, right = 0;
+          for (const el of document.querySelectorAll('#flow p')) {
+            for (const q of el.getClientRects()) {
+              if (q.right <= b.left + 1 || q.left >= b.right - 1) continue;
+              if (q.left < mid - 10) left++;
+              if (q.left > mid + 10) right++;
+            }
+          }
+          return { left, right };
+        };
+        const before = colCount();
+        await turn(1);
+        await new Promise((r) => setTimeout(r, 650));
+        const after = colCount();
+        document.documentElement.style.setProperty('--sl', '0px');
+        return { before, after };
+      });
+      check('tablet landscape at fractional DPR width stays cleanly in 2-page spread across page turns',
+        fracTwo.before.left > 0 && fracTwo.before.right > 0 && fracTwo.after.left > 0 && fracTwo.after.right > 0,
+        JSON.stringify(fracTwo));
     }
     check(`look shelf ${tag}: no horizontal overflow and tap targets >= 44px`, !over && !smallTap, `over=${over} smallTap=${smallTap}`);
     await c.close();
@@ -2413,7 +2470,7 @@ async news() {
   await a.locator('#news .nw-actions button', { hasText: 'Simplify to the core' }).click();
   await btn(a, 'Allow').click();
   await a.waitForSelector('#news .nw-bulb-box li');
-  await a.waitForTimeout(150);
+  await a.waitForTimeout(480);
   const bulbText = await a.locator('#news .nw-bulb-box').innerText();
   const bulbReq = aiSent.find((x) => x.mode === 'news');
   check('bulb sends mode=news with headline, source and full article', !!bulbReq && bulbReq.title.includes('RBI') && bulbReq.text.includes('Monetary Policy Committee'), JSON.stringify(bulbReq));
@@ -2426,6 +2483,33 @@ async news() {
   check('toggling bulb off and back on reuses cached breakdown', aiSent.length === aiCountAfterBulb);
   // Switch back to original story for selection test
   await a.locator('#news .nw-actions button', { hasText: 'Show original story' }).click();
+
+  // 5b. Slow article load + immediate Bulb tap waits for full article (never sends only 1-line RSS summary)
+  const slowUrl = 'https://www.livemint.com/markets/sebi-fo-rules';
+  PAGES.set(slowUrl, {
+    body: `<!doctype html><html><body><article><p>The Securities and Exchange Board of India introduced stricter margin and position limits for index options derivatives across NSE and BSE to protect retail participants from expiry-day volatility spikes.</p><p>Brokers and institutional market makers noted that intraday monitoring of delta-equivalent open interest will reduce sudden gamma squeezes while keeping liquidity healthy in benchmark contracts.</p></article></body></html>`,
+  });
+  await a.route('**/_web?*', async (route) => {
+    if (route.request().url().includes('sebi-fo-rules')) await new Promise((r) => setTimeout(r, 700));
+    await route.continue();
+  });
+  await a.evaluate(() => __back()); // back to news home
+  await a.waitForSelector('#news .nw-card');
+  const aiCountBeforeSlow = aiSent.length;
+  await a.locator('#news .nw-card', { hasText: 'SEBI' }).first().click();
+  // Tap Bulb immediately while article is still loading
+  await a.locator('#news .nw-actions button', { hasText: 'Simplify to the core' }).click();
+  await a.waitForSelector('#news .nw-bulb-box li', { timeout: 10000 });
+  const slowBulbReq = aiSent.slice(aiCountBeforeSlow).find((x) => x.mode === 'news');
+  check('early bulb tap on slow article waits for full article before calling Gemini',
+    !!slowBulbReq && slowBulbReq.text.includes('delta-equivalent open interest') && (await a.locator('#news .nw-bulb-banner').innerText()).includes('Full breakdown'),
+    JSON.stringify(slowBulbReq));
+  await a.unroute('**/_web?*');
+  // Return to RBI story for selection + Q&A checks
+  await a.evaluate(() => __back());
+  await a.waitForSelector('#news .nw-card');
+  await a.locator('#news .nw-card', { hasText: 'RBI keeps repo rate' }).first().click();
+  await a.waitForSelector('#news .nw-body p:not(.nw-status)');
 
   // 6. Selecting a company/term/governing body shows Explain + Company bar, and Explain works with article context
   await a.evaluate(() => {
@@ -2494,7 +2578,7 @@ async news() {
   await a.click('#libStats');
   await stOpen(a, 'news');
   const newsSt = await a.locator('#sheet [data-k=news]').innerText();
-  check('stats shows Finance news line with stories read and time spent', newsSt.includes('1 story read') && newsSt.includes('12 min'), newsSt.replace(/\s+/g, ' '));
+  check('stats shows Finance news line with stories read and time spent', newsSt.includes('2 stories read') && newsSt.includes('12 min'), newsSt.replace(/\s+/g, ' '));
   await stOpen(a, 'what');
   const whatSt = await a.locator('#sheet [data-k=what]').innerText();
   check('Finance news appears in What you read breakdown', whatSt.includes('Finance news') && whatSt.includes('12 min'), whatSt.replace(/\s+/g, ' '));

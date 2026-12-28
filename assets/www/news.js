@@ -3,6 +3,7 @@
 // Loaded lazily from the Library header. Uses a shadow root for chrome and a light-DOM slot for article text so Android text selection works natively.
 import { Readability } from './readability.js';
 import * as More from './more.js';
+import { startScrambleWait, animateResolve } from './scramble.js';
 
 const CACHE_KEY = 'ns-news-v1';
 const LOG_KEY = 'ns-news-log';
@@ -150,7 +151,7 @@ const BODY_CSS = `
 .nw-src{font-weight:700;color:var(--acc)}
 .nw-done{margin-left:auto;color:var(--good);font-weight:700}
 .nw-card h3{font:650 18px/1.3 var(--serif);margin:0 0 6px;color:var(--ink)}
-.nw-card p{margin:0;font-size:14px;line-height:1.45;color:var(--mute);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.nw-card p{margin:0;font-size:14px;line-height:1.45;color:var(--mute);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .nw-empty{text-align:center;padding:36px 12px;color:var(--mute)}
 .nw-empty .nw-btn{margin-top:14px}
 .nw-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:0 20px;border-radius:22px;background:var(--acc);color:var(--on);font:700 14.5px/1 var(--sans)}
@@ -348,7 +349,8 @@ function recordRead(id) {
 
 let ctx = null, host = null, shadow = null, topBar = null, scroller = null, wrap = null;
 let selBar = null, explainBtn = null, compBtn = null, copyBtn = null, selData = null;
-let view = null, curStory = null, curArticle = null, bulbOn = false, bulbBusy = false;
+let view = null, curStory = null, curArticle = null, bulbOn = false, bulbBusy = false, storyRun = 0, activeScramble = () => {};
+const stopAllScramble = () => { const f = activeScramble; activeScramble = () => {}; f(true); };
 let bulbAc = null, askAc = null, askHistory = [], loadingEdition = null, morningTimer = null;
 let audioRun = null, audioRate = 1;
 
@@ -577,8 +579,9 @@ function watchSheet(onDone) {
 }
 
 function renderHome(ed, quiet = false) {
+  stopAllScramble();
   view = 'home'; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false;
-  bulbAc?.abort(); askAc?.abort(); stopBriefAudio(); hideSel();
+  bulbAc?.abort(); askAc?.abort(); stopBriefAudio(); stopAllScramble(); hideSel();
   setHeader('Finance News', [], () => close());
   wrap.className = quiet ? 'nw' : 'nw enter';
   if (!quiet) scroller.scrollTop = 0;
@@ -711,29 +714,64 @@ async function loadAndRenderHome() {
 }
 
 function extractBlocksFromHtml(html, fallbackSummary) {
-  const blocks = [];
+  const blocks = [], seen = new Set();
+  const push = (tag, raw) => {
+    const t = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (t.length < 20 || seen.has(t)) return;
+    if (/^(also read|read also|read more|subscribe|follow us|download the|sign up|watch:|click here|advertisement|share this)/i.test(t) && t.length < 180) return;
+    seen.add(t);
+    blocks.push({ tag, t });
+  };
   try {
     const d = new DOMParser().parseFromString(html || '', 'text/html');
+    // 1. Check JSON-LD articleBody before removing scripts (many Indian news sites put the full free text there)
+    let jsonBody = '';
+    for (const sc of d.querySelectorAll('script[type="application/ld+json"]')) {
+      try {
+        const walk = (o) => {
+          if (!o || typeof o !== 'object') return;
+          if (Array.isArray(o)) return o.forEach(walk);
+          if (typeof o.articleBody === 'string' && o.articleBody.length > jsonBody.length) jsonBody = o.articleBody;
+          for (const v of Object.values(o)) if (v && typeof v === 'object') walk(v);
+        };
+        walk(JSON.parse(sc.textContent || ''));
+      } catch { /* ignore */ }
+    }
     if (d.body) {
       d.querySelectorAll('script,style,noscript,iframe,form,nav,footer,aside,button,input,svg,.advertisement,.ad,.promo').forEach((x) => x.remove());
       const a = new Readability(d.cloneNode(true), { charThreshold: 120 }).parse();
       if (a?.content) {
         const c = new DOMParser().parseFromString(a.content, 'text/html');
-        const seen = new Set();
         for (const n of c.body.querySelectorAll('h2,h3,p,li,blockquote')) {
           if (n.closest('li') && n.tagName === 'P') continue;
-          const t = n.textContent.replace(/\s+/g, ' ').trim();
-          if (t.length < 20 || seen.has(t)) continue;
-          if (/^(also read|read also|read more|subscribe|follow us|download the|sign up|watch:|click here)/i.test(t) && t.length < 180) continue;
-          seen.add(t);
-          blocks.push({ tag: n.tagName.toLowerCase(), t });
-          if (blocks.length >= 45) break;
+          push(n.tagName.toLowerCase(), n.textContent);
+          if (blocks.length >= 90) break;
+        }
+      }
+      // 2. If Readability came up short, scan <article> / <main> paragraphs directly
+      if (blocks.map((b) => b.t).join(' ').length < 600) {
+        const scope = d.querySelector('article,main,[role="main"]') || d.body;
+        for (const n of scope.querySelectorAll('h2,h3,p,blockquote')) {
+          push(n.tagName.toLowerCase(), n.textContent);
+          if (blocks.length >= 90) break;
         }
       }
     }
+    // 3. If JSON-LD articleBody is significantly richer than DOM extraction, decode HTML/entities and preserve paragraph breaks
+    const cleanJsonBody = jsonBody ? new DOMParser().parseFromString(jsonBody.replace(/<\/(?:p|div|h[1-6]|li|blockquote)>|<br\s*\/?>/gi, '\n\n'), 'text/html').body?.textContent?.trim() || '' : '';
+    if (cleanJsonBody.length > blocks.map((b) => b.t).join(' ').length + 300) {
+      blocks.length = 0; seen.clear();
+      const paras = cleanJsonBody.split(/\n{2,}|(?<=[.!?])\s+(?=[A-Z])/).reduce((acc, s) => {
+        const last = acc.at(-1);
+        if (last && last.length < 280) acc[acc.length - 1] = last + ' ' + s;
+        else acc.push(s);
+        return acc;
+      }, []);
+      for (const p of paras) push('p', p);
+    }
   } catch { /* fallback below */ }
   const text = blocks.map((b) => b.t).join('\n\n');
-  if (text.length >= 260) return { blocks, text, full: true };
+  if (text.length >= 220) return { blocks, text, full: true };
   const sum = String(fallbackSummary || '').trim();
   const fb = sum ? [{ tag: 'p', t: sum }] : [];
   return { blocks: fb, text: sum, full: false };
@@ -764,6 +802,8 @@ const aiErr = (e) => ({
 
 async function openStory(item) {
   stopBriefAudio();
+  stopAllScramble();
+  const run = ++storyRun;
   view = 'story'; curStory = item; curArticle = null; bulbOn = false; bulbBusy = false; askHistory = [];
   bulbAc?.abort(); askAc?.abort(); hideSel();
 
@@ -858,34 +898,64 @@ async function openStory(item) {
     return t.length >= 40 ? t : `${item.title}\n\n${item.summary || ''}`.trim();
   };
 
+  const artReady = fetchFullStory(item).then((art) => {
+    if (run !== storyRun) return art;
+    curArticle = art;
+    paintLearnLinks(art.text);
+    const nodes = [];
+    let ul = null;
+    for (const b of art.blocks) {
+      if (b.tag === 'li') {
+        if (!ul) { ul = el('ul'); nodes.push(ul); }
+        ul.append(el('li', {}, b.t));
+      } else {
+        ul = null;
+        nodes.push(el(['h2', 'h3', 'blockquote'].includes(b.tag) ? b.tag : 'p', {}, b.t));
+      }
+    }
+    if (!art.full) {
+      nodes.push(el('p', { class: 'nw-note' }, `Showing the summary from ${item.source}. Tap the bulb to break it down with Gemini, or ask anything below.`));
+    }
+    bodyHost.replaceChildren(...nodes);
+    if (bulbBusy && !bulbOn) { stopAllScramble(); activeScramble = startScrambleWait(bodyHost); }
+    return art;
+  });
+
   const toggleBulb = async () => {
-    if (curStory !== item) return;
-    if (bulbOn && !bulbBusy) { bulbOn = false; syncBulbUi(); scroller.scrollTop = 0; return; }
+    if (run !== storyRun) return;
+    if (bulbOn && !bulbBusy) { stopAllScramble(); bulbOn = false; syncBulbUi(); scroller.scrollTop = 0; return; }
     if (bulbBusy) return;
     const AI = await import('./ai.js').catch(() => null);
-    if (!AI || curStory !== item) return;
+    if (!AI || run !== storyRun) return;
     if (!await ensureAiConsent(AI, () => toggleBulb())) return;
 
-    const text = storyText();
-    bulbOn = true; bulbBusy = true; syncBulbUi();
-    bulbHost.replaceChildren(
-      el('div', { class: 'nw-bulb-banner' }, 'Core breakdown · simple words, every term/instrument/body explained, and what it affects'),
-      el('p', { class: 'nw-status', role: 'status' }, 'Breaking down this story to the core…')
-    );
+    bulbBusy = true; syncBulbUi();
+    stopAllScramble();
+    if (curArticle) activeScramble = startScrambleWait(bodyHost);
+    if (!curArticle) {
+      await Promise.race([artReady, new Promise((r) => setTimeout(r, 6000))]).catch(() => {});
+      if (run !== storyRun) return;
+    }
 
-    const cached = await AI.getCached(ctx?.S, 'news', '', item.title, text).catch(() => null);
-    if (curStory !== item) return;
+    const text = storyText();
+    const bannerText = curArticle?.full
+      ? 'Full breakdown · complete story in plain English, every term/instrument/body explained, and chain of impact'
+      : 'Breakdown from summary · full article unavailable, every term/instrument/body explained, and chain of impact';
+    const cached = await AI.getCached(ctx?.S, 'news', 'v2', item.title, text).catch(() => null);
+    if (run !== storyRun) return;
     if (cached?.text) {
-      bulbBusy = false; syncBulbUi();
+      stopAllScramble();
+      bulbOn = true; bulbBusy = false; syncBulbUi();
       const out = el('div');
       const v = AI.createStreamView(out);
       v.push(cached.text); v.finish();
-      bulbHost.replaceChildren(
-        el('div', { class: 'nw-bulb-banner' }, 'Core breakdown · simple words, every term/instrument/body explained, and what it affects'),
-        out
-      );
+      bulbHost.replaceChildren(el('div', { class: 'nw-bulb-banner' }, bannerText), out);
+      activeScramble = animateResolve(out, 360);
       return;
     }
+
+    // Scramble the article words visibly while Gemini prepares the full conceptual breakdown
+    if (curArticle) { stopAllScramble(); activeScramble = startScrambleWait(bodyHost); }
 
     bulbAc?.abort();
     bulbAc = new AbortController();
@@ -897,25 +967,28 @@ async function openStory(item) {
         {
           signal: bulbAc.signal,
           onDelta: (d) => {
-            if (curStory !== item) return;
+            if (run !== storyRun) return;
             if (!started) {
               started = true;
-              bulbHost.replaceChildren(
-                el('div', { class: 'nw-bulb-banner' }, 'Core breakdown · simple words, every term/instrument/body explained, and what it affects'),
-                out
-              );
+              stopAllScramble();
+              bulbOn = true; syncBulbUi();
+              bulbHost.replaceChildren(el('div', { class: 'nw-bulb-banner' }, bannerText), out);
             }
             viewStream.push(d);
           },
         }
       );
       viewStream.finish();
-      if (curStory !== item) return;
-      bulbBusy = false; syncBulbUi();
-      if (r.text?.trim()) await AI.putCached(ctx?.S, 'news', '', item.title, text, r.text, r.left).catch(() => {});
+      if (run !== storyRun) return;
+      bulbBusy = false; bulbOn = true; syncBulbUi();
+      // Gently resolve only the opening block if streaming finished almost instantaneously (e.g. short/fast reply), never re-scrambling a long already-read stream
+      const firstBlock = out.firstElementChild;
+      if (firstBlock && !started) activeScramble = animateResolve(out, 360);
+      if (r.text?.trim()) await AI.putCached(ctx?.S, 'news', 'v2', item.title, text, r.text, r.left).catch(() => {});
     } catch (e) {
       viewStream.cancel();
-      if (e?.code === 'abort' || curStory !== item) return;
+      stopAllScramble();
+      if (e?.code === 'abort' || run !== storyRun) return;
       bulbBusy = false; bulbOn = false; syncBulbUi();
       if (e?.code === 'auth' && ctx?.connectSheet) ctx.connectSheet();
       else ctx?.toast?.(aiErr(e));
@@ -967,25 +1040,7 @@ async function openStory(item) {
     }
   };
 
-  const art = await fetchFullStory(item);
-  if (curStory !== item) return;
-  curArticle = art;
-  paintLearnLinks(art.text);
-  const nodes = [];
-  let ul = null;
-  for (const b of art.blocks) {
-    if (b.tag === 'li') {
-      if (!ul) { ul = el('ul'); nodes.push(ul); }
-      ul.append(el('li', {}, b.t));
-    } else {
-      ul = null;
-      nodes.push(el(['h2', 'h3', 'blockquote'].includes(b.tag) ? b.tag : 'p', {}, b.t));
-    }
-  }
-  if (!art.full) {
-    nodes.push(el('p', { class: 'nw-note' }, `Showing the summary from ${item.source}. Tap the bulb to break it down with Gemini, or ask anything below.`));
-  }
-  bodyHost.replaceChildren(...nodes);
+  await artReady;
 }
 
 export async function open(c) {
@@ -1000,7 +1055,7 @@ export async function open(c) {
 
 export function close() {
   if (!host || host.hidden) return;
-  bulbAc?.abort(); askAc?.abort(); stopBriefAudio();
+  bulbAc?.abort(); askAc?.abort(); stopBriefAudio(); stopAllScramble();
   hideSel();
   host.hidden = true;
   view = null; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false;

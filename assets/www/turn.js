@@ -37,11 +37,12 @@ const pageKids = (flow, L, R) => { // the blocks on one screen; they stand in re
 
 // A still copy of one screen of the book, laid out exactly as the original. half: 'left' | 'right' | null
 function snapBook(book, flow, page, W, half) {
-  const wrap = box(half === 'right' ? W / 2 : 0, half ? W / 2 : W), b = book.getBoundingClientRect(), L = b.left - book.scrollLeft + page * W;
+  const b = book.getBoundingClientRect(), cols = W > 900 && W > b.height ? 2 : 1;
+  const wrap = box(half === 'right' ? W / 2 : 0, half ? W / 2 : W), L = b.left - book.scrollLeft + page * W;
   const inner = document.createElement('div'); inner.className = 'flowc' + (flow.classList.contains('just') ? ' just' : ''); inner.style.cssText = flow.style.cssText;
   const kids = pageKids(flow, L, L + W); let shift = 0;
   if (kids.length) {
-    const cs = getComputedStyle(flow), k = getComputedStyle(kids[0]), r = kids[0].getClientRects()[0], pitch = parseFloat(cs.getPropertyValue('--cw')) + parseFloat(cs.columnGap);
+    const cs = getComputedStyle(flow), k = getComputedStyle(kids[0]), r = kids[0].getClientRects()[0], pitch = W / cols;
     shift = Math.round((r.left - parseFloat(k.marginLeft) - L - parseFloat(cs.paddingLeft)) / pitch) * pitch; // it may begin some pages back
     const gap = document.createElement('div'); gap.style.height = Math.max(0, r.top - flow.getBoundingClientRect().top - parseFloat(cs.paddingTop)) + 'px';
     inner.append(gap, ...kids.map((e) => e.cloneNode(true)));
@@ -96,7 +97,7 @@ export function startTurn({ view, style, dir, two = false, front, under, rear, b
   const st = effectiveStyle(style), free = () => { freeSnap(front); freeSnap(under); freeSnap(rear); };
   if (st === 'none' || !front) { free(); onCommit?.(); return null; }
 
-  const W = view.clientWidth || 1, H = view.clientHeight || 1, slide = st === 'slide', fwd = back || dir > 0;
+  const vr = view.getBoundingClientRect(), W = vr.width || 1, H = vr.height || 1, slide = st === 'slide', fwd = back || dir > 0;
   if (slide) two = false;
   const leafW = two ? W / 2 : W, leafX = two && fwd ? W / 2 : 0, S = Math.ceil(H + leafW * .6);
   const el = (cls, css, ...kids) => { const e = document.createElement('div'); e.className = cls; e.style.cssText = css; e.append(...kids.filter(Boolean)); return e; };
