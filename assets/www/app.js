@@ -9,7 +9,7 @@ import { openBookAnim, closeBookAnim, stopBookAnim } from './bookanim.js';
 import * as Col from './collections.js';
 
 // Lazy-loaded modules: keeps cold start fast on Helio G99 and Snapdragon 720G
-let _sorter, _dict, _ann, _art, _namer, _disc, _turn, _cov, _und, _lens, _pod, _spl, _con, _fsync, Tmod = null, lensMod = null, splMod = null, podInst = null, shelfPhysStarted = false;
+let _sorter, _dict, _ann, _art, _namer, _disc, _turn, _cov, _und, _lens, _pod, _spl, _con, _fsync, Tmod = null, lensMod = null, splMod = null, podInst = null;
 const getSorter = () => _sorter ||= import('./sorter.js');
 const getDict = () => _dict ||= Promise.all([import('./dict.js'), import('./finance.js')]);
 const getAnn = () => _ann ||= import('./annotate.js');
@@ -399,7 +399,6 @@ function library(force) {
   };
   gridMore = () => renderChunk(false);
   renderChunk(true);
-  if (!shelfPhysStarted && list.length) { shelfPhysStarted = true; import('./shelfphys.js').then((m) => { window.__shelf = m.startShelfPhysics(); }).catch(() => {}); }
   if (list.length && !shown.length) {
     if (LV.q) grid.append(h('div', { style: 'grid-column:1/-1;margin-top:8px' },
       h('p', { class: 'dim', style: 'margin:0 0 10px' }, `No book in your library matches “${LV.q}”.`),

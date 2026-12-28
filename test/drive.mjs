@@ -2654,16 +2654,8 @@ async v149() {
     shelfCheck.lastHead.startsWith('Finished') && !shelfCheck.heads.some((x) => x.startsWith('Philosophy')) && shelfCheck.hasDoneClass,
     JSON.stringify(shelfCheck));
 
-  // 2. Shelf tilt/shake physics + Library Cat comes to tidy askew books back upright
-  await a.waitForFunction(() => !!window.__shelf);
-  await a.evaluate(() => window.__shelf.nudge(7, 0.8));
-  await a.waitForTimeout(350);
-  const leaned = await a.evaluate(() => document.querySelectorAll('#grid.shelf .cv[data-lean]').length);
-  await a.evaluate(() => window.__shelf.tidyNow());
-  await a.waitForSelector('#grid .ns-cat', { timeout: 3000 });
-  const catSeen = await a.evaluate(() => !!document.querySelector('#grid .ns-cat svg'));
-  await a.waitForFunction(() => !document.querySelector('#grid .ns-cat') && document.querySelectorAll('#grid.shelf .cv[data-lean]').length === 0, null, { timeout: 6000 });
-  check('tilt/shake physics jostles spines and library cat trots across to straighten them', leaned > 0 && catSeen, `leaned=${leaned} cat=${catSeen}`);
+  // 2. Shelf remains completely steady (no tilt/shake physics or cat overlay)
+  check('bookshelf stays steady with tilt/shake physics removed', await a.evaluate(() => !window.__shelf && !document.querySelector('#grid .ns-cat') && document.querySelectorAll('#grid.shelf .cv[data-lean]').length === 0));
 
   // 3. Smooth hardcover open + resume page-riffle + recap offer + smooth close with 0 leftover .book-morph
   await a.locator('#grid .bk[data-bid="v1"] .open').click();
