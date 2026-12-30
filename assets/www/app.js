@@ -1178,7 +1178,7 @@ async function openBook(id, at, silentSnap, fromEl) {
     const kept = await S.getFile(id), at0 = b.posAt || 0, news = File.cloud.connected() && navigator.onLine !== false && Date.now() - Cloud.state.at > 6e4 ? Cloud.sync(() => null).catch(() => {}) : null; if (R.id !== id) return;
     if (!kept) { for (let i = 0; saving.has(id) && i < 300; i++) await sleep(100); if (news) await Promise.race([news, sleep(2500)]); if (R.id !== id) return; }
     const u = b.drive?.uri; if (u && !kept) await refresh(id, u).catch((e) => { throw new Error(File.why(e)); }); if (R.id !== id) return;
-    R.still = !!news && !at; if (b.pos) R.pos = { ...b.pos }; if (at) R.pos = { p: at.p, o: at.o || 0 }; const f = kept || await S.file(id), pdf = await openPdf(f); if (R.id !== id) return pdf.destroy();
+    R.still = !!news && !at; if (b.pos) R.pos = { ...b.pos }; R.stay = !at && (b.pos || news) ? key(R.pos.p, R.pos.o || 0) : null; if (at) R.pos = { p: at.p, o: at.o || 0 }; const f = kept || await S.file(id), pdf = await openPdf(f); if (R.id !== id) return pdf.destroy();
     R.pdf = pdf; R.x = extractor(pdf); await loadScans(id, R.x); if (R.id !== id) return pdf.destroy(); if (pdf.epub) R.mode = 'book'; $('#mode').hidden = !!pdf.epub; R.N = pdf.numPages; R.pos.p = Math.min(R.pos.p, R.N); $('#scrub').max = R.N;
     if (!await S.getFile('cover:' + id)) makeCover(id, pdf).catch(() => {});
     if (pdf.plain && b.drive) b.drive.off = 'text'; b.opened = Date.now(); b.pages = R.N; S.save('books', id, b); outline(id);
@@ -1238,7 +1238,7 @@ async function setMode(m) {
 }
 $('#mode').onclick = (e) => { const m = e.target.dataset.m; if (m && m !== R.mode) setMode(m); };
 async function go(p, o = 0) {
-  R.pos = { p: Math.max(1, Math.min(R.N, p)), o };
+  R.pos = { p: Math.max(1, Math.min(R.N, p)), o }; const b = S.books.get(R.id); if (b?.pos?.p === R.pos.p && (b.pos.o || 0) === o) R.stay = key(R.pos.p, o); // at the place of the other device: going on from there is a move, however quick
   if (R.mode === 'page') return showPage();
   const k = R.x.secOf(R.pos.p); if (k !== R.k) await loadSec(k); if (R.k !== k) return;
   place();
@@ -1457,7 +1457,7 @@ const lookedUp = () => { if (R.x && frac() >= 1) R.look = R.id; }; // sent to th
 const jump = (p, o = 0) => { const far = Math.abs(p - R.pos.p) > 2; if (far) { (R.hist ||= []).push({ ...R.pos }); if (R.hist.length > 10) R.hist.shift(); later.n = 0; } showBack(); return go(p, o).then(() => { if (far) lookedUp(); }).catch(() => { wait(''); toast('That page could not be opened'); }); };
 let pT; function savePos(now) {
   if (R.x && frac() < 1) R.look = null;
-  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 && R.look !== R.id && (now || R.slid !== R.id) || !!b.done; /* stays finished until Read again, also when a page is looked up in it; slid to the end only to look: finished when the book is closed there */ if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && b.pct === n && !!b.done === done) return; if (done && !b.done) leaveQueue(R.id), Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); }); b.pos = { ...R.pos }; b.pct = n; if (done) b.doneAt = b.done ? b.doneAt || b.posAt : Date.now(); b.done = done; b.posAt = b.opened = Date.now(); /* read on in a book left open for days: it is the newest, not the one opened since on the other device */ S.save('books', R.id, b); };
+  if (++turned % (SMALL ? 12 : 30) === 0) setTimeout(lean, 900); clearTimeout(pT); const f = () => { const b = S.books.get(R.id); if (!b || !R.x || R.still) return; const n = frac(); const done = n >= 1 && R.look !== R.id && (now || R.slid !== R.id) || !!b.done; /* stays finished until Read again, also when a page is looked up in it; slid to the end only to look: finished when the book is closed there */ if (b.pos?.p === R.pos.p && b.pos?.o === R.pos.o && !!b.done === done) { b.pct = n; R.stay = key(R.pos.p, R.pos.o || 0); return; } if (R.stay === key(R.pos.p, R.pos.o || 0) && !!b.done === done) return; /* not moved since it was last kept: the place that just came from another device is the newer one */ if (done && !b.done) leaveQueue(R.id), Cloud.noteRead(R.id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); }); R.stay = key(R.pos.p, R.pos.o || 0); b.pos = { ...R.pos }; b.pct = n; if (done) b.doneAt = b.done ? b.doneAt || b.posAt : Date.now(); b.done = done; b.posAt = b.opened = Date.now(); /* read on in a book left open for days: it is the newest, not the one opened since on the other device */ S.save('books', R.id, b); };
   now ? f() : pT = setTimeout(f, 2500);
 }
 addEventListener('visibilitychange', () => { if (document.hidden) noteKeep?.(); if (document.hidden && R.id) { savePos(true); const b = S.books.get(R.id); if (b && unsaved(b) && !b.drive.off) saveDrive(R.id); } if (document.hidden) syncNow(); });
@@ -1876,7 +1876,7 @@ $('#sel').append(...Object.entries(COL).map(([c, l]) => h('button', { class: 'do
 let selT; const settle = () => {
   if (R.mode === 'page') return; if (drag?.word || pulling) { selT = setTimeout(settle, 90); return; } // the finger is still choosing
   if (R.id && R.mode === 'book') fitSel(); const r = R.id && R.mode === 'book' ? selRange() : null; if (!r && R.grow) return; if (r) { held = r; if (R.grow) R.grow = null; }
-  $('#sel').hidden = !r; if (!r) hideEnds(); if (r) { $('#rd').classList.add('clean'); seat(); defineSel(r); } else if (R.mode === 'book') hideDef();
+  $('#sel').hidden = !r; if (!r) hideEnds(); if (r) { $('#rd').classList.add('clean'); seat(); defineSel(r); } else if (R.mode === 'book' && dKey) hideDef(); // the meaning goes with its word; a footnote that was tapped stays
 };
 document.addEventListener('selectionchange', () => { clearTimeout(selT); if (pressed?.off || !hasSel()) pressed = null; else if (pressed && !pressed.word) selRange(); if (!$('#sel').hidden && R.mode === 'book' && hasSel()) $('#sel').classList.add('moving'); selT = setTimeout(settle, 180); });
 
