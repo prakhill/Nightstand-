@@ -29,6 +29,7 @@ try { if (localStorage.getItem('ns-lens') === '1') getLens().catch(() => {}); } 
 const $ = (s) => document.querySelector(s), root = document.documentElement;
 const h = (tag, a = {}, ...kids) => { const e = document.createElement(tag); for (const k in a) k === 'class' ? e.className = a[k] : k.startsWith('on') ? e[k] = a[k] : k in e && k !== 'style' ? e[k] = a[k] : e.setAttribute(k, a[k]); e.append(...kids.filter((x) => x != null)); return e; };
 const I = { next: 'M4 12h12M11 7l5 5-5 5M20 5v14', back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', chart: 'M5 20v-8M12 20V5M19 20v-5', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4', discover: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z', bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.1 1.3 1.2 2.1h4.6c.1-.8.5-1.6 1.2-2.1A6 6 0 0 0 12 3z', split: 'M4 5h16v14H4zM14 5v14' };
+I.mic = 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM6 11a6 6 0 0 0 12 0M12 17v4';
 const icon = (n) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); p.setAttribute('d', I[n]); s.append(p); return s; };
 const ib = (n, label, f, cls = '') => h('button', { class: 'ic ' + cls, 'aria-label': label, title: label, onclick: f }, icon(n));
 let tt; const toast = (m) => { $('#toast').textContent = m; $('#toast').hidden = false; clearTimeout(tt); tt = setTimeout(() => $('#toast').hidden = true, 3200); };
@@ -119,6 +120,7 @@ function aaSheet() {
     lab('Edges'), chips('just', [[true, 'Justified'], [false, 'Ragged right']]),
     lab('Page turn'), chips('turn', [['paper', 'Paper'], ['slide', 'Slide'], ['none', 'None']], false),
     lab('Haptic tick on page turn'), chips('haptic', [[true, 'On'], [false, 'Off']], false),
+    window.Native?.addWidget ? lab('Add a widget to the home screen') : null, window.Native?.addWidget ? h('div', { class: 'wrap' }, ...[['read', 'Continue reading'], ['stats', 'Reading numbers'], ['today', 'Today and Ask']].map(([k, l]) => h('button', { class: 'chip', onclick: () => { if (!Native.addWidget(k)) return toast('Hold an empty spot on the home screen, tap Widgets, and pick Nightstand'); setTimeout(() => import('./widgets.js').then((m) => m.push({ kindOf, pctOf, categoryOf })).catch(() => {}), 4000); } }, l))) : null,
     lab('Finance Lens (tap finance terms for instant meanings)'), (() => {
       let cur = false; try { cur = localStorage.getItem('ns-lens') === '1'; } catch { /* ignore */ }
       const w = h('div', { class: 'wrap' });
@@ -325,7 +327,7 @@ function library(force) {
   if (LV.col && !cols.some((c) => c.id === LV.col)) LV.col = '';
   const sig = `${LV.sort}|${LV.kind}|${LV.shelf}|${LV.topic}|${LV.col}|${LV.q}|${LV.view}|${cols.map((c) => c.id + ':' + (c.books?.length || 0) + ':' + (c.goal || 0)).join(',')}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
   if (!force && sig === libSig) return;
-  libSig = sig;
+  libSig = sig; if (S.booted) widgetsSoon();
   const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
   const first = list.find(([, b]) => b.opened && !b.done); // what is finished is not to be continued
   $('#now').hidden = !first;
@@ -428,7 +430,7 @@ async function pinHome(id) {
   let b64 = ''; try { const f = await S.getFile('cover:' + id); if (f) b64 = await new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result.split(',')[1] || ''); r.onerror = no; r.readAsDataURL(f); }); } catch { /* the plain colour */ }
   if (!Native.pin(id, S.books.get(id).title, b64)) toast('This home screen does not take buttons from apps');
 }
-window.__goBook = (id) => { closeSheet(); window.__learn?.close(); window.__news?.close(); if (R.id === id) return; if (!S.books.has(id)) return toast('That book is no longer in the library'); if (R.id) closeBook(); openBook(id); };
+window.__goBook = (id) => { closeSheet(); window.__learn?.close(); window.__news?.close(); if (R.id === id) return; if (!S.books.has(id)) return toast('That book is no longer in the library'); if (R.id) closeBook(true); openBook(id); };
 function bookSheet(id) {
   const b = S.books.get(id), initKind = kindOf(b), t = h('input', { value: b.title, 'aria-label': 'Title' });
   const kindSel = b.web ? null : h('select', { 'aria-label': 'Kind' }, h('option', { value: 'book' }, 'Book'), h('option', { value: 'paper' }, 'Research paper'), h('option', { value: 'document' }, 'Document'));
@@ -659,10 +661,22 @@ function driveSheet() {
       return h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: async (e) => { autoOn = !autoOn; const m = await getFsync(); m.setAutoSyncEnabled(autoOn); e.target.textContent = txt(); if (autoOn) autoSync(); } }, txt());
     })(),
     ...bgSection(driveSheet),
+    h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => safeSheet() }, 'Backups of the library'),
     h('div', { class: 'lab' }, 'Devices'), ...rows,
     others.length ? h('p', { class: 'dim', style: 'font-size:13px' }, 'Removing a device from this list does not sign it out. To revoke access, remove Nightstand in your Google Account\'s security page.') : null,
     out);
   sheetKind = 'drive';
+}
+async function safeSheet() { // the daily copies in Drive, and the way back to one of them
+  const at = h('p', { class: 'dim', role: 'status' }, 'Looking in your Drive…'), out = h('div'), now = h('button', { class: 'btn q', style: 'width:100%;margin-top:12px', onclick: async () => { now.disabled = true; at.textContent = 'Saving…'; try { await Cloud.backup(); await list(); } catch (e) { at.textContent = File.why(e); } now.disabled = false; } }, 'Back up now');
+  sheet('Backups', h('p', {}, 'Once a day, your marks, notes, bookmarks, places, shelves, goals and course progress are copied to the folder Nightstand / Backups in your Drive. The newest 30 are kept.'), at, out, now);
+  const day = (n) => { const d = n.match(/(\d{4})-(\d\d)-(\d\d)(?: (\d\d)\.(\d\d))?/); return d ? new Date(d[1], d[2] - 1, d[3], d[4] || 0, d[5] || 0).toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', ...(d[4] ? { hour: '2-digit', minute: '2-digit' } : {}) }) : n; };
+  const list = async () => { const l = await Cloud.backups(); if (!out.isConnected) return; at.textContent = l.length ? 'Tap a day to bring it back. What you added since then stays.' : 'No backup yet. The first one is made at the next sync.';
+    out.replaceChildren(...l.map((f) => { const b = h('button', { class: 'it', onclick: async () => {
+      if (!b.dataset.sure) { b.dataset.sure = 1; b.append(h('b', { style: 'display:block' }, 'Tap again to bring this back')); return; }
+      for (const x of out.children) x.disabled = true; now.disabled = true; at.textContent = 'Bringing it back…';
+      try { const r = await Cloud.restore(f.id); closeSheet(); library(true); toast(`Back as it was: ${r.books} ${r.books === 1 ? 'book' : 'books'}, ${r.marks} ${r.marks === 1 ? 'mark' : 'marks'}${r.synced ? '' : '. Your other device gets it at the next sync.'}`); } catch (e) { at.textContent = File.why(e); for (const x of out.children) x.disabled = false; now.disabled = false; } } }, day(f.name), h('br'), h('small', {}, mb(f.size))); return b; })); };
+  list().catch((e) => { at.textContent = File.why(e); });
 }
 /* any file in Drive: folders, shared files, newest files, or a search over everything */
 const VIEWS = [['my', 'My Drive'], ['shared', 'Shared with me'], ['recent', 'Recent']];
@@ -1194,13 +1208,13 @@ function follow(id, news, at0, sent) {
   }).catch(() => { R.still = false; });
 }
 for (const t of ['pointerdown', 'keydown']) addEventListener(t, () => { R.still = false; }, true);
-function closeBook() {
+function closeBook(next = false) { // next: another book follows at once
   if (!R.id) return; stopBookAnim(); Tmod?.finishNow(); clearTimeout(readyT); dropReady(); stopListen(); podInst?.stop(); mem('ns-open', ''); const was = R.id; if (!R.still) savePos(true); R.still = false; clearTimeout(pT); clearSel(); closeSheet(); setTool(null); R.pdf?.destroy(); urls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   dropKept(); R.on = null; R.readySec?.clear(); cv.width = cv.height = 0;
   hideDef(); R.id = R.pdf = R.x = R.sec = null; splMod?.closeSplit(); plainSync(); $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
   const toEl = document.querySelector(`#grid .bk[data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
   if (toEl) closeBookAnim({ toEl, paperBg: PAPERS[P.paper][1], stillScreen });
-  if (location.hash === '#reading') history.back();
+  if (location.hash === '#reading' && next !== true) history.back();
   if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon(); if (phoneSync()) setTimeout(pushAll, 1500);
   if (newer.delete(was)) setTimeout(() => { const b = S.books.get(was); if (b && R.id !== was && !saving.has(was)) refresh(was, b.drive.uri, true).catch(() => { /* next time */ }); }, 400);
 }
@@ -1333,7 +1347,7 @@ function turnTo(n, smooth) {
   const L = book.getBoundingClientRect().left - book.scrollLeft + R.page * R.W; let a = 0, b = R.spans.length - 1;
   while (a < b) { const m = (a + b) >> 1, rs = R.spans[m].getClientRects(); (rs.length ? rs[rs.length - 1].right : 0) > L + 1 ? b = m : a = m + 1; }
   const s = R.spans[a]; if (s) { const c = s.getClientRects(); let o = s._pos[1]; if (s._t && c.length > 1 && c[0].left < L) { let w0 = 0, w = 0; for (const q of c) { w += q.width; if (q.left < L) w0 += q.width; } o += Math.ceil(s._pos[2] * w0 / w); } R.pos = { p: s._pos[0], o }; }
-  status(); savePos(); saveBookSnap(); readySoon();
+  status(); savePos(); saveBookSnap(); readySoon(); plainSoon();
   if (R.x && R.k + 1 < R.x.count && R.page >= R.pages - 2) setTimeout(() => { if (R.x && R.k + 1 < R.x.count) R.x.section(R.k + 1).catch(() => {}); }, 80);
 }
 let sT; book.addEventListener('scroll', () => { if (R.id && R.W && (drag?.word || (!drag?.on && hasSel())) && Math.abs(book.scrollLeft - R.page * R.W) > 1) { book.scrollLeft = R.page * R.W; return; } if (Date.now() < snapping || drag) return; clearTimeout(sT); sT = setTimeout(() => { if (!drag && R.id && R.W) book.scrollLeft = R.page * R.W; }, 120); });
@@ -1506,26 +1520,37 @@ function rowBlocks(all) { // Original page: titles, paragraphs, list lines, and 
     if (!was || gap || li || head !== !!b.head || b.li && (end || was.x1 < edge - (edge - b.x) * .25) && q.x0 < b.x + s * .5) o.push({ head: head ? 3 : 0, li, x: q.x0, t: '' }); o.at(-1).t += (li ? t.replace(BUL, '• ') : t) + ' '; was = q; }
   return o.map((b) => b.rows ? b : { head: b.head, li: b.li, t: b.t.replace(/([a-z])- (?=[a-z])/g, '$1').replace(/\s+/g, ' ').trim() }).filter((b) => b.rows || b.t);
 }
-async function plainBlocks() { // what stands on the screen, piece by piece; pictures and tables stay as they are
-  if (R.mode === 'page') { const { rows, text } = await R.x.raw(R.pos.p); return { blocks: rowBlocks(rows), text }; }
-  const by = new Map(), lines = linesNow(), seen = new Map(); for (const q of lines) seen.set(q.n, (seen.get(q.n) || 0) + 1);
-  const L = book.getBoundingClientRect(), all = [...seen.keys()].sort((a, b) => a - b), cut = (n, side) => { const t = R.spans[n]._t; let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1, [x, i] = nodeAt(R.spans[n], m), l = charLeft(x, i); l != null && l >= side ? hi = m : lo = m + 1; } return lo; };
+async function plainBlocks(ahead = 0) { // what stands on the screen, piece by piece; pictures and tables stay as they are
+  if (R.mode === 'page') { const { rows, text } = await R.x.raw(R.pos.p + ahead); return { blocks: rowBlocks(rows), text }; }
+  const by = new Map(), lines = linesNow(ahead), seen = new Map(); for (const q of lines) seen.set(q.n, (seen.get(q.n) || 0) + 1);
+  const v = book.getBoundingClientRect(), L = { left: v.left + ahead * R.W, right: v.right + ahead * R.W }, all = [...seen.keys()].sort((a, b) => a - b), cut = (n, side) => { const t = R.spans[n]._t; let lo = 0, hi = t.length; while (lo < hi) { const m = (lo + hi) >> 1, [x, i] = nodeAt(R.spans[n], m), l = charLeft(x, i); l != null && l >= side ? hi = m : lo = m + 1; } return lo; };
   const two = /[\p{L}\p{N}]{2}/u, whole = (n, c) => { const t = R.spans[n]._t; while (c > 0 && c < t.length && two.test(t.slice(c - 1, c + 1))) c++; return c; }; // a word cut by the turn of the page stays whole, on the page where it begins
   const joined = (n, el) => { const a = R.spans[n], b = R.spans[n + 1]; return a && b && el.contains(a) && el.contains(b) && two.test(a._t.slice(-1) + b._t[0]) ? b._t.match(/^[\p{L}\p{N}]+/u)[0] : ''; }; // also where that word runs over two pieces
   all.forEach((n, i) => { const s = R.spans[n]; let el = s; while (el.parentNode && el.parentNode !== flow) el = el.parentNode; const fig = s.closest('figure'); if (fig) { by.set(fig, { fig: fig._pos }); return; } const at = i ? 0 : cut(n, L.left), from = i ? 0 : at ? whole(n, at) : joined(n - 1, el).length, end = i === all.length - 1, to = end ? whole(n, cut(n, L.right)) : undefined; if (!by.has(el)) by.set(el, { head: /^H\d$/.test(el.tagName) ? +el.tagName[1] : 0, li: el.classList.contains('li'), sm: el.classList.contains('sm'), cont: at > 0 || (!i && el.contains(R.spans[n - 1] || null)) || /^(H\d|FIGURE)$/.test(el.previousElementSibling?.tagName), t: '', el }); by.get(el).t += s._t.slice(from, to) + (end && to === s._t.length ? joined(n, el) : ''); });
   for (const f of flow.querySelectorAll('figure')) { const q = f.getBoundingClientRect(); if (q.width && q.left < L.right - 1 && q.right > L.left + 1 && !by.has(f)) by.set(f, { fig: f._pos }); }
   const o = [...by].sort(([a], [b]) => a.compareDocumentPosition(b) & 4 ? -1 : 1).map(([, v]) => v).filter((b) => b.fig || (b.t = b.t.replace(/\s+/g, ' ').trim())); return { blocks: o };
 }
+const plainParts = (words) => { const parts = [[]]; let n = 0; for (const w of words) { const s = (w.head ? '# ' : '') + w.t; for (let i = 0; i < s.length; i += 5400) { const c = s.slice(i, i + 5400); if (n + c.length > 5600) { parts.push([]); n = 0; } parts.at(-1).push(c); n += c.length + 2; } } return parts.map((l) => l.join('\n\n')); };
+const wordsIn = (t) => t.split(/\s+/).length, right = (t, from) => t.length >= from.length * .4 && wordsIn(t) >= wordsIn(from) * .6 && wordsIn(t) <= wordsIn(from) * 1.6 + 20; // never half a page, nor one so long that its letters get tiny
+const plainJobs = new Map(); let aheadT = 0; // what is being written now: the bulb takes over a page that is on its way
+async function plainText(AI, id, parts, still) {
+  const b = S.books.get(id), had = await Promise.all(parts.map(async (t) => { const old = await AI.getCached(S, 'rewrite', '', b?.title, t); return old && right(old.text, t) ? old.text : null; })); if (!still()) return null;
+  return (await Promise.all(parts.map((t, i) => had[i] || plainJobs.get(t) || (() => { const job = (async () => { const r = await AI.streamExplain({ mode: 'rewrite', text: t, title: b?.title, author: b?.author }); if (!r.whole || !right(r.text, t)) throw { code: 'busy' }; await AI.putCached(S, 'rewrite', '', b?.title, t, r.text, r.left); return r.text; })(); plainJobs.set(t, job); job.catch(() => {}).then(() => plainJobs.delete(t)); return job; })()))).join('\n\n');
+}
+// While a page is read in simple words, the next one is rewritten, so its bulb answers at once. The last 20 questions of the day are left for the reader.
+function plainSoon() {
+  clearTimeout(aheadT); if (!R.id || !plainOn()) return;
+  aheadT = setTimeout(async () => {
+    const id = R.id, k = plainKey(), still = () => R.id === id && plainKey() === k; if (!id || !plainOn() || document.hidden || navigator.onLine === false || plainJobs.size || plainWork.size || (R.mode === 'page' ? R.pos.p >= R.N : R.page + 1 >= R.pages)) return;
+    try { const AI = await import('./ai.js'); if (AI.hasConsent() !== true || !still() || (AI.leftToday() ?? 60) <= 20) return; const { blocks } = await plainBlocks(1), words = blocks.filter((b) => !b.fig && !b.rows); if (!still() || words.reduce((n, b) => n + b.t.length, 0) < 60) return; await plainText(AI, id, plainParts(words), still); } catch { /* the bulb asks again */ }
+  }, 1500);
+}
 async function plainTap() {
   const k = plainKey(); if (!R.x || !k) return; if (plains.delete(k)) { plainSync(); readySoon(); return; } if (plainWork.has(k)) return; plainWork.set(k, 1); plainSync();
   const id = R.id, at = plainAt(), done = () => { plainWork.delete(k); if (R.id) plainSync(); }, AI = await import('./ai.js').catch(() => null); if (!AI || R.id !== id || plainKey() !== k) return done(); if (AI.hasConsent() !== true) return done(), sheet('This page in simple words', h('p', {}, 'The words of the page are sent to Google Gemini, which writes them again in simple words. You are asked this only once.'), h('button', { class: 'btn', style: 'width:100%', onclick: () => { AI.setConsent(true); closeSheet(); plainTap(); } }, 'Allow'));
   clearSel(); const got = await plainBlocks().catch(() => null); if (!got || R.id !== id || plainKey() !== k) return done(); const { blocks } = got, words = blocks.filter((b) => !b.fig && !b.rows); if (words.reduce((n, b) => n + b.t.length, 0) < 60) return done(), toast('There are too few words on this page');
   try {
-    const b = S.books.get(id), parts = [[]]; let n = 0; for (const w of words) { const s = (w.head ? '# ' : '') + w.t; for (let i = 0; i < s.length; i += 5400) { const c = s.slice(i, i + 5400); if (n + c.length > 5600) { parts.push([]); n = 0; } parts.at(-1).push(c); n += c.length + 2; } }
-    const size = (t) => t.split(/\s+/).length, right = (t, from) => t.length >= from.length * .4 && size(t) >= size(from) * .6 && size(t) <= size(from) * 1.6 + 20; // never half a page, nor one so long that its letters get tiny
-    const cached = await Promise.all(parts.map(async (l) => { const text = l.join('\n\n'), old = await AI.getCached(S, 'rewrite', '', b?.title, text); return old && right(old.text, text) ? old.text : null; }));
-    if (R.id !== id || plainKey() !== k) return done();
-    const said = (await Promise.all(parts.map(async (l, idx) => { if (cached[idx]) return cached[idx]; const text = l.join('\n\n'); const r = await AI.streamExplain({ mode: 'rewrite', text, title: b?.title, author: b?.author }); if (!r.whole || !right(r.text, text)) throw { code: 'busy' }; await AI.putCached(S, 'rewrite', '', b?.title, text, r.text, r.left); return r.text; }))).join('\n\n');
+    const said = await plainText(AI, id, plainParts(words), () => R.id === id && plainKey() === k); if (said === null) return done();
     const lists = words.some((w) => w.li), l = said.replace(/\*\*/g, '').split(lists ? /\n\s*\n|\n(?=# |[-*•–] |\d+[.)] )/ : /\n\s*\n|\n(?=# )/).map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean).map((t) => { const head = /^#+ /.test(t), li = lists && !head && /^([-*•–]|\d+[.)]) /.test(t); return { head: head ? 3 : 0, li, t: li ? t.replace(/^[-*–] /, '• ') : t.replace(/^#+ /, '') }; }); if (!l.length) throw { code: 'busy' };
     if (l.length === words.length) l.forEach((x, i) => { const w = words[i]; x.sm = w.sm && !x.head; if (w.li && !x.li && !x.head) { x.li = true; const m = w.t.match(/^([•·▪◦‣*–-]|\(?[\da-z]{1,2}[.)])\s/i); if (m) x.t = m[1] + ' ' + x.t; } }); // a list stays a list, a title keeps its size
     const big = words.filter((w) => w.head), now3 = l.filter((x) => x.head); if (big.length === now3.length) now3.forEach((x, i) => x.head = big[i].head); if (words[0].cont && !words[0].li && !l[0].head && !l[0].li) l[0].first = true;
@@ -1536,7 +1561,7 @@ async function plainTap() {
     plains.set(k, { blocks: out }); if (plains.size > 60) plains.delete(plains.keys().next().value);
     if (R.id === id && at !== plainAt() && !plainOn()) toast('The page has a new shape now. Tap the bulb again.');
   } catch (e) { if (R.id === id) toast({ offline: 'There is no internet right now.', auth: 'Connect Google Drive first: it is also the key to Gemini.', limit: 'The free limit for today is used up. It works again tomorrow.' }[e?.code] || 'The page could not be rewritten just now. Tap the bulb again.'); }
-  plainWork.delete(k); if (R.id) { plainSync(); dropReady(); readySoon(); }
+  plainWork.delete(k); if (R.id) { plainSync(); dropReady(); readySoon(); plainSoon(); }
 }
 addEventListener('resize', () => { if (plainOn()) setTimeout(() => R.id && plainSync(), 150); });
 $('#plainOff').onclick = () => { if (plainOn()) plainTap(); };
@@ -1559,7 +1584,7 @@ const splitCtx = () => ({ R, S, h, toast, chapter, connectSheet, syncSoon, pageT
 const openTableAi = () => import('./tableai.js').then(async (m) => m.openTableExplain(aiCtx(), await m.extractPageTables(R, R.pos.p)));
 const openRecap = () => import('./recap.js').then((m) => m.openRecap(aiCtx()));
 const openBookMap = (id = R.id) => import('./bookmap.js').then((m) => m.openBookMap(aiCtx(), id));
-const openConcepts = () => getCon().then((Con) => Con.openConceptSheet({ S, More, h, sheet, closeSheet, copy, toast, paintMarks, setBack: (f) => { sheetBack = f; }, openBook: (id, at) => { if (R.id === id) { $('#rd').classList.add('clean'); jump(at.p, at.o || 0); } else { if (R.id) closeBook(); openBook(id, at); } } }));
+const openConcepts = () => getCon().then((Con) => Con.openConceptSheet({ S, More, h, sheet, closeSheet, copy, toast, paintMarks, setBack: (f) => { sheetBack = f; }, openBook: (id, at) => { if (R.id === id) { $('#rd').classList.add('clean'); jump(at.p, at.o || 0); } else { if (R.id) closeBook(true); openBook(id, at); } } }));
 const toggleSplit = (tab = 'notes') => getSpl().then((Spl) => { if (!Spl.canSplit()) return toast('Turn your tablet sideways for split-screen notes'); Spl.toggleSplit(splitCtx(), tab); chrome(); });
 async function ensurePod() {
   if (podInst) return podInst;
@@ -1791,8 +1816,8 @@ function seat() {
   el.classList.toggle('up', Math.max(...on.map((q) => q.bottom)) > v.bottom - need && Math.min(...on.map((q) => q.top)) > v.top + need);
 }
 /* choosing words with the finger: always whole words, always the line nearest to the finger, always on this page */
-function linesNow() { // every piece of a line on the screen
-  const b = book.getBoundingClientRect(), o = [], T = R.spans; let lo = 0, hi = T.length; const last = (s) => { const c = s.getClientRects(); return c.length ? c[c.length - 1].right : null; };
+function linesNow(ahead = 0) { // every piece of a line on the screen (or on a page further on)
+  const v = book.getBoundingClientRect(), b = { left: v.left + ahead * R.W, right: v.right + ahead * R.W }, o = [], T = R.spans; let lo = 0, hi = T.length; const last = (s) => { const c = s.getClientRects(); return c.length ? c[c.length - 1].right : null; };
   while (lo < hi) { let m = (lo + hi) >> 1, q = m, x = null; while (q < hi && (x = last(T[q])) === null) q++; if (q >= hi) hi = m; else if (x > b.left + 1) hi = m; else lo = q + 1; }
   let past = 0; for (let n = Math.max(0, lo - 40); n < T.length && past < 40; n++) { if (!T[n]._t?.trim()) continue; let on = false, right = false; for (const q of T[n].getClientRects()) { if (q.left >= b.right - 1) right = true; if (q.width && q.right > b.left + 1 && q.left < b.right - 1) { on = true; o.push({ n, l: q.left, r: q.right, t: q.top, b: q.bottom }); } } past = on ? 0 : right ? past + 1 : past; }
   return o;
@@ -1978,7 +2003,7 @@ async function scanPages(from, to) {
       const rows = await O.scan(await pdf.getPage(p)); if (R.id !== id) break; tried++; if (rows.length) { all[p] = rows; x.setScan(p, rows); R.readySec?.clear(); n++; } if (n % 5 === 4) await S.putFile('ocr:' + id, all);
     }
   } catch (e) { console.warn(e); if (R.id === id) toast('The words on this page could not be read'); tried = -1; }
-  await S.putFile('ocr:' + id, all); if (scanning === job) { scanning = null; O.stop(); if (!R.speak && !podInst?.isActive() && !importing) Native.awake(false); }
+  await S.putFile('ocr:' + id, all); if (n) S.dropFile('text:' + id); if (scanning === job) { scanning = null; O.stop(); if (!R.speak && !podInst?.isActive() && !importing) Native.awake(false); }
   if (R.id === id && tried >= 0) { toast(n ? 'Done. You can now search, highlight and look up words here.' : tried ? 'No words found' : 'Nothing left to read here'); R.k = -1; if (R.mode === 'book') await go(R.pos.p, R.pos.o); else drawInk(); }
 }
 function scanSheet() {
@@ -2099,7 +2124,7 @@ const dropKept = (but = () => false) => { R.kept = (R.kept || []).filter((k) => 
 const orig = $('#orig'), stage = $('#stage'), cv = stage.querySelector('canvas'), svg = stage.querySelector('svg'); let rTask = null, pgRun = 0, preT = 0;
 async function showPage() {
   clearTimeout(preT);
-  const run = ++pgRun, n = R.pos.p; if (R.shown !== n) clearSel(); hideDef(); const fresh = R.shown !== n; if (fresh) { R.z = 1; orig.scrollTo(0, 0); } R.shown = n; status(); savePos();
+  const run = ++pgRun, n = R.pos.p; if (R.shown !== n) clearSel(); hideDef(); const fresh = R.shown !== n; if (fresh) { R.z = 1; orig.scrollTo(0, 0); } R.shown = n; status(); savePos(); plainSoon();
   try {
     const pg = await R.pdf.getPage(n); if (run !== pgRun) return; const v1 = pg.getViewport({ scale: 1 }); R.pw = v1.width; R.ph = v1.height; const lk = await locked(n); if (run !== pgRun) return; if (lk && fresh) R.z = lk.z; size(); if (fresh) { orig.scrollTop = 0; orig.scrollLeft = lk ? lk.x * stage.clientWidth : 0; }
     const w = stage.clientWidth, dpr = Math.min(2.75, devicePixelRatio || 1);
@@ -2214,7 +2239,30 @@ orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e)
 
 /* start: paint instant snapshot on frame 1 before IndexedDB opens, then hydrate seamlessly */
 $('#libDiscover').append(icon('discover')); $('#libDiscover').onclick = () => openDiscoverSheet();
-const openNews = () => { window.__learn?.close(); return import('./news.js').then((m) => m.open({ toast, S, sheet, closeSheet, connectSheet, aaSheet, copy, syncSoon, syncNow: () => syncNow(), goLesson: more.goLesson, lookupOn: lookupSetting, companySheet: (n) => More.companySheet(more, n), getDisplay: () => ({ ...P }) })); }; $('#libNews').onclick = openNews;
+const openNews = () => { window.__learn?.close(); return import('./news.js').then((m) => m.open(newsCtx())); }; $('#libNews').onclick = openNews;
+// held down for a moment, a Gemini button listens instead of opening
+function holdDown(el, f) {
+  let t = 0, did = false, x = 0, y = 0; const off = () => clearTimeout(t);
+  el.addEventListener('pointerdown', (e) => { did = false; x = e.clientX; y = e.clientY; off(); t = setTimeout(() => { did = true; try { navigator.vibrate?.(12); } catch { /* fine */ } f(); }, 480); });
+  el.addEventListener('pointermove', (e) => { if (Math.hypot(e.clientX - x, e.clientY - y) > 12) off(); }); for (const e of ['pointerup', 'pointerleave']) el.addEventListener(e, off); el.addEventListener('pointercancel', () => { off(); did = false; }); el.addEventListener('contextmenu', (e) => e.preventDefault());
+  el.addEventListener('click', (e) => { if (did) { did = false; e.preventDefault(); e.stopImmediatePropagation(); } }, true);
+}
+const newsCtx = () => ({ hold: holdDown, toast, S, sheet, closeSheet, connectSheet, aaSheet, copy, syncSoon, syncNow: () => syncNow(), goLesson: more.goLesson, lookupOn: lookupSetting, companySheet: (n) => More.companySheet(more, n), getDisplay: () => ({ ...P }) });
+/* one box for any question, and the home screen widgets */
+const readDoc = async (id, f) => { const pdf = await openPdf(f, true), x = extractor(pdf); await loadScans(id, x); return { N: pdf.numPages, text: async (p) => pdf.epub ? (await pdf.raw(p)).text : x.textOf(p), close: () => pdf.destroy() }; };
+const askCtx = () => ({ h, sheet, closeSheet, toast, connectSheet, openDoc: readDoc, goTo: more.goTo, onClose: (f) => { onClose = f; } });
+const openAsk = (o) => Promise.all([import('./ask.js'), import('./news.js')]).then(([m, N]) => { N.prime(newsCtx()); m.openAsk(askCtx(), o); }).catch(() => toast('Could not open the question box'));
+let widT = 0; const widgetsSoon = () => { if (!window.Native?.widgets) return; clearTimeout(widT); widT = setTimeout(() => { if (Native.widgetsOn()) import('./widgets.js').then((m) => m.push({ kindOf, pctOf, categoryOf })).catch(() => {}); }, 1500); };
+window.__openAt = async (to) => { // a tap on a widget
+  const i = to.indexOf(':'), what = i < 0 ? to : to.slice(0, i), id = to.slice(i + 1); if (what === 'book') return __goBook(id);
+  closeSheet(); if (R.id) closeBook(); window.__learn?.close(); window.__news?.close();
+  if (what === 'news') { const N = await import('./news.js'); if (!await N.openById(newsCtx(), id)) toast('That story is from an earlier day. Here is today’s news.'); } else if (what === 'lesson') more.goLesson(id); else if (what === 'stats') statsSheet(); else if (what === 'ask' || what === 'voice') openAsk({ voice: what === 'voice' }); else if (what === 'brief') { const N = await import('./news.js'); await N.openBrief(newsCtx()); }
+};
+// Android starts this round every two hours, and shortly before 6 (Worker.java)
+window.__quiet = (morning, no) => import('./quiet.js').then((m) => m.work({ ...newsCtx(), fresh: widgetsSoon }, { morning, tell: (o) => Native.tell(JSON.stringify(o)) })).catch(() => {}).finally(() => Native.quietDone(no));
+// while the library lies open and nobody touches it, the words of the books are read for "Only my books"
+let prepOn = false; setInterval(() => { const idle = () => !document.hidden && !R.id && $('#sheet').hidden && !($('#learn') && !$('#learn').hidden) && !($('#news') && !$('#news').hidden) && Date.now() - touched > 2e4 && !importing; if (prepOn || !S.booted || !idle()) return; prepOn = true; import('./library-search.js').then((m) => m.prepare({ openDoc: readDoc }, () => !idle())).catch(() => {}).finally(() => { prepOn = false; }); }, 3e4);
+$('#askBox').onclick = () => openAsk(); $('#askMic').append(icon('mic')); $('#askMic').onclick = () => openAsk({ voice: true }); if (window.Native?.voice) holdDown($('#askBox'), () => openAsk({ voice: true })); $('#askMic').hidden = typeof window.Native?.voice !== 'function';
 const openXray = () => import('./xray.js').then((m) => m.openXray({ R, S, h, sheet, closeSheet, toast, jump: (p, o = 0) => { $('#rd').classList.add('clean'); jump(p, o); }, connectSheet, onClose: (f) => { onClose = f; } }));
 const openRecall = () => import('./recall.js').then((m) => m.openRecall({ S, h, sheet, closeSheet, syncSoon, goTo: more.goTo, goLesson: more.goLesson, openNews }));
 const openCourse = () => { window.__news?.close(); return import('./learn.js').then((m) => m.open({ toast, S, File, Cloud, syncSoon, aaSheet, copy, getDisplay: () => ({ ...P }) })); }; $('#libLearn').onclick = openCourse;
@@ -2241,7 +2289,7 @@ S.boot().then(() => {
 let touched = Date.now(); for (const t of ['pointerdown', 'keydown', 'wheel']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { const onNews = !R.id && window.__newsActive?.(); if ((R.id || window.__learnActive?.() || onNews) && !document.hidden && (R.speak || podInst?.isActive() || Date.now() - touched < 18e4)) { const b = S.books.get(R.id), id = R.id || (onNews ? 'news' : 'course'); Cloud.addMinute(day()); Cloud.addHour(); Cloud.noteSess(); Cloud.noteRead(id, (e) => { e.m++; if (!R.id) { e.k = onNews ? 'n' : 'c'; e.t = onNews ? 'Finance news' : 'Course'; e.shelf = onNews ? 'Finance news' : 'Course'; } if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }); } }, 6e4);
 setInterval(() => { if (!document.hidden) { syncNow(); checkNews(); } }, 6e4); // about once a minute while visible
-window.__ns = { More, more, Col, brighten, R, S, File, Cloud, openFile, syncNow, look, autoSync, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, openNews, openXray, openRecall, openTableAi, openRecap, openBookMap, openConcepts, toggleSplit, togglePodcast, ensurePod, stopListen, setMode, getLens, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf, plainTap, plains, colCtx };
+window.__ns = { More, more, Col, brighten, R, S, File, Cloud, openFile, syncNow, look, autoSync, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, openNews, openAsk, openXray, openRecall, openTableAi, openRecap, openBookMap, openConcepts, toggleSplit, togglePodcast, ensurePod, stopListen, setMode, getLens, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf, plainTap, plains, colCtx };
 window.__turnDone = () => Tmod?.finishNow();
 window.__back = () => { if (!$('#sheet').hidden) { if (sheetBack) { const f = sheetBack; sheetBack = null; f(); } else closeSheet(); } else if (!$('#def').hidden || (R.id && !$('#sel').hidden)) clearSel(); else if (window.__newsBack?.()) ; else if (window.__learnBack?.()) ; else if (splMod?.back()) ; else if (R.tool) setTool(null); else if (podInst?.isActive()) { podInst.stop(); chrome(); } else if (R.speak) stopListen(); else if (R.id) closeBook(); else return false; return true; };
 // saves that could not reach the PDF (no internet, app closed) go out when the connection returns, the app comes back, or every few minutes while any wait
@@ -2260,9 +2308,9 @@ function pushAll() {
     } finally { pushJob = null; }
   })();
 }
-const checkNews = () => { try { const c = JSON.parse(localStorage.getItem('ns-news-v1') || 'null'); if (!c || navigator.onLine === false) return; const d = new Date(Date.now() - 6 * 36e5), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (c.day !== today) import('./news.js').then((m) => m.checkMorning()).catch(() => {}); } catch { /* ignore */ } };
+const checkNews = () => { try { const c = JSON.parse(localStorage.getItem('ns-news-v1') || 'null'); if (!c || navigator.onLine === false) return; const d = new Date(Date.now() - 6 * 36e5), today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; if (!(c.day >= today)) import('./news.js').then((m) => m.checkMorning()).catch(() => {}); } catch { /* ignore */ } };
 setTimeout(pushAll, 4000); setTimeout(checkNews, 5000); setTimeout(sortOld, 6000); setTimeout(() => { if (!document.hidden && !R.id) getCov().then((C) => C.startIdleCovers(covCtx())).catch(() => {}); }, 9000); setInterval(() => { if (!document.hidden && [...S.books.values()].some((b) => (unsaved(b) && !b.drive.off) || (onPhone(b) && phoneSync()))) pushAll(); }, 120000); setInterval(() => { if (!document.hidden && !R.id) { sortOnline(); brighten().catch(() => {}); } }, 25000);
-addEventListener('visibilitychange', () => { if (!document.hidden) { setTimeout(pushAll, 1500); syncNow(); checkNews(); if (!File.cloud.connected() && folders().length) setTimeout(() => autoSync().catch(() => {}), 3000); } });
+addEventListener('visibilitychange', () => { if (document.hidden) { clearTimeout(widT); if (window.Native?.widgets && Native.widgetsOn()) import('./widgets.js').then((m) => m.push({ kindOf, pctOf, categoryOf })).catch(() => {}); } else { setTimeout(pushAll, 1500); syncNow(); checkNews(); if (!File.cloud.connected() && folders().length) setTimeout(() => autoSync().catch(() => {}), 3000); } });
 setTimeout(() => More.checkFeeds(more), 9000);
 window.__resume = () => { if (!document.hidden) { setTimeout(() => More.checkFeeds(more), 4000); setTimeout(pushAll, 1500); syncNow(); checkNews(); } };
 window.__online = () => { setTimeout(pushAll, 1500); syncNow(); checkNews(); };

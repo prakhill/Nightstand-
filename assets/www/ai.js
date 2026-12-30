@@ -138,8 +138,8 @@ async function ensureSession(fresh, signal) {
 
 // Clamp every request field to the server's exact hard limits.
 export function buildBody(p) {
-  const mode = ['explain', 'simpler', 'hindi', 'ask', 'stats', 'rewrite', 'news', 'newsask', 'brief', 'xray', 'table', 'recap', 'map'].includes(p.mode) ? p.mode : 'explain';
-  const limit = ({ news: 9000, newsask: 9000, table: 9000, recap: 10000, map: 10000 })[mode] || 6000;
+  const mode = ['explain', 'simpler', 'hindi', 'ask', 'stats', 'rewrite', 'news', 'newsask', 'books', 'brief', 'xray', 'table', 'recap', 'map'].includes(p.mode) ? p.mode : 'explain';
+  const limit = ({ news: 9000, newsask: 9000, books: 9000, table: 9000, recap: 10000, map: 10000 })[mode] || 6000;
   const body = {
     text: clip(p.text, limit),
     before: clip(p.before, 3000),
@@ -169,6 +169,8 @@ export async function warm() {
 }
 
 // Stream an explanation from /api/explain with 1× session refresh on 401 and 25 s first-word timeout.
+/** How many questions are left today, as the server last said; null when it said nothing yet today. */
+export const leftToday = () => { try { const [d, n] = JSON.parse(localStorage.getItem('ns-ai-left')); return d === new Date().toISOString().slice(0, 10) ? n : null; } catch { return null; } };
 export async function streamExplain(params, { signal, onDelta, onDone } = {}) {
   if (signal?.aborted) throw { code: 'abort' };
   if (navigator.onLine === false) throw { code: 'offline' };
@@ -241,7 +243,7 @@ export async function streamExplain(params, { signal, onDelta, onDone } = {}) {
       }
       if (j.done) {
         doneFlag = true;
-        if (typeof j.left === 'number') left = j.left;
+        if (typeof j.left === 'number') { left = j.left; try { localStorage.setItem('ns-ai-left', JSON.stringify([new Date().toISOString().slice(0, 10), left])); } catch { /* fine */ } }
       }
     };
     try {

@@ -144,11 +144,11 @@ async function merge(r, reading) {
   }
   for (const [id, b] of Object.entries(r.books || {})) {
     if (gone('books/' + id, stamp(b))) continue; const l = S.books.get(id);
-    if (l) known.books[id] = b; if (!l) { if (!isDrive(b.uri)) { known.books[id] = b; continue; } const { uri, name, sha, ...rest } = b; await S.save0('books', id, { ...rest, drive: { uri, title: name, place: 'Google Drive', sha: '', saved: 0 } }, true); news++; continue; }
+    if (l) known.books[id] = b; if (!l) { if (!isDrive(b.uri)) { if (stamp(known.books[id] || {}) <= stamp(b)) known.books[id] = b; continue; } /* never an older state than the one brought back here */ const { uri, name, sha, ...rest } = b; await S.save0('books', id, { ...rest, drive: { uri, title: name, place: 'Google Drive', sha: '', saved: 0 } }, true); news++; continue; }
     const fl = finAt(l), fb = finAt(b), was = !!l.done; let hit = false; if ((b.posAt || 0) > (l.posAt || 0) && id !== reading) { Object.assign(l, { done: false }, pickKeys(b, PLACE), { opened: Math.max(b.opened || 0, l.opened || 0) || undefined }); hit = true; } else if ((b.opened || 0) > (l.opened || 0) && id !== reading) { l.opened = b.opened; hit = true; } if (fb > fl) { l.done = !!b.done; l.doneAt = fb; hit = true; } else if (fl) { l.done = was; l.doneAt = fl; } if ((b.metaAt || 0) > (l.metaAt || 0)) { const keepNew = b.kind === undefined && b.topic === undefined && b.field === undefined && b.shelfBy === undefined && b.kindBy === undefined && b.shelf === l.shelf; delete l.shelf; delete l.nameKeep; if (!keepNew) { delete l.topic; delete l.field; delete l.kind; delete l.shelfBy; delete l.kindBy; } Object.assign(l, pickKeys(b, META)); if (b.name && l.drive) l.drive.title = b.name; hit = true; } if (hit) { await S.save0('books', id, l, true); news++; }
   }
   for (const [id, m] of Object.entries(r.marks || {})) {
-    if (gone('marks/' + id, m.updated || 0)) continue; if (!S.books.has(m.book)) { if (r.books?.[m.book] && !gone('books/' + m.book, stamp(r.books[m.book]))) known.marks[id] = m; continue; }
+    if (gone('marks/' + id, m.updated || 0)) continue; if (!S.books.has(m.book)) { if (r.books?.[m.book] && !gone('books/' + m.book, stamp(r.books[m.book]))) { if ((known.marks[id]?.updated || 0) <= (m.updated || 0)) known.marks[id] = m; } continue; }
     const l = S.marks.get(id); if (!l || (l.updated || 0) < (m.updated || 0)) { await S.save0('marks', id, m, true); news++; }
   }
   if (r.days) { const d = days(); for (const [v, m] of Object.entries(r.days)) for (const [k, n] of Object.entries(m)) (d[v] ||= {})[k] = Math.max(d[v][k] || 0, n); put('ns-days', d); }
@@ -221,7 +221,9 @@ async function merge(r, reading) {
 export const state = { at: ls('ns-synced', 0), err: null, busy: false };
 let running = null, again = false;
 // brings the other devices' changes in and sends this one's out; safe to call at any time
-export function sync(reading, changed, outNow = false) {
+let restoring = null; // while a backup is brought back, everyone else waits for it
+export const sync = (reading, changed, outNow = false) => restoring ? restoring.then(() => true, () => false) : start(reading, changed, outNow);
+function start(reading, changed, outNow = false) {
   if (!G.connected() || !S.booted) return Promise.resolve(false); if (running && !outNow) { again = true; return running; }
   const run = async () => {
     state.busy = true; let news = 0;
@@ -237,11 +239,40 @@ export function sync(reading, changed, outNow = false) {
         known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, learn: o.learn, goal: o.goal, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, lists: o.lists, news: o.news, ...(known.extra ? { extra: known.extra } : {}), text: mine };
         put('ns-devices', o.devices); await S.putFile('library', known); if (!again || outNow) break;
       }
-      state.at = Date.now(); put('ns-synced', state.at); state.err = null; return true;
+      state.at = Date.now(); put('ns-synced', state.at); state.err = null; if (!outNow) setTimeout(() => backupDaily().catch(() => {}), 3000); return true;
     } catch (e) { state.err = e?.code || 'offline'; if (!e?.code) console.warn(e); return false; } finally { state.busy = false; if (running === p) running = null; changed?.(news); }
   };
   const p = (outNow && running ? running.catch(() => {}).then(run) : run());
   return running = p;
+}
+/* ---- a copy of everything once a day, in Nightstand / Backups in Drive ---- */
+const two = (n) => String(n).padStart(2, '0'), dayName = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`, KEEP = 30;
+export const backups = async () => (await G.backups()).filter((f) => /^Nightstand \d{4}-\d\d-\d\d/.test(f.name)).sort((a, b) => b.name.replace('.json', '').localeCompare(a.name.replace('.json', '')));
+export async function backup(name = `Nightstand ${dayName(new Date())} ${two(new Date().getHours())}.${two(new Date().getMinutes())}`) {
+  if (!G.connected() || !S.booted) throw { code: 'auth' }; await cache(); const o = build(false); if (!Object.keys(o.books).length) return false; // an empty library never takes the place of a full one
+  await G.keep(name + '.json', new Blob([JSON.stringify(o)], { type: 'application/json' })); for (const f of (await backups().catch(() => [])).slice(KEEP)) await G.shelf.drop(f.id).catch(() => {}); // the copy is made: tidying up may wait
+  put('ns-backup', dayName(new Date())); return true;
+}
+let daily = null; export const backupDaily = () => daily ||= makeDaily().finally(() => { daily = null; });
+async function makeDaily() { // after the first good sync of the day; the other device sees it and does not make a second one
+  const day = dayName(new Date()); if (ls('ns-backup', '') === day || !state.at || state.err || restoring || !S.books.size && !Object.keys(known?.books || {}).length) return false;
+  if ((await backups()).some((f) => f.name.includes(day))) { put('ns-backup', day); return false; } return backup(`Nightstand ${day}`);
+}
+/** Everything in the backup counts as the newest change: deleted things come back, changed things go back; what was added since stays. */
+const newest = (o) => typeof o === 'number' ? (o > 1e12 && o < 9e12 ? o : 0) : o && typeof o === 'object' ? Object.values(o).reduce((m, v) => Math.max(m, newest(v)), 0) : 0; // the latest moment written anywhere in it
+export function restore(id) { if (restoring) return restoring; const p = bringBack(id); restoring = p; return p.finally(() => { restoring = null; }); }
+async function bringBack(id) {
+  await running?.catch(() => {}); if (!await start()) throw { code: state.err || 'offline' }; // first take in what the other device did
+  const r = await G.shelf.read(id); if (r?.v !== 1 || !r.books || !r.marks) throw { code: 'This file is not a Nightstand backup.' };
+  await backup(); // the state of this moment, so that this can be undone too
+  const now = Math.max(Date.now(), newest(known), newest(build(false)), newest(Object.fromEntries(S.gone)), newest([...S.marks.values()])) + 1; // later than everything there is, also after a device whose clock runs ahead
+  const at = (o) => o && { ...o, at: now }, each = (o, f) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)])), ln = r.learn;
+  const x = { v: 1, days: r.days, hours: r.hours, sess: r.sess, pace: r.pace, read: r.read, gone: {},
+    books: each(r.books, (b) => ({ ...b, posAt: now, metaAt: now, done: !!b.done, doneAt: now })), marks: each(r.marks, (m) => ({ ...m, updated: now })),
+    folders: at(r.folders), colors: at(r.colors), queue: at(r.queue), goal: at(r.goal), wish: each(r.wish, (w) => ({ ...w, updated: now })), ratings: each(r.ratings, at),
+    lists: each(r.lists, (l) => each(l, at)), learn: ln && { ...ln, ts: { ...each({ ...(ln.done || {}), ...(ln.ts || {}) }, () => now), ...(ln.at ? { '@': now } : {}) }, pos: each(ln.pos || {}, (p) => [p[0], now]) } };
+  await merge(x); await S.putFile('library', known); // kept here at once: should Drive not answer now, the next sync takes it there
+  const synced = await start(); return { synced, books: Object.keys(r.books).length, marks: Object.keys(r.marks).length };
 }
 /** Best-effort: mark this device signed out in Drive before the token is dropped. */
 export async function signOut() {

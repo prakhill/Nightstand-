@@ -204,6 +204,10 @@ else:
     else:
         t = texts('sent to Google Gemini'); shot('bulb'); check('the bulb asks once before anything is sent', 'sent to Google Gemini' in t)
 
+# The app is closed: Android starts the news round by itself, and it comes to its end
+if int(sh('getprop ro.build.version.sdk').strip() or 0) >= 28:
+    J = 'in.prateek.nightstand 41'; sh('input keyevent 3'); time.sleep(2); sh('am kill in.prateek.nightstand'); time.sleep(1); check('the news round is planned', 'waiting' in sh('cmd jobscheduler get-job-state ' + J)); sh('cmd jobscheduler run -f ' + J); time.sleep(3)
+    check('it works while the app is closed and ends by itself', bool(wait(lambda: 'active' not in sh('cmd jobscheduler get-job-state ' + J), 110, 5)))
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
 check('Drive button leads somewhere', steps('Connect once', ('Open', True), ('Connect Google Drive', False))); shot('drive')

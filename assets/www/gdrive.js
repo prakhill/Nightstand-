@@ -121,6 +121,10 @@ export async function make(f) {
     return await create(f.name.replace(/\.(docx?|pptx?|xlsx?|odt|odp|ods|rtf)$/i, '') + '.pdf', pdf, await home(), { appProperties: { nsFrom: f.id } });
   } finally { if (temp) await call(`${API}/${idOf(temp)}?supportsAllDrives=true`, { method: 'DELETE' }).catch(() => {}); }
 }
+// the daily copies: plain files in Nightstand / Backups, marked as ours
+const backupQ = "appProperties has { key='nsBackup' and value='1' } and trashed = false";
+export const backups = async () => (await find(backupQ)).files.map((f) => ({ id: f.id, name: f.name, size: +f.size || 0 }));
+export const keep = async (name, blob) => { fCache.clear(); return create(name, blob, await home('Backups'), { appProperties: { nsBackup: '1' } }, true); }; // the folder is looked up anew each day: it may have been thrown away
 // one small private file (Drive's hidden app folder) that carries the library between devices
 export const shelf = {
   find: async () => (await json(`${API}?` + new URLSearchParams({ spaces: 'appDataFolder', q: "name = 'library.json'", fields: 'files(id,md5Checksum)', orderBy: 'createdTime' }))).files,

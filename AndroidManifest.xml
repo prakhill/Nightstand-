@@ -9,6 +9,8 @@
   <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
   <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
   <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+  <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+  <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
   <queries>
     <intent><action android:name="android.intent.action.TTS_SERVICE"/></intent>
     <package android:name="com.google.android.apps.bard"/>
@@ -24,11 +26,25 @@
     <service android:name=".SyncService" android:exported="false" android:foregroundServiceType="specialUse">
       <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Continuous personal library and book sync with Google Drive while Nightstand is in the background"/>
     </service>
+    <service android:name=".Worker" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+    <receiver android:name=".Worker$Bell" android:exported="false"/>
     <receiver android:name=".BootReceiver" android:exported="false">
       <intent-filter>
         <action android:name="android.intent.action.BOOT_COMPLETED"/>
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
       </intent-filter>
+    </receiver>
+    <receiver android:name=".Widgets$Read" android:exported="false" android:enabled="@bool/widgets" android:label="@string/w_read">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/w_read"/>
+    </receiver>
+    <receiver android:name=".Widgets$Stats" android:exported="false" android:enabled="@bool/widgets" android:label="@string/w_stats">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/w_stats"/>
+    </receiver>
+    <receiver android:name=".Widgets$Today" android:exported="false" android:enabled="@bool/widgets" android:label="@string/w_today">
+      <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/w_today"/>
     </receiver>
   </application>
 </manifest>

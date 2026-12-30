@@ -5,6 +5,7 @@
 import { Readability } from './readability.js';
 import * as More from './more.js';
 import { S } from './store.js';
+import * as Quiet from './quiet.js';
 import { upcomingEvents, formatEventDate } from './events.js';
 
 const CACHE_KEY = 'ns-news-v1';
@@ -228,6 +229,17 @@ const BODY_CSS = `
 .nw-chips{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 12px}
 .nw-chip{min-height:38px;padding:0 12px;border-radius:19px;background:var(--card);border:1px solid var(--line);font:600 13.5px/1 var(--sans);color:var(--ink);text-align:left}
 .nw-chip:active{background:var(--soft)}
+.nw-line h3{font:700 16px/1.3 var(--sans);margin:4px 0 10px}
+.nw-line{margin:0 0 18px}
+.nw-tl{list-style:none;margin:0 0 12px;padding:0 0 0 14px;border-left:2px solid var(--line)}
+.nw-tl li{position:relative;padding:0 0 12px}
+.nw-tl li::before{content:"";position:absolute;left:-20px;top:5px;width:10px;height:10px;border-radius:50%;background:var(--card);border:2px solid var(--acc);box-sizing:border-box}
+.nw-tl li.now::before{background:var(--acc)}
+.nw-tl b{display:block;font:600 12.5px/1.6 var(--sans);color:var(--dim)}
+.nw-tl b:empty{display:none}
+.nw-tl button{display:block;width:100%;text-align:left;background:none;border:0;padding:3px 0;font:500 15px/1.4 var(--sans);color:var(--ink);min-height:36px}
+.nw-tl small{display:block;color:var(--dim);font-size:12.5px}
+.nw-tl span{font:600 15px/1.4 var(--sans)}
 .nw-form{display:flex;gap:8px;align-items:center}
 .nw-form input{flex:1;min-height:44px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:0 12px;font-size:15.5px}
 .nw-thread{margin-top:14px;display:flex;flex-direction:column;gap:12px}
@@ -243,6 +255,8 @@ const I_BACK = '<svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>';
 const I_AA = '<svg viewBox="0 0 24 24"><path d="M4 18l4.5-12L13 18M5.8 14h5.4M15.5 11.5c1-.8 3.5-.8 3.5 1.3V18M19 14.5c-2.8 0-4 1-4 2.2 0 1.2 1.2 1.6 2.3 1.4 1-.2 1.7-.9 1.7-1.7"/></svg>';
 const I_BULB = '<svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/></svg>';
 const I_ASK = '<svg viewBox="0 0 24 24"><path d="M12 3l1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7zM19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8z"/></svg>';
+const I_MIC = '<svg viewBox="0 0 24 24"><path d="M12 3.5a2.8 2.8 0 0 0-2.8 2.8v5a2.8 2.8 0 0 0 5.6 0v-5A2.8 2.8 0 0 0 12 3.5zM5.8 11a6.2 6.2 0 0 0 12.4 0M12 17.2V21"/></svg>';
+const I_LINE = '<svg viewBox="0 0 24 24"><path d="M6 4v16M6 7h12M6 12.5h8M6 18h11"/></svg>';
 const I_PLAY = '<svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>';
 const I_STOP = '<svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>';
 
@@ -286,7 +300,7 @@ const storyId = (u) => {
 };
 
 const titleWords = (t) => new Set((String(t || '').toLowerCase().match(/[a-z0-9]{4,}/g) || []).filter((w) => !['with', 'from', 'that', 'this', 'will', 'have', 'been', 'over', 'into', 'amid', 'says', 'after', 'more', 'than', 'what', 'when', 'your', 'about', 'their'].includes(w)));
-const similarTitle = (a, b) => {
+export const similarTitle = (a, b) => {
   const wa = titleWords(a), wb = titleWords(b);
   if (!wa.size || !wb.size) return false;
   let same = 0;
@@ -334,6 +348,9 @@ export function parseRss(xml, source, region) {
   }
   return out;
 }
+
+/** Google News, one question; its headlines end with the paper's name. */
+export const search = async (q) => parseRss(await webFetch(`https://news.google.com/rss/search?q=${encodeURIComponent(q)}&hl=en-IN&gl=IN&ceid=IN:en`), 'Google News', 'global').map((x) => { const m = x.title.match(/^(.*\S)\s+-\s+([^-]{2,40})$/); return m ? { ...x, title: m[1], source: m[2], summary: '' } : { ...x, summary: '' }; });
 
 export function pickTop(items, count = 5, now = Date.now()) {
   const seenUrl = new Set(), uniq = [];
@@ -413,7 +430,7 @@ async function publish(ed) {
 
 // saved article texts and audio scripts of stories that are no longer shown anywhere
 function dropOld(before, after) {
-  if (!S.booted || !before) return;
+  if (!(S.booted || S.light) || !before) return;
   const live = new Set(stories(after).map((x) => x.id));
   for (const old of stories(before)) if (!live.has(old.id)) S.dropFile('news:' + old.id).catch(() => {});
   if (before.at && before.at !== after.at) S.dropFile(briefKey(before)).catch(() => {});
@@ -471,7 +488,7 @@ let selBar = null, explainBtn = null, compBtn = null, copyBtn = null, selData = 
 let view = null, curStory = null, curArticle = null, bulbOn = false, bulbBusy = false, storyRun = 0;
 let bulbAc = null, askAc = null, askHistory = [], loadingEdition = null, morningTimer = null;
 let audioRun = null, audioRate = 1, eventsOpen = false, syncWaiting = false;
-let tab = 'finance', homeSig = '', syncReadUi = () => {};
+let playBrief = null, tab = 'finance', homeSig = '', syncReadUi = () => {};
 const loadingTabs = new Map(), refreshing = new Set();
 
 function stopBriefAudio() {
@@ -517,6 +534,25 @@ function fallbackBriefScript(ed) {
   }
   parts.push('Open any story to tap the bulb for a full breakdown of every term, instrument, regulator and market impact.');
   return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+// the words of the spoken briefing: kept on this device, so it plays without internet once it is made
+let scriptJob = null, scriptKey = '';
+export function briefScript(ed) { // one job for all who wait for it: pressing Stop does not end it
+  const key = briefKey(ed); if (scriptJob && scriptKey === key) return scriptJob; scriptKey = key;
+  const job = scriptJob = (async () => {
+    const had = await ctx?.S?.getFile?.(key).catch(() => null); if (typeof had === 'string' && had.length >= 80) return had;
+    try {
+      const AI = await import('./ai.js');
+      if (AI.hasConsent() === true && navigator.onLine !== false) {
+        const list = (l) => l.map((s, i) => `${i + 1}. ${s.title} (${s.source}) — ${s.summary}`);
+        const r = await AI.streamExplain({ mode: 'brief', title: `Finance briefing ${ed.day}`, text: ['INDIA TOP 5:', ...list(ed.india), '\nGLOBAL TOP 5:', ...list(ed.global)].join('\n') });
+        if (r?.text?.trim().length > 100) { const t = r.text.replace(/[*#_`]/g, '').replace(/\s+/g, ' ').trim(); await ctx?.S?.putFile?.(key, t).catch(() => {}); return t; }
+      }
+    } catch { /* the headlines are read out instead */ }
+    return fallbackBriefScript(ed);
+  })().finally(() => { if (scriptJob === job) scriptJob = null; });
+  return job;
 }
 
 function readDisplay() {
@@ -629,7 +665,7 @@ function setHeader(title, rightBtns = [], onBack = () => back()) {
 }
 
 export async function ensureEdition(now = Date.now(), { force = false } = {}) {
-  const today = editionDay(now), has = (e) => e && e.day === today && (e.india.length || e.global.length);
+  const today = editionDay(now), has = (e) => e && e.day >= today && (e.india.length || e.global.length);
   let cached = current();
   if (!force && has(cached)) { publish(cached); return cached; }
   if (loadingEdition && !force) return loadingEdition;
@@ -645,8 +681,8 @@ export async function ensureEdition(now = Date.now(), { force = false } = {}) {
     const [india, global] = await Promise.all([fetchRegion('india'), fetchRegion('global')]);
     if (!force && has(current())) return current(); // Drive brought today's edition while the feeds were loading
     if (!india.length && !global.length) return cached?.at ? { ...cached, failed: true } : { ...emptyEd(), ...cached, day: today, failed: true };
-    const before = current() || emptyEd(), keep = (list, old) => list.length || before.day !== today ? list : old; // one region failing does not empty it
-    const next = { ...before, day: today, at: Math.max(Date.now(), (before.at || 0) + 1), india: keep(india, before.india), global: keep(global, before.global) }, read = {};
+    const before = current() || emptyEd(), keep = (list, old) => list.length || before.day < today ? list : old; // one region failing does not empty it
+    const next = { ...before, day: before.day > today ? before.day : today, at: Math.max(Date.now(), (before.at || 0) + 1), india: keep(india, before.india), global: keep(global, before.global) }, read = {};
     for (const x of stories(next)) if (before.read?.[x.id]) read[x.id] = 1;
     next.read = read;
     writeCache(next);
@@ -659,7 +695,7 @@ export async function ensureEdition(now = Date.now(), { force = false } = {}) {
 
 // one commodity's Top 5; returns { day, at, items, failed? }
 export async function ensureTab(key, now = Date.now(), { force = false, quiet = false } = {}) {
-  const today = editionDay(now), get = () => current()?.tabs?.[key], has = (t) => t && t.day === today && t.items.length;
+  const today = editionDay(now), get = () => current()?.tabs?.[key], has = (t) => t && t.day >= today && t.items.length;
   let had = get();
   if (!force && has(had)) { publish(current()); return had; }
   if (loadingTabs.has(key) && !force) return loadingTabs.get(key);
@@ -678,7 +714,7 @@ export async function ensureTab(key, now = Date.now(), { force = false, quiet = 
     }
     if (!force && has(get())) return get(); // Drive brought today's Top 5 meanwhile
     if (!items.length) return had ? { ...had, failed: true } : { day: today, at: 0, items: [], failed: true };
-    const before = current() || emptyEd(), part = { day: today, at: Math.max(Date.now(), (before.tabs?.[key]?.at || 0) + 1), items };
+    const before = current() || emptyEd(), part = { day: had?.day > today ? had.day : today, at: Math.max(Date.now(), (before.tabs?.[key]?.at || 0) + 1), items };
     const next = { ...before, tabs: { ...before.tabs, [key]: part } };
     writeCache(next);
     dropOld(before, next);
@@ -700,11 +736,11 @@ function scheduleNext6am() {
 
 export async function checkMorning(now = Date.now()) {
   const today = editionDay(now), cached = current();
-  if (cached?.day === today && (cached.india.length || cached.global.length)) return false;
+  if (cached?.day >= today && (cached.india.length || cached.global.length)) return false;
   if (navigator.onLine === false) return false;
   const ed = await ensureEdition(now);
   if (host && !host.hidden && view === 'home') { if (tab === 'finance') takeIn(ed, ed.at); else loadAndRenderHome(); }
-  return ed?.day === today && (ed.india.length > 0 || ed.global.length > 0);
+  return ed?.day >= today && (ed.india.length > 0 || ed.global.length > 0);
 }
 
 function watchSheet(onDone) {
@@ -716,6 +752,7 @@ function watchSheet(onDone) {
     ctx?.syncSoon?.();
     if (sheetOpen()) watchSheet(onDone);
     onDone?.();
+    if (window.Native?.askTell && !Native.mayTell()) Native.askTell();
   };
   const inp = el('input', { type: 'text', placeholder: 'e.g. HDFC Bank, RBI, Nifty, Gold…', 'aria-label': 'Company, sector, or regulator', style: 'margin-top:12px', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); addName(inp.value); } } });
   const cur = watchList(), have = new Set(cur.map((x) => x.k));
@@ -723,7 +760,7 @@ function watchSheet(onDone) {
   const presets = WATCH_PRESETS.filter((p) => !have.has(p.toLowerCase()));
   ctx?.sheet?.('Watchlist & Radar',
     el('p', { class: 'dim' }, 'Stories matching your companies, sectors, commodities or regulators are highlighted in your 6 AM briefing and synced across your devices.'),
-    inp, addBtn,
+    inp, addBtn, ...Quiet.switches(el),
     presets.length ? el('div', { class: 'lab' }, 'Quick add') : null,
     presets.length ? el('div', { class: 'wrap' }, ...presets.map((p) => el('button', { class: 'chip', onclick: () => addName(p) }, '+ ' + p))) : null,
     cur.length ? el('div', { class: 'lab' }, 'Watching') : null,
@@ -828,7 +865,7 @@ function renderHome(ed, quiet = false) {
     return;
   }
 
-  const today = editionDay(), stale = part.day !== today;
+  const today = editionDay(), stale = part.day < today;
   const sub = stale
     ? `Showing the ${comm ? comm.name + ' news' : '6 AM briefing'} from ${prettyDay(part.day)} (Refresh fetches today’s)`
     : comm ? `${prettyDay(part.day)} · Top 5 ${comm.name}` : `6 AM morning briefing · ${prettyDay(ed.day)} · Top 5 India & Top 5 Global`;
@@ -860,34 +897,13 @@ function renderHome(ed, quiet = false) {
   };
   setPlayUi(false);
 
-  const toggleBriefAudio = async () => {
+  const toggleBriefAudio = playBrief = async () => {
     if (audioRun) return stopBriefAudio();
     const run = { ac: new AbortController(), onStop: () => setPlayUi(false) };
     audioRun = run;
     setPlayUi(true, 'Preparing your 3-minute audio briefing…');
-    const cacheKey = briefKey(ed);
-    let script = await ctx?.S?.getFile?.(cacheKey).catch(() => null);
-    if (typeof script !== 'string' || script.length < 80) {
-      script = '';
-      try {
-        const AI = await import('./ai.js');
-        if (AI.hasConsent() === true && navigator.onLine !== false) {
-          const digest = [
-            'INDIA TOP 5:',
-            ...ed.india.map((s, i) => `${i + 1}. ${s.title} (${s.source}) — ${s.summary}`),
-            '\nGLOBAL TOP 5:',
-            ...ed.global.map((s, i) => `${i + 1}. ${s.title} (${s.source}) — ${s.summary}`),
-          ].join('\n');
-          const r = await AI.streamExplain({ mode: 'brief', title: `Finance briefing ${ed.day}`, text: digest }, { signal: run.ac.signal });
-          if (r?.text?.trim().length > 100) {
-            script = r.text.replace(/[*#_`]/g, '').replace(/\s+/g, ' ').trim();
-            await ctx?.S?.putFile?.(cacheKey, script).catch(() => {});
-          }
-        }
-      } catch { /* fall back to clean offline summary below */ }
-    }
+    const script = await briefScript(ed);
     if (audioRun !== run) return;
-    if (!script) script = fallbackBriefScript(ed);
     const sents = script.split(/(?<=[.!?])\s+/).map((x) => x.trim()).filter((x) => x.length > 2);
     for (let i = 0; i < sents.length; i++) {
       if (audioRun !== run) return;
@@ -944,7 +960,7 @@ async function loadAndRenderHome() {
   const k = tab, comm = COMMODITIES[k];
   setHeader(comm ? `${comm.name} News` : 'Finance News', [], () => close());
   const cached = current(), part = comm ? cached?.tabs?.[k] : cached;
-  if (part && part.day === editionDay() && (comm ? part.items.length : part.india.length || part.global.length)) {
+  if (part && part.day >= editionDay() && (comm ? part.items.length : part.india.length || part.global.length)) {
     renderHome(cached);
     publish(cached);
     loadAhead();
@@ -1078,7 +1094,7 @@ async function calm(stop) { while (Date.now() - lastTouch < 700) { if (stop?.())
 async function loadAhead() {
   const run = ++aheadRun, net = navigator.connection, go = () => run === aheadRun && view === 'home' && ctx && host && !host.hidden && !document.hidden && navigator.onLine !== false;
   if (net?.saveData) return; // the phone was told to spare mobile data
-  const today = editionDay(), list = (k) => { const ed = current(), p = k === 'finance' ? ed : ed?.tabs?.[k]; return p?.day !== today ? [] : k === 'finance' ? [...ed.india, ...ed.global] : p.items; };
+  const today = editionDay(), list = (k) => { const ed = current(), p = k === 'finance' ? ed : ed?.tabs?.[k]; return !(p?.day >= today) ? [] : k === 'finance' ? [...ed.india, ...ed.global] : p.items; };
   const pull2 = async (items) => { const q = items.filter((x) => !ready.has(x.id) && !tried.has(x.id)), one = async () => { for (let x; go() && (x = q.shift());) { await fetchFullStory(x, go); } }; await Promise.all([one(), one()]); };
   await wait(300);
   if (go()) await pull2(list(tab));
@@ -1086,6 +1102,7 @@ async function loadAhead() {
   for (const [k] of TABS) { if (!go()) return; if (k !== tab && !list(k).length) { await calm(); if (go()) await (k === 'finance' ? ensureEdition() : ensureTab(k, Date.now(), { quiet: true })).catch(() => {}); } }
   if (go()) await publish(current()); // the topics go to Drive once, together
   for (const [k] of TABS) if (k !== tab && go()) await pull2(list(k));
+  if (go() && new Date().getHours() < 11 && list('finance').length) await briefScript(current());
 }
 
 // what goes along with a question: prices of this minute and the newest headlines about what was asked (both free), then the other stories of the day
@@ -1094,7 +1111,7 @@ const IDLE = new Set('a an the is are was were be been do does did have has had 
 const day = (ms) => new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 // the eight prices are asked once a minute at most, and already while the question is being typed
 let priceAt = 0, priceJob = null;
-const prices = (net = !!ctx?.lookupOn?.() && navigator.onLine !== false) => {
+export const prices = (net = !!ctx?.lookupOn?.() && navigator.onLine !== false) => {
   if (!net) return Promise.resolve([]);
   if (priceJob && Date.now() - priceAt < 6e4) return priceJob;
   priceAt = Date.now();
@@ -1116,6 +1133,20 @@ export async function liveFor(q, skip = '') {
   const heads = [...(found || []).sort((x, y) => (y.at || 0) - (x.at || 0)).slice(0, 10).map((x) => line(x, true)), ...stories(current()).filter((x) => x.title !== skip).map((x) => line(x))];
   const related = ['', '', '', '']; for (const x of heads) { const i = related.findIndex((r) => r.length + x.length < 698); if (i < 0) break; related[i] += (related[i] ? '\n' : '') + x; }
   return { about: got.length ? `Live prices:\n${got.map((r) => r.line).join('\n')}` : '', related: related.filter(Boolean) };
+}
+
+// How a story came about: headlines of the past weeks about the same thing, one or two a day, oldest first
+const keyWords = (t) => { const w = t.replace(/['’]s\b/g, '').match(/[\p{L}\p{N}&][\p{L}\p{N}&.-]*[\p{L}\p{N}]/gu) || [], ok = w.filter((x) => x.length > 2 && !IDLE.has(x.toLowerCase()) && !/^\d+([.,]\d+)?$/.test(x)); const names = ok.filter((x) => /^\p{Lu}/u.test(x)); return [...new Set([...(names.length < ok.length * .8 ? names : ok.slice().sort((a, b) => b.length - a.length)), ...ok])]; }; // in a Title Written Like This every word looks like a name
+export async function timeline(item) {
+  const words = keyWords(item.title); let got = []; if (!words.length) return [];
+  for (const n of [4, 3, 2]) { if (words.length < n && n > 2) continue; got.push(...await search(words.slice(0, n).join(' ') + ' when:30d')); if (got.length >= 12) break; }
+  const own = titleWords(item.title), low = words.slice(0, 4).map((w) => w.toLowerCase()), list = [], per = {};
+  const fit = (x) => low.filter((w) => x.title.toLowerCase().includes(w)).length + [...titleWords(x.title)].filter((w) => own.has(w) && !low.includes(w)).length;
+  for (const x of got.map((x) => ({ x, n: fit(x) })).filter((g) => g.x.at && (!item.at || g.x.at <= item.at) && g.n >= 2).sort((a, b) => b.n - a.n).map((g) => g.x)) {
+    const d = iso(new Date(x.at)); if ((per[d] || 0) >= 2 || list.some((y) => similarTitle(x.title, y.title)) || similarTitle(x.title, item.title)) continue;
+    per[d] = (per[d] || 0) + 1; list.push(x); if (list.length === 12) break;
+  }
+  return list.sort((a, b) => a.at - b.at);
 }
 
 const aiErr = (e) => ({
@@ -1161,10 +1192,28 @@ async function openStory(item) {
   syncReadUi = () => { readPill.textContent = isRead(item.id) ? 'Mark unread' : 'Mark read'; };
   syncReadUi();
 
+  const lineBox = el('div', { class: 'nw-line', hidden: true }), linePill = el('button', { type: 'button', class: 'nw-pill', 'aria-expanded': 'false', onclick: () => showLine() });
+  linePill.innerHTML = I_LINE + '<span>How it developed</span>';
+  const showLine = async () => {
+    if (!lineBox.hidden) { lineBox.hidden = true; linePill.setAttribute('aria-expanded', 'false'); return; }
+    lineBox.hidden = false; linePill.setAttribute('aria-expanded', 'true'); if (lineBox._done) return;
+    if (!ctx?.lookupOn?.() || navigator.onLine === false) return lineBox.replaceChildren(el('p', { class: 'nw-status', role: 'status' }, navigator.onLine === false ? 'There is no internet right now.' : 'Online lookups are off. Switch them on in the Google Drive sheet.'));
+    lineBox.replaceChildren(el('p', { class: 'nw-status', role: 'status' }, 'Looking back over the past weeks…'));
+    const l = await timeline(item).catch(() => null); if (run !== storyRun) return; lineBox._done = !!l;
+    if (!l?.length) return lineBox.replaceChildren(el('p', { class: 'nw-status', role: 'status' }, l ? 'No earlier headlines about this were found: the story is new.' : 'The earlier headlines could not be loaded. Tap again to retry.')), l || (lineBox.addEventListener('click', () => { lineBox.hidden = true; showLine(); }, { once: true }));
+    const now = { ...item, now: true }, dates = [...l, now]; let last = '';
+    lineBox.replaceChildren(el('h3', {}, 'How it developed'), el('ol', { class: 'nw-tl' }, ...dates.map((x) => { const d = x.at ? new Date(x.at).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : 'Now', same = d === last; last = d;
+      return el('li', { class: x.now ? 'now' : '' }, el('b', {}, same ? '' : d), x.now ? el('span', {}, 'This story') : el('button', { type: 'button', onclick: () => openStory(x) }, x.title, el('small', {}, x.source))); })),
+      el('button', { type: 'button', class: 'nw-chip', onclick: () => { focusAsk(true); askGemini('Tell how this story developed, step by step in the order of the dates, what changed at each step, and what to watch next. Use the dated headlines given.', l.map((x) => `- ${day(x.at)}: ${x.title} (${x.source})`)); } }, 'Tell it as one story'));
+  };
+
   const qaThread = el('div', { class: 'nw-thread' });
   const qaStatus = el('p', { class: 'nw-status', role: 'status', hidden: true });
   const qaInput = el('input', { type: 'text', placeholder: 'Ask anything, about this story or not…', 'aria-label': 'Ask Gemini about this story', onfocus: () => { prices(); import('./ai.js').then((AI) => AI.warm?.()).catch(() => {}); }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); askGemini(qaInput.value); } } });
   const qaSubmit = el('button', { type: 'button', class: 'nw-btn', onclick: () => askGemini(qaInput.value) }, 'Ask');
+  const hear = async () => { const A = await import('./ask.js').catch(() => null), t = await A?.listen(ctx?.toast); if (t && curStory === item) { focusAsk(true); askGemini(t); } };
+  const qaMic = typeof window.Native?.voice === 'function' ? el('button', { type: 'button', class: 'ic', 'aria-label': 'Ask by voice', title: 'Ask by voice', onclick: hear }) : null; if (qaMic) qaMic.innerHTML = I_MIC;
+  if (qaMic) for (const b of [askBtn, askPill]) ctx.hold?.(b, hear); // held down: speak at once
   const qaSection = el('div', { class: 'nw-qa' },
     el('h3', {}, 'Ask Gemini anything'),
     el('p', { class: 'nw-hint' }, 'Ask about this story, other news, a company, a person, a price or anything else, or select any word above.'),
@@ -1172,7 +1221,7 @@ async function openStory(item) {
       el('button', { type: 'button', class: 'nw-chip', onclick: () => askGemini('What does this mean for Indian markets and everyday investors?') }, 'Impact on India'),
       el('button', { type: 'button', class: 'nw-chip', onclick: () => askGemini('Explain all securities, financial instruments, and governing bodies mentioned here in simple words.') }, 'Terms & regulators'),
       el('button', { type: 'button', class: 'nw-chip', onclick: () => askGemini('Explain this news in simple spoken Hindi (Devanagari), keeping standard English finance terms.') }, 'In Hindi')),
-    el('div', { class: 'nw-form' }, qaInput, qaSubmit),
+    el('div', { class: 'nw-form' }, qaInput, qaMic, qaSubmit),
     qaStatus,
     qaThread);
 
@@ -1192,7 +1241,8 @@ async function openStory(item) {
     el('div', { class: 'nw-kicker' }, `${regionLabel} · ${item.source}`),
     el('h1', {}, item.title),
     el('div', { class: 'nw-by' }, [item.source, item.at ? relTime(item.at) : ''].filter(Boolean).join(' · ')),
-    el('div', { class: 'nw-actions' }, bulbPill, askPill, readPill, ...watchPills),
+    el('div', { class: 'nw-actions' }, bulbPill, askPill, linePill, readPill, ...watchPills),
+    lineBox,
     bodyHost,
     bulbHost,
     learnBox,
@@ -1210,9 +1260,9 @@ async function openStory(item) {
     bulbHost.hidden = !bulbOn;
   };
 
-  const focusAsk = () => {
+  const focusAsk = (quiet) => {
     qaSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    setTimeout(() => qaInput.focus(), 200);
+    if (quiet !== true) setTimeout(() => qaInput.focus(), 200);
   };
 
   const ensureAiConsent = async (AI, onAllow) => {
@@ -1312,12 +1362,12 @@ async function openStory(item) {
     }
   };
 
-  const askGemini = async (rawQ) => {
+  const askGemini = async (rawQ, dated) => {
     const q = String(rawQ || '').trim();
     if (!q || curStory !== item) return;
     const AI = await import('./ai.js').catch(() => null);
     if (!AI || curStory !== item) return;
-    if (!await ensureAiConsent(AI, () => askGemini(q))) return;
+    if (!await ensureAiConsent(AI, () => askGemini(q, dated))) return;
 
     qaInput.value = '';
     askAc?.abort();
@@ -1334,7 +1384,8 @@ async function openStory(item) {
     const sv = AI.createStreamView(ansEl);
     const prev = askHistory.slice(-3).map((x) => `Reader: ${x.q}\nYou: ${x.a.slice(0, 850)}`).join('\n\n');
     try {
-      const { about, related } = await liveFor(q, item.title);
+      let { about, related } = dated ? { about: '', related: ['', '', '', ''] } : await liveFor(q, item.title);
+      if (dated) { for (const x of dated) { const i = related.findIndex((r) => r.length + x.length < 698); if (i >= 0) related[i] += (related[i] ? '\n' : '') + x; } related = related.filter(Boolean); }
       if (ac.signal.aborted) throw Object.assign(new Error('abort'), { code: 'abort' }); // another question was asked meanwhile
       if (curStory !== item) return sv.cancel();
       const r = await AI.streamExplain(
@@ -1375,6 +1426,16 @@ export async function open(c) {
   await moveOldReads();
   await loadAndRenderHome();
 }
+
+/** What the front page's question box and the widgets need, without opening the news. */
+export const prime = (c) => { ctx ||= c; };
+export const headlines = () => { const e = current(); return [...(e?.india || []), ...(e?.global || [])]; };
+/** From the notification: the briefing starts by itself. */
+export async function openBrief(c) { playBrief = null; await open(c); if (host && !host.hidden && !audioRun) playBrief?.(); }
+/** The day's stories, kept for reading without internet. */
+export async function keepStories(items) { const q = [...items], one = async () => { for (let x; (x = q.shift());) await loadStory(x, async () => true).catch(() => {}); }; await Promise.all([one(), one(), one()]); }
+export const forWidget = () => headlines().map((x) => ({ id: x.id, t: x.title.slice(0, 180), s: `${isRead(x.id) ? '✓ Read · ' : ''}${x.source}` }));
+export async function openById(c, id) { await open(c); const x = stories(current()).find((s) => s.id === id) || Quiet.told().find((s) => s.id === id); if (!host || host.hidden) return true; if (x) await openStory(x); return !!x; }
 
 export function close() {
   if (!host || host.hidden) return;

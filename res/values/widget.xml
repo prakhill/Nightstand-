@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <bool name="widgets">false</bool>
+  <color name="w_bg">#f6f3ec</color><color name="w_ink">#23272b</color><color name="w_dim">#6a6f74</color><color name="w_key">#2b5876</color><color name="w_soft">#e3ddcf</color><color name="w_onkey">#ffffff</color>
+  <string name="w_read">Continue reading</string><string name="w_read_d">Scroll through what you are reading and tap to open it at your page</string>
+  <string name="w_stats">Reading numbers</string><string name="w_stats_d">Your minutes, streak and goal; switch between day, week and month</string>
+  <string name="w_today">Today</string><string name="w_today_d">Top headlines, your next lessons and a box to ask Gemini</string>
+</resources>

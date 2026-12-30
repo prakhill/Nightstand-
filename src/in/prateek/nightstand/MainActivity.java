@@ -37,7 +37,7 @@ import org.json.*;
 /** Shows the reader (assets/www) and gives it Android's file access: pick, read, rename and overwrite PDFs in Drive, OneDrive or device storage. */
 public class MainActivity extends Activity {
   static final String HOST = "appassets.androidplatform.net", HOME = "https://" + HOST + "/index.html";
-  static final int PICK = 1, TREE = 2, REQ_NOTIF = 4;
+  static final int PICK = 1, TREE = 2, REQ_NOTIF = 4, VOICE = 5;
   static final Object FILE = new Object(); // one reader or writer at a time, so a half-written PDF is never read
   static volatile MainActivity active;
   WebView web; android.widget.FrameLayout root;
@@ -45,13 +45,14 @@ public class MainActivity extends Activity {
   final Map<String, File> parts = new ConcurrentHashMap<>();
   final Map<String, File> siteFiles = new ConcurrentHashMap<>();
   android.net.ConnectivityManager.NetworkCallback net;
-  String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready, darkBars, hidden;
+  String goTo, voiceCb; String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready, darkBars, hidden;
   int cutT, cutR, cutB, cutL; Drive drive; Dialog siteDialog; WebView siteWeb;
   android.speech.tts.TextToSpeech tts; boolean ttsOk; String nextId, nextText; float nextRate;
 
   @Override protected void onCreate(Bundle b) {
     super.onCreate(b);
-    active = this; SyncService.pageChanged();
+    active = this; Worker.appCame(); SyncService.pageChanged();
+    if (Build.VERSION.SDK_INT >= 31 && Widgets.prefs(this).getBoolean("hide", false) != lockOn()) Widgets.hide(this, lockOn());
     int bg = getPreferences(MODE_PRIVATE).getInt("bg", Color.parseColor("#eceae4"));
     darkBars = getPreferences(MODE_PRIVATE).getBoolean("dark", false);
     web = new Page(this);
@@ -101,6 +102,7 @@ public class MainActivity extends Activity {
         ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).registerDefaultNetworkCallback(net = new android.net.ConnectivityManager.NetworkCallback() { @Override public void onAvailable(android.net.Network n) { js("window.__online&&__online()"); } });
       } catch (RuntimeException e) { net = null; }
       if (SyncService.isEnabled(this) && !SyncService.running) SyncService.startIfAllowed(this);
+      io.execute(() -> Worker.plan(this));
     });
   }
 
@@ -167,7 +169,7 @@ public class MainActivity extends Activity {
   /** Android is short of memory, or the app went to the background: let go of what can be made again, so Android does not close the book. */
   @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (ready && level >= 10) js("window.__trim&&__trim()"); }
   void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
-  @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); hideBars(); if (root != null) { root.post(this::hideBars); for (int ms : new int[]{ 700, 2500, 6000, 12000 }) root.postDelayed(this::checkBars, ms); } if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
+  @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); sendViewed(); hideBars(); if (root != null) { root.post(this::hideBars); for (int ms : new int[]{ 700, 2500, 6000, 12000 }) root.postDelayed(this::checkBars, ms); } if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
   @Override protected void onPause() { hidden = true; barsAgain = true; if (root != null) root.removeCallbacks(settle); super.onPause(); }
   @Override protected void onStop() { super.onStop(); if (!isChangingConfigurations() && cover == null) leftAt = android.os.SystemClock.elapsedRealtime(); }
 
@@ -176,6 +178,8 @@ public class MainActivity extends Activity {
   private boolean lockOn() { return getPreferences(MODE_PRIVATE).getBoolean("lock", false); }
   private boolean canLock() { return Build.VERSION.SDK_INT >= 30 && getSystemService(android.hardware.biometrics.BiometricManager.class).canAuthenticate(LOCK) == android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS; }
   private static final int LOCK = 0x000000FF | 0x00008000; // BIOMETRIC_WEAK or the screen lock of the device
+  /** Behind the lock, or about to be: what a widget, a notification or another app asked for waits until it is open. */
+  private boolean locked() { return cover != null || lockOn() && canLock() && (leftAt < 0 || hidden && android.os.SystemClock.elapsedRealtime() - leftAt >= 60000); }
   void lockIfNeeded() {
     if (!lockOn() || !canLock()) { uncover(); return; }
     if (cover == null && leftAt >= 0 && android.os.SystemClock.elapsedRealtime() - leftAt < 60000) return; // back within a minute (a file chooser, another app)
@@ -187,7 +191,7 @@ public class MainActivity extends Activity {
     }
     if (!asking) recognise("Unlock Nightstand", ok -> { if (ok) { leftAt = android.os.SystemClock.elapsedRealtime(); uncover(); } });
   }
-  private void uncover() { if (cover != null) { ((ViewGroup) cover.getParent()).removeView(cover); cover = null; web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO); web.setFocusable(true); web.setFocusableInTouchMode(true); web.requestFocus(); if (siteDialog != null) siteDialog.show(); } }
+  private void uncover() { if (cover != null) { ((ViewGroup) cover.getParent()).removeView(cover); cover = null; web.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO); web.setFocusable(true); web.setFocusableInTouchMode(true); web.requestFocus(); if (siteDialog != null) siteDialog.show(); sendViewed(); } }
   private void hidePreview() { if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!lockOn()); }
   interface Known { void done(boolean ok); }
   @android.annotation.TargetApi(30) private void recognise(String title, Known f) {
@@ -239,6 +243,7 @@ public class MainActivity extends Activity {
   }
   @Override public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
     super.onRequestPermissionsResult(req, perms, res);
+    if (req == REQ_NOTIF) js("window.__mayTell&&__mayTell()");
     if (req == REQ_NOTIF && SyncService.isEnabled(this)) {
       SyncService.startIfAllowed(this);
       askBatteryOnce();
@@ -269,6 +274,7 @@ public class MainActivity extends Activity {
   @Override protected void onNewIntent(Intent i) {
     super.onNewIntent(i); if (i == null || (i.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return;
     String gb = i.getStringExtra("book"); if (gb != null) { goBook = gb; setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); return; }
+    String at = i.getStringExtra("open"); if (at != null && at.length() < 300) { goTo = at; setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); return; } // from a widget
     boolean any = false;
     // R3: SEND text/plain with an http(s) link wins over a preview picture attached in EXTRA_STREAM
     CharSequence txt = Intent.ACTION_SEND.equals(i.getAction()) ? i.getCharSequenceExtra(Intent.EXTRA_TEXT) : null;
@@ -288,11 +294,12 @@ public class MainActivity extends Activity {
     }
     if (any) { setIntent(new Intent(Intent.ACTION_MAIN)); sendViewed(); }
   }
-  @Override protected void onDestroy() { if (siteDialog != null) { try { siteDialog.dismiss(); } catch (RuntimeException ignored) {} siteDialog = null; } if (active == this) { active = null; SyncService.pageChanged(); } if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); if (root != null) root.removeAllViews(); if (web != null) web.destroy(); } // else the old page lives on beside the next one, and both save
+  @Override protected void onDestroy() { if (siteDialog != null) { try { siteDialog.dismiss(); } catch (RuntimeException ignored) {} siteDialog = null; } if (active == this) { active = null; SyncService.pageChanged(); Worker.appGone(); } if (net != null) try { ((android.net.ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(net); } catch (RuntimeException e) { /* already gone */ } if (tts != null) tts.shutdown(); super.onDestroy(); if (root != null) root.removeAllViews(); if (web != null) web.destroy(); } // else the old page lives on beside the next one, and both save
   void connected(String token, String e) { note = e == null ? "" : e; sendViewed(); }
   void sendViewed() {
-    if (!ready) return; if (note != null) { js("window.__signedIn(" + JSONObject.quote(note) + ")"); note = null; }
+    if (!ready || locked()) return; if (note != null) { js("window.__signedIn(" + JSONObject.quote(note) + ")"); note = null; }
     if (goBook != null) { js("window.__goBook(" + JSONObject.quote(goBook) + ")"); goBook = null; }
+    if (goTo != null) { js("window.__openAt(" + JSONObject.quote(goTo) + ")"); goTo = null; }
     if (link != null) { js("window.__link(" + JSONObject.quote(link) + ")"); link = null; }
     final List<Uri> l = new ArrayList<>(viewed); viewed.clear(); if (l.size() == 1) io.execute(() -> js("window.__view(" + meta(l.get(0)) + ")")); else if (!l.isEmpty()) io.execute(() -> { JSONArray a = new JSONArray(); for (Uri u : l) a.put(meta(u)); js("window.__many(" + a + ")"); });
   }
@@ -316,7 +323,7 @@ public class MainActivity extends Activity {
       if (p.equals("/_web")) {
         long cap = 40000000L; String ms = u.getQueryParameter("max");
         if (ms != null) try { long m = Long.parseLong(ms); if (m > 0 && m < cap) cap = m; } catch (NumberFormatException ignored) {}
-        return page(u.getQueryParameter("u"), cap);
+        return page(this, ua, u.getQueryParameter("u"), cap);
       }
       if (p.equals("/_site")) {
         String k = u.getQueryParameter("k");
@@ -352,7 +359,7 @@ public class MainActivity extends Activity {
     return false;
   }
   /** Fetches a web page, picture or API answer. Only over https and only from the internet, never from this device or the home network. Sent without cookies. Streams to a temp file (R1). */
-  WebResourceResponse page(String s, long cap) throws IOException {
+  static WebResourceResponse page(Context ctx, String ua, String s, long cap) throws IOException {
     java.net.URL u = new java.net.URL(s);
     for (int hop = 0; hop < 8; hop++) {
       if ("http".equals(u.getProtocol())) u = new java.net.URL("https", u.getHost(), u.getFile()); if (!"https".equals(u.getProtocol())) throw new IOException("not a web page");
@@ -367,7 +374,7 @@ public class MainActivity extends Activity {
           byte[] b = new byte[32768]; int n; long tot = 0;
           while ((n = in.read(b)) > 0) {
             tot += n; if (tot > cap) throw new IOException("too big");
-            if (f == null && tot > 524288) { f = File.createTempFile("web", ".tmp", getCacheDir()); o = new FileOutputStream(f); mem.writeTo(o); mem = null; }
+            if (f == null && tot > 524288) { f = File.createTempFile("web", ".tmp", ctx.getCacheDir()); o = new FileOutputStream(f); mem.writeTo(o); mem = null; }
             o.write(b, 0, n);
           }
           o.close();
@@ -430,6 +437,7 @@ public class MainActivity extends Activity {
   @Override protected void onActivityResult(int req, int res, Intent d) {
     hideBars(); if (root != null) root.post(this::hideBars);
     if (req == Drive.ASK) { drive.answered(res, d, this::connected); return; }
+    if (req == VOICE) { String v = voiceCb; voiceCb = null; if (v == null) return; List<String> said = res == RESULT_OK && d != null ? d.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) : null; try { reply(v, said == null || said.isEmpty() ? err("cancelled") : new JSONObject().put("t", said.get(0))); } catch (JSONException x) { reply(v, err("cancelled")); } return; }
     final String cb = pickCb; pickCb = null;
     if (cb == null && (res != RESULT_OK || d == null)) return;
     if (res != RESULT_OK || d == null) { reply(cb, new JSONArray()); return; }
@@ -456,13 +464,30 @@ public class MainActivity extends Activity {
       Intent go = new Intent(MainActivity.this, MainActivity.class).setAction(Intent.ACTION_MAIN).putExtra("book", id);
       String t = title.isEmpty() ? "Book" : title; return m.requestPinShortcut(new android.content.pm.ShortcutInfo.Builder(MainActivity.this, "book-" + id).setShortLabel(t.length() > 24 ? t.substring(0, 24) : t).setLongLabel(t).setIcon(android.graphics.drawable.Icon.createWithAdaptiveBitmap(out)).setIntent(go).build(), null);
     }
+    /** What the home screen widgets show, and the small covers in them. */
+    @JavascriptInterface public boolean widgetsOn() { return Widgets.any(MainActivity.this); }
+    @JavascriptInterface public boolean addWidget(String kind) {
+      if (Build.VERSION.SDK_INT < 31) return false; android.appwidget.AppWidgetManager m = getSystemService(android.appwidget.AppWidgetManager.class);
+      return m != null && m.isRequestPinAppWidgetSupported() && m.requestPinAppWidget(new ComponentName(MainActivity.this, "stats".equals(kind) ? Widgets.Stats.class : "today".equals(kind) ? Widgets.Today.class : Widgets.Read.class), null, null);
+    }
+    @JavascriptInterface public void widgets(String json) { if (json.length() < 200000) io.execute(() -> Widgets.put(MainActivity.this, json)); }
+    @JavascriptInterface public boolean widgetCover(String id, String b64) {
+      File f = Widgets.cover(MainActivity.this, id); if (b64.isEmpty()) return f.exists(); if (b64.length() > 100000) return false;
+      try { f.getParentFile().mkdirs(); try (OutputStream o = new FileOutputStream(f)) { o.write(Base64.decode(b64, Base64.DEFAULT)); } return true; } catch (IOException | RuntimeException e) { return false; }
+    }
+    /** Android's own speech window: it listens, not this app, so no microphone permission is needed. */
+    @JavascriptInterface public void voice(String cb, String lang) { runOnUiThread(() -> {
+      if (voiceCb != null) reply(voiceCb, err("cancelled")); voiceCb = cb;
+      try { startActivityForResult(new Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM).putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, lang).putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, lang.startsWith("hi") ? "अपना सवाल पूछिए" : "Ask your question"), VOICE); }
+      catch (RuntimeException e) { voiceCb = null; reply(cb, err("novoice")); }
+    }); }
     @JavascriptInterface public void notesPdf(String cb, String name, String list) { io.execute(() -> { try {
       if (Build.VERSION.SDK_INT < 29) { reply(cb, err("old")); return; }
       Uri u = MainActivity.this.notesPdf(name, new JSONArray(list)); reply(cb, new JSONObject().put("uri", u.toString()));
     } catch (Exception | OutOfMemoryError e) { reply(cb, err("pdf")); } }); }
     @JavascriptInterface public void sharePdf(String uri) { runOnUiThread(() -> { Uri u = Uri.parse(uri); if (!"media".equals(u.getAuthority())) return; Intent i = new Intent(Intent.ACTION_SEND).setType("application/pdf").putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION); i.setClipData(ClipData.newRawUri("", u)); startActivity(Intent.createChooser(i, "Notes")); }); }
     @JavascriptInterface public String lockState() { return !canLock() ? "none" : lockOn() ? "on" : "off"; }
-    @JavascriptInterface public void lockSet(String cb, boolean on) { runOnUiThread(() -> { if (!canLock()) { reply(cb, err("nolock")); return; } recognise(on ? "Turn on the lock" : "Turn off the lock", ok -> { if (ok) { getPreferences(MODE_PRIVATE).edit().putBoolean("lock", on).apply(); hidePreview(); leftAt = android.os.SystemClock.elapsedRealtime(); } reply(cb, ok ? new JSONObject() : err("cancelled")); }); }); }
+    @JavascriptInterface public void lockSet(String cb, boolean on) { runOnUiThread(() -> { if (!canLock()) { reply(cb, err("nolock")); return; } recognise(on ? "Turn on the lock" : "Turn off the lock", ok -> { if (ok) { leftAt = android.os.SystemClock.elapsedRealtime(); getPreferences(MODE_PRIVATE).edit().putBoolean("lock", on).apply(); hidePreview(); Widgets.hide(MainActivity.this, on); leftAt = android.os.SystemClock.elapsedRealtime(); } reply(cb, ok ? new JSONObject() : err("cancelled")); }); }); }
     @JavascriptInterface public void ready() { runOnUiThread(() -> { ready = true; sendInsets(); sendViewed(); if (folder != null) { js(folder); folder = null; } }); }
     @JavascriptInterface public String deviceInfo() {
       JSONObject o = new JSONObject();
@@ -602,6 +627,11 @@ public class MainActivity extends Activity {
         }
       });
     }
+    /** Notifications about big news and the morning briefing (Worker.java). */
+    @JavascriptInterface public boolean mayTell() { return Worker.mayTell(MainActivity.this); }
+    @JavascriptInterface public void askTell() { runOnUiThread(() -> { if (Build.VERSION.SDK_INT >= 33 && !notifOk() && !SyncService.prefs(MainActivity.this).getBoolean("asked_tell", false)) { SyncService.prefs(MainActivity.this).edit().putBoolean("asked_tell", true).apply(); requestPermissions(new String[] { android.Manifest.permission.POST_NOTIFICATIONS }, REQ_NOTIF); } else if (!Worker.mayTell(MainActivity.this)) openAppSettings(); }); }
+    @JavascriptInterface public void tell(String json) { Worker.tell(MainActivity.this, json); }
+    @JavascriptInterface public void quietDone(int no) { Worker w = Worker.busy; if (w != null) w.main.post(() -> w.done(no)); }
     @JavascriptInterface public void bgSettings() { runOnUiThread(MainActivity.this::openAppSettings); }
     @JavascriptInterface public void bgBattery() { runOnUiThread(MainActivity.this::openBatteryPrompt); }
     @JavascriptInterface public void bgAck() {

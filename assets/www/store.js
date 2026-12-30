@@ -16,6 +16,8 @@ export const S = {
   books: new Map(), marks: new Map(), gone: new Map(), booted: false, tight: false, lost: false, onchange() {}, onbooks() {}, ontouch() {},
   id: () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8),
   getFile: (k) => get('files', k), putFile: (k, v) => put('files', k, v), dropFile: (k) => drop('files', k),
+  /** Only what the quiet morning work needs: files, and the small lists to look at. Nothing is changed. */
+  async peek() { await open(); if (idb) { const r = IDBKeyRange.bound('marks/cfg-', 'marks/cfg-\uffff'), [k, v] = await Promise.all([io('docs', 'readonly', (o) => o.getAllKeys(r)), io('docs', 'readonly', (o) => o.getAll(r))]); k.forEach((x, i) => { if (v[i]?.d) this.marks.set(x.slice(6), v[i].d); }); this.light = true; } },
   async boot() {
     await open();
     if (idb) try {
@@ -45,6 +47,6 @@ export const S = {
   // the notes as they stood at each save, so an earlier state can be put back
   async backup(id, list) { const l = await get('files', 'baks:' + id) || [], z = l[l.length - 1]; if (z && JSON.stringify(z.list) === JSON.stringify(list)) return; l.push({ at: Date.now(), list }); await put('files', 'baks:' + id, l.slice(-KEEP)); },
   backups: async (id) => await get('files', 'baks:' + id) || [],
-  async forget(id) { for (const k of ['baks:', 'cover:', 'ocr:', 'mind:', '']) await drop('files', k + id); },
+  async forget(id) { for (const k of ['baks:', 'cover:', 'ocr:', 'mind:', 'text:', '']) await drop('files', k + id); },
   async removeBook(id) { for (const m of this.marksOf(id)) await this.purge('marks', m.id); await this.remove0('books', id); await this.forget(id); },
 };

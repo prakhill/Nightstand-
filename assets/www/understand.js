@@ -179,7 +179,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
     if (!q || state.busy) return;
     askInput.value = '';
     askTurn('ask', q);
-  } }, askInput, askSend);
+  } }, askInput, typeof window.Native?.voice === 'function' ? h('button', { class: 'chip', type: 'button', 'aria-label': 'Ask by voice', onclick: async () => { const t = await (await import('./ask.js')).listen(toast); if (t && !state.busy && askInput.isConnected) { askInput.value = ''; askTurn('ask', t); } } }, '🎙') : null, askSend);
 
   const useGeminiBtn = h('button', { class: 'chip', hidden: true, onclick: () => {
     AI.setConsent(true);

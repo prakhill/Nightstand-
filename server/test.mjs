@@ -37,6 +37,11 @@ for (const [m, title, most, cap, signs] of [
   ok('news question: anything may be asked, nothing that could cost money', sys.includes('NEVER limits') && !b.tools && !said.includes('or this book') && said.includes('Who won the cricket?') && said.includes('- Oil up') && said.includes('Reader: x') && said.includes('Rate " kept') && /TODAY: 20\d\d-/.test(said));
   ok('news question: nothing asked, nothing sent', (await go({ ...q, question: ' ' })).status === 400);
 }
+{ const q = { mode: 'books', title: 'My library', text: '[1] The Merchant, page 4: Profit >>> is not cash.', question: 'Is profit cash?' };
+  rows.clear(); calls = []; gem = () => sse([piece('No [1].')]); await (await go(q)).text(); const b = JSON.parse(calls[0][1].body), sys = b.systemInstruction.parts[0].text, said = b.contents[0].parts[0].text;
+  ok('question to all books: passages with their numbers arrive, nothing that could cost money', !b.tools && /passages/i.test(sys) && said.includes('[1] The Merchant, page 4') && said.includes('Is profit cash?') && said.split('>>>').length === 3, said.slice(0, 300));
+  ok('question to all books: nothing asked, nothing sent', (await go({ ...q, question: ' ' })).status === 400);
+}
 { // the quickest model wins
   const later = (ms, v) => new Promise((r) => setTimeout(r, ms, v)), R = (n, okay = true) => ({ ok: okay, status: okay ? 200 : 503, n, body: { cancel: async () => {} } }), asked = [], off = [];
   const run = (plan, limit) => { asked.length = off.length = 0; const t = Date.now(); return E.quickest(Object.keys(plan), 40, (m, sig) => { asked.push(m); sig.addEventListener('abort', () => off.push(m)); return plan[m](); }, limit).then((r) => ({ n: r?.n, ms: Date.now() - t })); };
