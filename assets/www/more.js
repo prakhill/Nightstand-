@@ -4,12 +4,23 @@ import { S } from './store.js';
 
 export const items = (n) => S.marks.get('cfg-' + n)?.items || {};
 export const live = (n) => Object.entries(items(n)).filter(([, v]) => v && !v.x);
-export const setItem = (n, k, v) => S.save('marks', 'cfg-' + n, { t: 'cfg', book: '-', items: { ...items(n), [k]: { ...v, at: Date.now() } } });
+export const setItem = (n, k, v) => { const all = { ...items(n), [k]: { ...v, at: Math.max(Date.now(), (own(items(n), k)?.at || 0) + 1) } }; /* later than what it replaces, even on a slow clock */ return S.save('marks', 'cfg-' + n, { t: 'cfg', book: '-', items: n === 'newsread' ? trimRead(all) : all }); };
 export const dropItem = (n, k) => setItem(n, k, { x: 1 });
-export const LISTS = ['words', 'lesson', 'feeds', 'watch', 'recall', 'col', 'quiz'];
+export const LISTS = ['words', 'lesson', 'feeds', 'watch', 'recall', 'col', 'quiz', 'newsread'];
 const own = (o, k) => Object.hasOwn(o, k) ? o[k] : null; // a word like "constructor" is a word, not a part of the list itself
 const newer = (a, b) => !a ? b : !b ? a : (a.at || 0) !== (b.at || 0) ? ((a.at || 0) > (b.at || 0) ? a : b) : (JSON.stringify(a) >= JSON.stringify(b) ? a : b);
 export const joinItems = (a = {}, b = {}) => { const o = {}; for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) if (k !== '__proto__') o[k] = newer(own(a, k), own(b, k)); return o; };
+// which news stories are read travels too, but only the newest 800 marks are kept (trimmed after every merge, or an old one would come back from Drive)
+export const NEWSREAD_MAX = 800;
+export const trimRead = (o) => { const e = Object.entries(o); return e.length <= NEWSREAD_MAX ? o : Object.fromEntries(e.sort((a, b) => (b[1].at || 0) - (a[1].at || 0) || (a[0] < b[0] ? -1 : 1)).slice(0, NEWSREAD_MAX)); };
+export const joinList = (n, a, b) => n === 'newsread' ? trimRead(joinItems(a, b)) : joinItems(a, b);
+// the news edition: Finance (india + global) and each commodity tab carry their own time of fetching, and the newest one wins on its own
+const newsPart = (a, b) => !a?.at ? b : !b?.at ? a : a.at !== b.at ? (a.at > b.at ? a : b) : (JSON.stringify(a) >= JSON.stringify(b) ? a : b);
+export const joinNews = (a, b) => {
+  const fin = (x) => x?.at ? { day: x.day, at: x.at, india: x.india || [], global: x.global || [] } : null, f = newsPart(fin(a), fin(b)) || { day: '', at: 0, india: [], global: [] }, tabs = {};
+  for (const k of [...new Set([...Object.keys(a?.tabs || {}), ...Object.keys(b?.tabs || {})])].sort()) { const t = newsPart(a?.tabs?.[k], b?.tabs?.[k]); if (t?.at) tabs[k] = { day: t.day, at: t.at, items: t.items || [] }; }
+  return { day: f.day, at: f.at, india: f.india, global: f.global, tabs };
+};
 
 const web = async (u) => { const r = await fetch('/_web?max=6000000&u=' + encodeURIComponent(u)).catch(() => null); if (!r?.ok) throw { code: navigator.onLine === false ? 'offline' : 'web' }; return new TextDecoder().decode(await r.arrayBuffer()); };
 const oops = (e) => ({ offline: 'There is no internet right now.', auth: 'Connect Google Drive first: it is also the key to the explanations.', limit: 'The free limit for today is used up. It works again tomorrow.', unavailable: 'This needs the Android app.' }[e?.code] || 'That did not work just now. Try again in a minute.');

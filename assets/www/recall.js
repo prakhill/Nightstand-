@@ -77,8 +77,9 @@ export async function buildDeck(S, now = Date.now()) {
     const ed = JSON.parse(localStorage.getItem('ns-news-v1') || 'null');
     const log = JSON.parse(localStorage.getItem('ns-news-log') || '{}') || {};
     if (ed) {
-      for (const s of [...(ed.india || []), ...(ed.global || [])]) {
-        if (!ed.read?.[s.id] && !log[s.id]) continue;
+      const marks = More.items('newsread');
+      for (const s of [...(ed.india || []), ...(ed.global || []), ...Object.values(ed.tabs || {}).flatMap((t) => t.items || [])]) {
+        if (marks[s.id] ? !marks[s.id].r : !ed.read?.[s.id] && !log[s.id]) continue;
         const id = 'n:' + s.id;
         cards.push({
           id, kind: 'Finance news',

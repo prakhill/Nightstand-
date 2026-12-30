@@ -1,13 +1,16 @@
 // Finance News briefing: Top 5 India + Top 5 Global free finance news, refreshed every morning at 6:00 AM.
+// Commodity tabs (Gold, Silver, Crude Oil, Natural Gas, Copper): one Top 5 each. Refresh fetches the latest; editions and read marks sync between devices.
 // Includes 3-minute Morning Audio Briefing, News <-> Finance Course auto-links, and synced Personal Watchlist & Impact Radar.
 // Loaded lazily from the Library header. Uses a shadow root for chrome and a light-DOM slot for article text so Android text selection works natively.
 import { Readability } from './readability.js';
 import * as More from './more.js';
+import { S } from './store.js';
 import { upcomingEvents, formatEventDate } from './events.js';
 import { startScrambleWait, animateResolve } from './scramble.js';
 
 const CACHE_KEY = 'ns-news-v1';
 const LOG_KEY = 'ns-news-log';
+const MOVED_KEY = 'ns-news-log-moved';
 const TWO = (n) => String(n).padStart(2, '0');
 const iso = (d) => `${d.getFullYear()}-${TWO(d.getMonth() + 1)}-${TWO(d.getDate())}`;
 export const editionDay = (now = Date.now()) => iso(new Date(now - 6 * 36e5)); // rolls over sharply at 6:00 AM local time
@@ -28,6 +31,24 @@ const FEEDS = {
     { name: 'The Guardian', u: 'https://www.theguardian.com/uk/business/rss' },
   ],
 };
+
+// Commodity tabs: publishers' own free feeds (their links open the full article). `re` says what a story must be about.
+const BL = (s) => `https://www.thehindubusinessline.com/markets/${s}/feeder/default.rss`, MINING = (s) => ({ name: 'Mining.com', u: `https://www.mining.com/commodity/${s}/feed/` });
+const ET = { name: 'Economic Times', u: 'https://economictimes.indiatimes.com/markets/commodities/rssfeeds/1808152121.cms' };
+const BLC = { name: 'BusinessLine', u: BL('commodities') }, BLG = { name: 'BusinessLine Gold', u: BL('gold') }, FXS = { name: 'FXStreet', u: 'https://www.fxstreet.com/rss/news' };
+const OILP = { name: 'OilPrice', u: 'https://oilprice.com/rss/main' }, RIG = { name: 'Rigzone', u: 'https://www.rigzone.com/news/rss/rigzone_latest.aspx' };
+const CNBCE = { name: 'CNBC Energy', u: 'https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=19836768' };
+export const COMMODITIES = {
+  gold: { name: 'Gold', q: 'gold price', re: /\b(gold|bullion|sovereign gold bonds?)\b/i, feeds: [BLG, ET, MINING('gold'), FXS] },
+  silver: { name: 'Silver', q: 'silver price', re: /\b(silver)\b/i, feeds: [MINING('silver'), BLG, ET, FXS] },
+  crude: { name: 'Crude Oil', q: 'crude oil price', re: /\b(crude|brent|wti|opec\+?|oil (price|prices|market|supply|demand|output|futures)|oil (rises|falls|slips|gains|jumps|drops|extends|settles))\b/i, feeds: [OILP, ET, BLC, CNBCE, RIG] },
+  natgas: { name: 'Natural Gas', q: 'natural gas price', re: /\b(natural gas|natgas|lng|henry hub|gas (price|prices|futures|storage|supply|demand))\b/i, feeds: [{ name: 'NGI', u: 'https://www.naturalgasintel.com/feed/' }, OILP, RIG, CNBCE, ET, BLC] },
+  copper: { name: 'Copper', q: 'copper price', re: /\b(copper)\b/i, feeds: [MINING('copper'), ET, BLC, { name: 'Northern Miner', u: 'https://www.northernminer.com/feed/' }] },
+};
+const TABS = [['finance', 'Finance'], ...Object.entries(COMMODITIES).map(([k, c]) => [k, c.name])];
+const gnews = (q) => `https://news.google.com/rss/search?q=${encodeURIComponent(q + ' when:2d')}&hl=en-IN&gl=IN&ceid=IN:en`; // only to fill up a thin day
+const COMM_JUNK = /\b(rates? today|today['’]?s (gold|silver) (rate|price)|(gold|silver) rates? in india|according to fxstreet|price today in|rates? in (delhi|mumbai|chennai|kolkata|bengaluru|hyderabad|your city)|gold medals?|gold coast|silver screen|silver jubilee|silver medals?|stocks? to buy)\b/i;
+const MARKET_WORDS = /\b(price|prices|futures|market|demand|supply|output|rally|rallies|falls?|rises?|gains?|slips?|jumps?|drops?|record|inventor(y|ies)|storage|exports?|imports?|mine|mining|forecast|outlook|fed|dollar|tariffs?|opec|mcx|etf)\b/gi;
 
 // News <-> Finance Course auto-links: real-world news concepts mapped directly to exact Course lesson IDs
 const CONCEPT_LINKS = [
@@ -154,6 +175,12 @@ const BODY_CSS = `
 .nw-ev-r{font:600 12px/1 var(--sans);padding:4px 8px;border-radius:10px;border:1px solid var(--line);color:var(--ink)}
 .nw-ev h4{font:650 16px/1.3 var(--ff,Literata,serif);margin:0 0 3px}.nw-ev p{margin:0 0 9px;font-size:14px;line-height:1.45;color:var(--mute)}
 .nw-ev .nw-chip{min-height:44px;border-radius:22px}
+.nw-tabs{display:flex;gap:6px;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:none;margin:0 0 10px;position:relative}
+.nw-tabs::-webkit-scrollbar{display:none}
+.nw-tabs .nw-pill{flex:none;min-height:44px;border-radius:22px;white-space:nowrap}
+.nw-fresh{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px;font-size:13px;color:var(--mute)}
+.nw .nw-fresh .nw-refresh{flex:none;min-height:44px;min-width:44px;border-radius:22px}
+.nw-refresh:disabled{opacity:.55}
 .nw-sec{margin:0 0 24px}
 .nw-sec h2{font:650 13px/1.2 var(--sans);letter-spacing:.07em;text-transform:uppercase;color:var(--acc);margin:0 0 10px;padding-bottom:6px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline}
 .nw-sec h2 span{font-weight:500;color:var(--mute);letter-spacing:0;text-transform:none;font-size:12.5px}
@@ -285,7 +312,7 @@ const prettyDay = (dStr) => {
 };
 
 async function webFetch(u) {
-  const r = await fetch('/_web?max=6000000&u=' + encodeURIComponent(u)).catch(() => null);
+  const r = await fetch('/_web?max=6000000&u=' + encodeURIComponent(u), { cache: 'no-store' }).catch(() => null);
   if (!r?.ok) throw { code: navigator.onLine === false ? 'offline' : 'web' };
   return new TextDecoder('utf-8').decode(await r.arrayBuffer());
 }
@@ -302,7 +329,8 @@ export function parseRss(xml, source, region) {
     const title = stripHtml(g(e, 'title'));
     if (!link || !title || title.length < 18 || JUNK_URL.test(link) || FLUFF.test(title)) continue;
     const summary = stripHtml(g(e, 'description') || g(e, 'summary')).slice(0, 320);
-    const at = Date.parse(g(e, 'pubDate') || g(e, 'published') || g(e, 'updated')) || 0;
+    const when = g(e, 'pubDate') || g(e, 'published') || g(e, 'updated');
+    const at = Date.parse(/^\d{4}-\d\d-\d\d \d\d:\d\d(:\d\d)?$/.test(when) ? when.replace(' ', 'T') + 'Z' : when) || 0;
     out.push({ id: storyId(link), region, source, title, summary, link, at });
   }
   return out;
@@ -333,16 +361,94 @@ export function pickTop(items, count = 5, now = Date.now()) {
   return picked.map(({ _s, ...x }) => x);
 }
 
+export function pickCommodity(items, key, count = 5, now = Date.now()) {
+  const { re } = COMMODITIES[key];
+  const scored = items.map((it) => {
+    const inTitle = re.test(it.title), inSum = (String(it.summary).match(new RegExp(re.source, 'gi')) || []).length;
+    if ((!inTitle && inSum < 2) || COMM_JUNK.test(it.title) || (it.at && now - it.at > 10 * 864e5)) return null;
+    const fresh = Math.max(0, 72 - (it.at ? Math.max(0, (now - it.at) / 36e5) : 36)) / 72;
+    return { ...it, _s: fresh * 10 + (inTitle ? 6 : 0) + Math.min(4, (it.title.match(MARKET_WORDS) || []).length) + (it.summary.length > 40 ? 1 : 0) };
+  }).filter(Boolean).sort((a, b) => b._s - a._s || (b.at || 0) - (a.at || 0));
+  const uniq = [];
+  for (const it of scored) if (!uniq.some((u) => u.link === it.link || similarTitle(u.title, it.title))) uniq.push(it);
+  const picked = [], per = new Map();
+  for (const it of uniq) { const n = per.get(it.source) || 0; if (n < 2 && picked.length < count) { per.set(it.source, n + 1); picked.push(it); } }
+  for (const it of uniq) if (picked.length < count && !picked.includes(it)) picked.push(it);
+  return picked.map(({ _s, ...x }) => x);
+}
+
 function readCache() {
   try {
     const c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
-    if (c && typeof c === 'object' && Array.isArray(c.india) && Array.isArray(c.global)) return c;
+    if (c && typeof c === 'object' && Array.isArray(c.india) && Array.isArray(c.global)) return { ...c, tabs: c.tabs || {} };
   } catch { /* ignore */ }
   return null;
 }
 
 function writeCache(c) {
   try { localStorage.setItem(CACHE_KEY, JSON.stringify(c)); } catch { /* ignore */ }
+}
+
+const stories = (ed) => [...(ed?.india || []), ...(ed?.global || []), ...Object.values(ed?.tabs || {}).flatMap((t) => t.items || [])];
+const emptyEd = () => ({ day: '', at: 0, india: [], global: [], tabs: {}, read: {} });
+
+// what this device shows: its own copy joined with the one that came from Drive, the newest of each tab
+function current() {
+  const local = readCache(), synced = S.marks.get('cfg-news');
+  if (!synced) return local;
+  const joined = More.joinNews(local, synced);
+  if (local && JSON.stringify(More.joinNews(local)) === JSON.stringify(joined)) return local;
+  const next = { ...joined, read: local?.read || {} };
+  writeCache(next);
+  dropOld(local, next);
+  return next;
+}
+
+async function publish(ed) {
+  if (!S.booted) return;
+  const had = S.marks.get('cfg-news'), next = More.joinNews(had, ed);
+  if (had && JSON.stringify(next) === JSON.stringify(More.joinNews(had))) return;
+  await S.save('marks', 'cfg-news', { t: 'cfg', book: '-', ...next }).catch(() => {});
+  ctx?.syncSoon?.();
+}
+
+// saved article texts and audio scripts of stories that are no longer shown anywhere
+function dropOld(before, after) {
+  if (!S.booted || !before) return;
+  const live = new Set(stories(after).map((x) => x.id));
+  for (const old of stories(before)) if (!live.has(old.id)) S.dropFile('news:' + old.id).catch(() => {});
+  if (before.at && before.at !== after.at) S.dropFile(briefKey(before)).catch(() => {});
+}
+const briefKey = (ed) => `news:brief:${ed.day}:${ed.at}`;
+
+// before fetching a different set of stories, give Drive a moment to hand over the other device's
+const pull = () => Promise.race([Promise.resolve((ctx?.syncNow || window.__ns?.syncNow)?.()).catch(() => {}), new Promise((r) => setTimeout(r, 4000))]);
+
+export function isRead(id) {
+  const m = More.items('newsread')[id];
+  if (m) return !!m.r;
+  if (readCache()?.read?.[id]) return true;
+  try { return !!JSON.parse(localStorage.getItem(LOG_KEY) || '{}')?.[id]; } catch { return false; }
+}
+
+// reads noted before they synced move into the synced list once, keeping when they were read
+async function moveOldReads() {
+  if (!S.booted || localStorage.getItem(MOVED_KEY)) return;
+  let log = {};
+  try { log = JSON.parse(localStorage.getItem(LOG_KEY) || '{}') || {}; } catch { /* nothing readable to move */ }
+  const have = More.items('newsread'), add = Object.entries(log).filter(([k]) => !Object.hasOwn(have, k)).map(([k, at]) => [k, { r: 1, at: Number(at) || 1 }]);
+  if (add.length) {
+    try { await S.save('marks', 'cfg-newsread', { t: 'cfg', book: '-', items: More.trimRead({ ...Object.fromEntries(add), ...More.items('newsread') }) }); } catch { return; }
+    ctx?.syncSoon?.();
+  }
+  try { localStorage.setItem(MOVED_KEY, '1'); } catch { /* tried again next time */ }
+}
+
+async function setRead(id, on) {
+  const had = More.items('newsread')[id];
+  if (had && !!had.r === on) return;
+  await More.setItem('newsread', id, { r: on ? 1 : 0 });
+  ctx?.syncSoon?.();
 }
 
 function recordRead(id) {
@@ -366,7 +472,9 @@ let selBar = null, explainBtn = null, compBtn = null, copyBtn = null, selData = 
 let view = null, curStory = null, curArticle = null, bulbOn = false, bulbBusy = false, storyRun = 0, activeScramble = () => {};
 const stopAllScramble = () => { const f = activeScramble; activeScramble = () => {}; f(true); };
 let bulbAc = null, askAc = null, askHistory = [], loadingEdition = null, morningTimer = null;
-let audioRun = null, audioRate = 1, eventsOpen = false;
+let audioRun = null, audioRate = 1, eventsOpen = false, syncWaiting = false;
+let tab = 'finance', homeSig = '', syncReadUi = () => {};
+const loadingTabs = new Map(), refreshing = new Set();
 
 function stopBriefAudio() {
   const r = audioRun;
@@ -377,6 +485,7 @@ function stopBriefAudio() {
   try { window.speechSynthesis?.cancel?.(); } catch { /* ignore */ }
   r.done?.(null);
   r.onStop?.();
+  if (syncWaiting) queueMicrotask(() => { if (syncWaiting && view === 'home' && !audioRun) { syncWaiting = false; synced(); } }); // what arrived while it was reading
 }
 
 function speakLine(text, rate) {
@@ -439,6 +548,8 @@ function hideSel() {
   if (selBar) selBar.hidden = true;
 }
 
+const regionName = (r) => COMMODITIES[r]?.name || (r === 'india' ? 'India Finance' : 'Global Finance');
+
 function checkSel() {
   if (view !== 'story' || !curStory) return hideSel();
   const sl = document.getSelection();
@@ -458,8 +569,8 @@ function checkSel() {
     meta: {
       title: curStory.title,
       author: curStory.source,
-      chapter: curStory.region === 'india' ? 'India Finance News' : 'Global Finance News',
-      about: `A finance news story from ${curStory.source}. Explain any security, financial instrument, governing body, person, company, or market impact in plain words.`,
+      chapter: regionName(curStory.region) + ' News',
+      about: `A ${COMMODITIES[curStory.region] ? COMMODITIES[curStory.region].name + ' market' : 'finance'} news story from ${curStory.source}. Explain any security, financial instrument, governing body, person, company, or market impact in plain words.`,
       before: idx >= 0 ? full.slice(Math.max(0, idx - 900), idx).trim() : (lIdx >= 0 ? local.slice(0, lIdx).trim() : ''),
       after: idx >= 0 ? full.slice(idx + text.length, idx + text.length + 700).trim() : (lIdx >= 0 ? local.slice(lIdx + text.length).trim() : ''),
     },
@@ -519,34 +630,65 @@ function setHeader(title, rightBtns = [], onBack = () => back()) {
   topBar.append(b, h, ...rightBtns, aa);
 }
 
-export async function ensureEdition(now = Date.now()) {
-  const today = editionDay(now);
-  const cached = readCache();
-  if (cached && cached.day === today && (cached.india.length || cached.global.length)) return cached;
-  if (loadingEdition) return loadingEdition;
-  if (navigator.onLine === false) return cached || { day: today, at: 0, india: [], global: [], read: {}, offline: true };
+export async function ensureEdition(now = Date.now(), { force = false } = {}) {
+  const today = editionDay(now), has = (e) => e && e.day === today && (e.india.length || e.global.length);
+  let cached = current();
+  if (!force && has(cached)) { publish(cached); return cached; }
+  if (loadingEdition && !force) return loadingEdition;
+  await loadingEdition; // Refresh means now: not a load that was already under way
+  if (navigator.onLine === false) return cached || { ...emptyEd(), day: today, offline: true };
 
   loadingEdition = (async () => {
+    if (!force) { await pull(); cached = current(); if (has(cached)) return cached; }
     const fetchRegion = async (region) => {
       const lists = await Promise.all(FEEDS[region].map((f) => webFetch(f.u).then((xml) => parseRss(xml, f.name, region)).catch(() => [])));
       return pickTop(lists.flat(), 5, now);
     };
     const [india, global] = await Promise.all([fetchRegion('india'), fetchRegion('global')]);
-    if (!india.length && !global.length) return cached || { day: today, at: 0, india: [], global: [], read: {}, failed: true };
-    const oldRead = cached?.read || {}, keepRead = {};
-    const liveIds = new Set([...india, ...global].map((x) => x.id));
-    for (const id of liveIds) if (oldRead[id]) keepRead[id] = 1;
-    const next = { day: today, at: now, india, global, read: keepRead };
+    if (!force && has(current())) return current(); // Drive brought today's edition while the feeds were loading
+    if (!india.length && !global.length) return cached?.at ? { ...cached, failed: true } : { ...emptyEd(), ...cached, day: today, failed: true };
+    const before = current() || emptyEd(), keep = (list, old) => list.length || before.day !== today ? list : old; // one region failing does not empty it
+    const next = { ...before, day: today, at: Math.max(Date.now(), (before.at || 0) + 1), india: keep(india, before.india), global: keep(global, before.global) }, read = {};
+    for (const x of stories(next)) if (before.read?.[x.id]) read[x.id] = 1;
+    next.read = read;
     writeCache(next);
-    if (ctx?.S?.dropFile && cached) {
-      for (const old of [...(cached.india || []), ...(cached.global || [])]) {
-        if (!liveIds.has(old.id)) ctx.S.dropFile('news:' + old.id).catch(() => {});
-      }
-      if (cached.day && cached.day !== today) ctx.S.dropFile('news:brief:' + cached.day).catch(() => {});
-    }
+    dropOld(before, next);
+    await publish(next);
     return next;
   })().finally(() => { loadingEdition = null; });
   return loadingEdition;
+}
+
+// one commodity's Top 5; returns { day, at, items, failed? }
+export async function ensureTab(key, now = Date.now(), { force = false } = {}) {
+  const today = editionDay(now), get = () => current()?.tabs?.[key], has = (t) => t && t.day === today && t.items.length;
+  let had = get();
+  if (!force && has(had)) { publish(current()); return had; }
+  if (loadingTabs.has(key) && !force) return loadingTabs.get(key);
+  await loadingTabs.get(key);
+  if (navigator.onLine === false) return had || { day: today, at: 0, items: [], offline: true };
+
+  const run = (async () => {
+    if (!force) { await pull(); had = get(); if (has(had)) return had; }
+    const c = COMMODITIES[key];
+    const lists = await Promise.all(c.feeds.map((f) => webFetch(f.u).then((xml) => parseRss(xml, f.name, key)).catch(() => [])));
+    let items = pickCommodity(lists.flat(), key, 5);
+    if (items.length < 5) {
+      const extra = await webFetch(gnews(c.q)).then((xml) => parseRss(xml, 'Google News', key)).catch(() => []);
+      for (const x of extra) { const m = x.title.match(/^(.*\S)\s+-\s+([^-]{2,40})$/); if (m) { x.title = m[1]; x.source = m[2]; } x.summary = ''; }
+      items = [...items, ...pickCommodity(extra, key, 10).filter((x) => !items.some((y) => similarTitle(x.title, y.title)))].slice(0, 5);
+    }
+    if (!force && has(get())) return get(); // Drive brought today's Top 5 meanwhile
+    if (!items.length) return had ? { ...had, failed: true } : { day: today, at: 0, items: [], failed: true };
+    const before = current() || emptyEd(), part = { day: today, at: Math.max(Date.now(), (before.tabs?.[key]?.at || 0) + 1), items };
+    const next = { ...before, tabs: { ...before.tabs, [key]: part } };
+    writeCache(next);
+    dropOld(before, next);
+    await publish(next);
+    return part;
+  })().finally(() => { loadingTabs.delete(key); });
+  loadingTabs.set(key, run);
+  return run;
 }
 
 function scheduleNext6am() {
@@ -559,11 +701,11 @@ function scheduleNext6am() {
 }
 
 export async function checkMorning(now = Date.now()) {
-  const today = editionDay(now), cached = readCache();
+  const today = editionDay(now), cached = current();
   if (cached?.day === today && (cached.india.length || cached.global.length)) return false;
   if (navigator.onLine === false) return false;
   const ed = await ensureEdition(now);
-  if (host && !host.hidden && view === 'home') renderHome(ed);
+  if (host && !host.hidden && view === 'home') { if (tab === 'finance') renderHome(ed, true); else loadAndRenderHome(); }
   return ed?.day === today && (ed.india.length > 0 || ed.global.length > 0);
 }
 
@@ -609,28 +751,100 @@ function eventsStrip() {
       typeof window.__explain === 'function' ? el('button', { type: 'button', class: 'nw-chip', 'aria-label': `Ask Gemini about ${e.title}`, onclick: () => ask(e) }, 'Ask Gemini') : null)));
 }
 
+const signature = (ed) => {
+  const list = tab === 'finance' ? [...(ed?.india || []), ...(ed?.global || [])] : ed?.tabs?.[tab]?.items || [];
+  return JSON.stringify([tab, editionDay(), tab === 'finance' ? ed?.at : ed?.tabs?.[tab]?.at, list.map((x) => x.id + (isRead(x.id) ? 1 : 0)), watchList().map((w) => w.k)]);
+};
+
+function card(it, wl) {
+  const seen = isRead(it.id), hits = watchHits(it, wl);
+  return el('button', { type: 'button', class: 'nw-card' + (seen ? ' seen' : '') + (hits.length ? ' watched' : ''), onclick: () => openStory(it) },
+    el('div', { class: 'nw-meta' },
+      el('span', { class: 'nw-src' }, it.source),
+      it.at ? el('span', {}, '· ' + relTime(it.at)) : null,
+      ...hits.slice(0, 2).map((w) => el('span', { class: 'nw-wbadge' }, '★ ' + w.name)),
+      seen ? el('span', { class: 'nw-done' }, '✓ Read') : null),
+    el('h3', {}, it.title),
+    it.summary ? el('p', {}, it.summary) : null);
+}
+
+const section = (label, list, wl) => el('div', { class: 'nw-sec' },
+  el('h2', {}, label, el('span', {}, `${list.length} ${list.length === 1 ? 'story' : 'stories'}`)),
+  ...(list.length ? list.map((it) => card(it, wl)) : [el('p', { class: 'nw-status' }, 'No stories available in this section today.')]));
+
+function tabBar() {
+  return el('div', { class: 'nw-tabs', role: 'tablist', 'aria-label': 'News topic' }, ...TABS.map(([k, name]) =>
+    el('button', { type: 'button', role: 'tab', class: 'nw-pill' + (k === tab ? ' on' : ''), 'data-tab': k, 'aria-selected': String(k === tab), onclick: () => { if (k === tab) return; tab = k; scroller.scrollTop = 0; loadAndRenderHome(); } }, name)));
+}
+
+function refreshRow(at) {
+  const busy = refreshing.has(tab);
+  const time = at ? new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+  return el('div', { class: 'nw-fresh' },
+    el('span', { role: 'status' }, time ? `Updated ${time}` : ''),
+    el('button', { type: 'button', class: 'nw-pill nw-refresh', disabled: busy, onclick: () => refresh() }, busy ? 'Refreshing…' : '↻ Refresh'));
+}
+
+async function refresh() {
+  const k = tab;
+  if (refreshing.has(k)) return;
+  if (navigator.onLine === false) return ctx?.toast?.('You are offline. Refresh works once you are back online.');
+  refreshing.add(k);
+  const paint = () => { if (host && !host.hidden && view === 'home' && tab === k) renderHome(current(), true); };
+  paint();
+  let r;
+  try { r = k === 'finance' ? await ensureEdition(Date.now(), { force: true }) : await ensureTab(k, Date.now(), { force: true }); }
+  finally { refreshing.delete(k); }
+  if (r?.failed) ctx?.toast?.('Could not reach the news feeds just now.');
+  paint();
+}
+
+// put a rendered home on screen, keeping the tab bar where it was slid to
+function paintHome(...nodes) {
+  const x = wrap.querySelector('.nw-tabs')?.scrollLeft || 0, bar = tabBar();
+  wrap.replaceChildren(bar, ...nodes.filter(Boolean));
+  bar.scrollLeft = x;
+  const on = bar.querySelector('.on');
+  if (on && (on.offsetLeft < bar.scrollLeft || on.offsetLeft + on.offsetWidth > bar.scrollLeft + bar.clientWidth)) bar.scrollLeft = on.offsetLeft - 8;
+}
+
 function renderHome(ed, quiet = false) {
   stopAllScramble();
-  view = 'home'; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false;
+  view = 'home'; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false; syncReadUi = () => {};
   bulbAc?.abort(); askAc?.abort(); stopBriefAudio(); stopAllScramble(); hideSel();
-  setHeader('Finance News', [], () => close());
+  const comm = COMMODITIES[tab], part = comm ? ed?.tabs?.[tab] : ed;
+  setHeader(comm ? `${comm.name} News` : 'Finance News', [], () => close());
   wrap.className = quiet ? 'nw' : 'nw enter';
+  const top = scroller.scrollTop;
   if (!quiet) scroller.scrollTop = 0;
+  homeSig = signature(ed);
+  syncWaiting = false;
 
-  if (!ed || (!ed.india.length && !ed.global.length)) {
-    const msg = navigator.onLine === false || ed?.offline
-      ? 'You are offline. Today’s 6 AM finance briefing will load automatically once you are back online.'
+  const empty = comm ? !part?.items?.length : !ed || (!ed.india.length && !ed.global.length);
+  if (empty) {
+    const msg = navigator.onLine === false || part?.offline
+      ? `You are offline. ${comm ? comm.name + ' news' : 'Today’s 6 AM finance briefing'} will load once you are back online.`
       : 'Could not reach the news feeds just now. Check your connection and try again.';
-    wrap.replaceChildren(el('div', { class: 'nw-empty' },
+    paintHome(refreshRow(0), el('div', { class: 'nw-empty' },
       el('p', {}, msg),
       el('button', { type: 'button', class: 'nw-btn', onclick: () => loadAndRenderHome() }, 'Try again')));
     return;
   }
 
-  const today = editionDay(), stale = ed.day !== today;
+  const today = editionDay(), stale = part.day !== today;
   const sub = stale
-    ? `Offline · showing the 6 AM briefing from ${prettyDay(ed.day)} (today’s refreshes once online)`
-    : `6 AM morning briefing · ${prettyDay(ed.day)} · Top 5 India & Top 5 Global`;
+    ? `Showing the ${comm ? comm.name + ' news' : '6 AM briefing'} from ${prettyDay(part.day)} (Refresh fetches today’s)`
+    : comm ? `${prettyDay(part.day)} · Top 5 ${comm.name}` : `6 AM morning briefing · ${prettyDay(ed.day)} · Top 5 India & Top 5 Global`;
+  const wl = watchList();
+  if (comm) {
+    paintHome(
+      refreshRow(part.at),
+      el('p', { class: 'nw-sub' }, sub),
+      section('Top 5', part.items, wl),
+      el('p', { class: 'nw-foot' }, 'Refreshes each morning after 6:00 AM from free sources; Refresh fetches the latest now. Open any story to tap the bulb, ask Gemini, or select any term.'));
+    if (quiet) scroller.scrollTop = top;
+    return;
+  }
 
   // 3-minute Morning Audio Briefing bar
   const audioLine = el('p', { class: 'nw-audio-line', hidden: true });
@@ -654,7 +868,7 @@ function renderHome(ed, quiet = false) {
     const run = { ac: new AbortController(), onStop: () => setPlayUi(false) };
     audioRun = run;
     setPlayUi(true, 'Preparing your 3-minute audio briefing…');
-    const cacheKey = 'news:brief:' + ed.day;
+    const cacheKey = briefKey(ed);
     let script = await ctx?.S?.getFile?.(cacheKey).catch(() => null);
     if (typeof script !== 'string' || script.length < 80) {
       script = '';
@@ -693,56 +907,56 @@ function renderHome(ed, quiet = false) {
   };
 
   // Watchlist & Impact Radar bar
-  const wl = watchList();
   const allStories = [...ed.india, ...ed.global];
   const watchRow = el('div', { class: 'nw-watch' },
-    el('button', { type: 'button', class: 'nw-pill', onclick: () => watchSheet(() => renderHome(readCache(), true)) }, wl.length ? `Watchlist (${wl.length})` : '+ Watchlist'),
+    el('button', { type: 'button', class: 'nw-pill', onclick: () => watchSheet(() => renderHome(current(), true)) }, wl.length ? `Watchlist (${wl.length})` : '+ Watchlist'),
     ...wl.map((w) => {
       const n = allStories.filter((s) => watchHits(s, [w]).length).length;
-      return el('button', { type: 'button', class: 'nw-wtag' + (n ? ' hit' : ''), onclick: () => { if (More.maybeCompany(w.name) && ctx?.lookupOn?.()) ctx.companySheet?.(w.name); else watchSheet(() => renderHome(readCache(), true)); } },
+      return el('button', { type: 'button', class: 'nw-wtag' + (n ? ' hit' : ''), onclick: () => { if (More.maybeCompany(w.name) && ctx?.lookupOn?.()) ctx.companySheet?.(w.name); else watchSheet(() => renderHome(current(), true)); } },
         w.name + (n ? ` · ${n}` : ''));
     }));
 
-  const card = (it) => {
-    const seen = !!ed.read?.[it.id], hits = watchHits(it, wl);
-    return el('button', { type: 'button', class: 'nw-card' + (seen ? ' seen' : '') + (hits.length ? ' watched' : ''), onclick: () => openStory(it) },
-      el('div', { class: 'nw-meta' },
-        el('span', { class: 'nw-src' }, it.source),
-        it.at ? el('span', {}, '· ' + relTime(it.at)) : null,
-        ...hits.slice(0, 2).map((w) => el('span', { class: 'nw-wbadge' }, '★ ' + w.name)),
-        seen ? el('span', { class: 'nw-done' }, '✓ Read') : null),
-      el('h3', {}, it.title),
-      it.summary ? el('p', {}, it.summary) : null);
-  };
-
-  const section = (label, list) => el('div', { class: 'nw-sec' },
-    el('h2', {}, label, el('span', {}, `${list.length} ${list.length === 1 ? 'story' : 'stories'}`)),
-    ...(list.length ? list.map(card) : [el('p', { class: 'nw-status' }, 'No stories available in this section today.')]));
-
-  wrap.replaceChildren(
+  paintHome(
+    refreshRow(ed.at),
     el('p', { class: 'nw-sub' }, sub),
     el('div', { class: 'nw-audio' }, el('div', { class: 'nw-audio-top' }, playBtn, speedBtn), audioLine),
     watchRow,
-    eventsStrip() || '',
-    section('India Finance', ed.india),
-    section('Global Finance', ed.global),
-    el('p', { class: 'nw-foot' }, 'Refreshes automatically every morning at 6:00 AM from free finance sources. Open any story to tap the bulb for a deep breakdown, jump to matching Course lessons, or select any term, instrument, regulator or company to ask Gemini.')
-  );
+    eventsStrip(),
+    section('India Finance', ed.india, wl),
+    section('Global Finance', ed.global, wl),
+    el('p', { class: 'nw-foot' }, 'Refreshes automatically every morning at 6:00 AM from free finance sources; Refresh fetches the latest now. Open any story to tap the bulb for a deep breakdown, jump to matching Course lessons, or select any term, instrument, regulator or company to ask Gemini.'));
+  if (quiet) scroller.scrollTop = top;
 }
 
 async function loadAndRenderHome() {
   view = 'home';
-  setHeader('Finance News', [], () => close());
-  const cached = readCache();
-  if (cached && cached.day === editionDay() && (cached.india.length || cached.global.length)) {
+  const k = tab, comm = COMMODITIES[k];
+  setHeader(comm ? `${comm.name} News` : 'Finance News', [], () => close());
+  const cached = current(), part = comm ? cached?.tabs?.[k] : cached;
+  if (part && part.day === editionDay() && (comm ? part.items.length : part.india.length || part.global.length)) {
     renderHome(cached);
+    publish(cached);
     return;
   }
   wrap.className = 'nw';
-  wrap.replaceChildren(el('div', { class: 'nw-empty', role: 'status' }, el('p', {}, 'Preparing your 6 AM finance briefing…')));
-  const ed = await ensureEdition();
-  if (!host || host.hidden || view !== 'home') return;
-  renderHome(ed);
+  homeSig = '';
+  paintHome(el('div', { class: 'nw-empty', role: 'status' }, el('p', {}, comm ? `Fetching ${comm.name} news…` : 'Preparing your 6 AM finance briefing…')));
+  const got = comm ? await ensureTab(k) : await ensureEdition();
+  if (!host || host.hidden || view !== 'home' || tab !== k) return;
+  const ed = current();
+  renderHome((comm ? got.items.length : got.india.length || got.global.length) ? ed || got : null);
+}
+
+// Drive brought something: show the newer edition and read marks without moving the reader
+function synced() {
+  if (ctx) moveOldReads();
+  if (!host || host.hidden) return;
+  if (view === 'story') return syncReadUi();
+  if (view === 'home' && audioRun) syncWaiting = true;
+  if (view !== 'home' || audioRun) return; // never cut off the briefing being read aloud
+  const ed = current(), comm = COMMODITIES[tab];
+  if (!(comm ? ed?.tabs?.[tab]?.items.length : ed?.india.length || ed?.global.length)) return;
+  if (signature(ed) !== homeSig) renderHome(ed, true);
 }
 
 function extractBlocksFromHtml(html, fallbackSummary) {
@@ -813,7 +1027,8 @@ async function fetchFullStory(item) {
   const key = 'news:' + item.id;
   const cached = await ctx?.S?.getFile?.(key).catch(() => null);
   if (cached && Array.isArray(cached.blocks) && cached.text) return cached;
-  if (navigator.onLine === false) return { blocks: item.summary ? [{ tag: 'p', t: item.summary }] : [], text: item.summary || item.title, full: false };
+  const headlineOnly = /^https:\/\/news\.google\.com\//.test(item.link); // Google's link is a redirect page, not the article
+  if (headlineOnly || navigator.onLine === false) return { blocks: item.summary ? [{ tag: 'p', t: item.summary }] : [], text: item.summary || item.title, full: false };
   try {
     const html = await webFetch(item.link);
     const parsed = extractBlocksFromHtml(html, item.summary);
@@ -842,15 +1057,16 @@ async function openStory(item) {
   const ed = readCache();
   if (ed) { ed.read ||= {}; ed.read[item.id] = 1; writeCache(ed); }
   recordRead(item.id);
+  setRead(item.id, true);
 
   const bulbBtn = el('button', { type: 'button', class: 'ic bulb', 'aria-label': 'Simplify this story to the core', 'aria-pressed': 'false', title: 'Simplify to the core', onclick: () => toggleBulb() });
   bulbBtn.innerHTML = I_BULB;
   const askBtn = el('button', { type: 'button', class: 'ic', 'aria-label': 'Ask Gemini about this story', title: 'Ask Gemini', onclick: () => focusAsk() });
   askBtn.innerHTML = I_ASK;
-  setHeader(item.source, [bulbBtn, askBtn], () => renderHome(readCache()));
+  setHeader(item.source, [bulbBtn, askBtn], () => renderHome(current()));
   scroller.scrollTop = 0;
 
-  const regionLabel = item.region === 'india' ? 'India Finance' : 'Global Finance';
+  const regionLabel = regionName(item.region);
   const bodyHost = el('div', { class: 'nw-body' }, el('p', { class: 'nw-status', role: 'status' }, 'Loading story…'));
   const bulbHost = el('div', { class: 'nw-bulb-box', hidden: true });
   const learnBox = el('div', { class: 'nw-learn-box', hidden: true });
@@ -862,6 +1078,10 @@ async function openStory(item) {
   const hits = watchHits(item);
   const watchPills = hits.filter((w) => More.maybeCompany(w.name) && ctx?.lookupOn?.()).slice(0, 2).map((w) =>
     el('button', { type: 'button', class: 'nw-pill', onclick: () => ctx.companySheet?.(w.name) }, `★ ${w.name} price`));
+
+  const readPill = el('button', { type: 'button', class: 'nw-pill', onclick: async () => { await setRead(item.id, !isRead(item.id)); syncReadUi(); } });
+  syncReadUi = () => { readPill.textContent = isRead(item.id) ? 'Mark unread' : 'Mark read'; };
+  syncReadUi();
 
   const qaThread = el('div', { class: 'nw-thread' });
   const qaStatus = el('p', { class: 'nw-status', role: 'status', hidden: true });
@@ -894,7 +1114,7 @@ async function openStory(item) {
     el('div', { class: 'nw-kicker' }, `${regionLabel} · ${item.source}`),
     el('h1', {}, item.title),
     el('div', { class: 'nw-by' }, [item.source, item.at ? relTime(item.at) : ''].filter(Boolean).join(' · ')),
-    el('div', { class: 'nw-actions' }, bulbPill, askPill, ...watchPills),
+    el('div', { class: 'nw-actions' }, bulbPill, askPill, readPill, ...watchPills),
     bodyHost,
     bulbHost,
     learnBox,
@@ -946,7 +1166,7 @@ async function openStory(item) {
       }
     }
     if (!art.full) {
-      nodes.push(el('p', { class: 'nw-note' }, `Showing the summary from ${item.source}. Tap the bulb to break it down with Gemini, or ask anything below.`));
+      nodes.push(el('p', { class: 'nw-note' }, `Showing the ${item.summary ? 'summary' : 'headline'} from ${item.source}. Tap the bulb to break it down with Gemini, or ask anything below.`));
     }
     bodyHost.replaceChildren(...nodes);
     if (bulbBusy && !bulbOn) { stopAllScramble(); activeScramble = startScrambleWait(bodyHost); }
@@ -1080,8 +1300,10 @@ export async function open(c) {
   ensureHost();
   applyTheme();
   scheduleNext6am();
+  tab = 'finance';
   host.hidden = false;
   document.getElementById('lib').inert = true;
+  await moveOldReads();
   await loadAndRenderHome();
 }
 
@@ -1102,7 +1324,7 @@ export function back() {
     hideSel();
     return true;
   }
-  if (view === 'story') { renderHome(readCache()); return true; }
+  if (view === 'story') { renderHome(current()); return true; }
   close();
   return true;
 }
@@ -1112,4 +1334,5 @@ export const active = () => !!(host && !host.hidden && view === 'story');
 window.__newsBack = back;
 window.__newsActive = active;
 window.__newsCheck = checkMorning;
-window.__news = { open, close, back, active, checkMorning, ensureEdition, editionDay, readCache, parseRss, pickTop, matchLessons, watchList, watchHits, upcomingEvents };
+window.__newsSynced = synced;
+window.__news = { open, close, back, active, checkMorning, ensureEdition, ensureTab, isRead, editionDay, readCache, parseRss, pickTop, pickCommodity, COMMODITIES, matchLessons, watchList, watchHits, upcomingEvents };

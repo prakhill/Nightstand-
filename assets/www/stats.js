@@ -269,7 +269,9 @@ export function computeStats(ctx, now = new Date()) {
   const course = { n: ticks.length, all: 280, week: ticks.filter((t) => t >= +monday).length, month: ticks.filter((t) => t >= monthStart).length, m: log.course?.m || 0 };
   const quiz = Object.values(S.marks?.get('cfg-quiz')?.items || {}).filter((r) => r && !r.x && r.total > 0); // one entry per module
   course.quiz = { n: quiz.length, full: quiz.filter((r) => r.score >= r.total).length, score: quiz.reduce((n, r) => n + r.score, 0), total: quiz.reduce((n, r) => n + r.total, 0) };
-  let newsRead = []; try { newsRead = Object.values(JSON.parse(localStorage.getItem('ns-news-log') || '{}') || {}).map(Number).filter((t) => t > 0); } catch { newsRead = []; }
+  let newsLog = {}; try { newsLog = JSON.parse(localStorage.getItem('ns-news-log') || '{}') || {}; } catch { newsLog = {}; }
+  for (const [id, x] of Object.entries(S.marks?.get('cfg-newsread')?.items || {})) if (x?.r) newsLog[id] ||= x.at; else delete newsLog[id]; // read on any device counts once; marked unread does not
+  const newsRead = Object.values(newsLog).map(Number).filter((t) => t > 0);
   const news = { n: newsRead.length, week: newsRead.filter((t) => t >= +monday).length, month: newsRead.filter((t) => t >= monthStart).length, m: log.news?.m || 0 };
   const topics = [...topicsMap.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).slice(0, 6).map(([name, m]) => ({ name, m }));
   const finishedMonths = last12Months.map(({ k, dt }) => ({ k, dt, n: finByMonth.get(k) || 0 }));

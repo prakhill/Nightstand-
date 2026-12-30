@@ -2432,7 +2432,7 @@ async news() {
   });
   check('shows top 5 India and top 5 Global finance news', homeInfo.india.length === 5 && homeInfo.global.length === 5, JSON.stringify({ ind: homeInfo.india.length, glo: homeInfo.global.length }));
   check('filters out fluff and duplicate headlines', !homeInfo.india.some((t) => /celebrity|fashion/i.test(t)) && homeInfo.india.filter((t) => /repo rate/i.test(t)).length === 1, JSON.stringify(homeInfo.india));
-  check('no pull-to-refresh or manual refresh button', !homeInfo.hasRefreshBtn);
+  check('the news home has a Refresh button', homeInfo.hasRefreshBtn);
   check('news briefing fits phone width without horizontal overflow', !homeInfo.over);
 
   // 3. 6:00 AM edition rollover logic & same-day caching
@@ -2453,6 +2453,7 @@ async news() {
     const c = JSON.parse(localStorage.getItem('ns-news-v1'));
     c.day = '2020-01-01';
     localStorage.setItem('ns-news-v1', JSON.stringify(c));
+    await __ns.S.save0('marks', 'cfg-news', { ...__ns.S.marks.get('cfg-news'), day: '2020-01-01' }, true); // the synced copy is yesterday's too
     await __news.checkMorning();
   });
   check('stale pre-6AM edition refreshes automatically to today', webLog.length > webBeforeMorning && await a.evaluate(() => __news.readCache().day === __news.editionDay()));
@@ -2613,6 +2614,73 @@ async news() {
   await btn(a, 'Got it').click();
   check('marking Got it saves spaced-recall schedule to synced list', await a.evaluate(() => __ns.More.live('recall').length >= 1));
   await a.evaluate(() => __back());
+
+  // 12. Commodity tabs: one Top 5 each, junk and off-topic stories left out
+  const NAMES = { gold: 'Gold', silver: 'Silver', crude: 'Crude oil', natgas: 'Natural gas', copper: 'Copper' }, tails = ['prices climb as buyers return', 'futures slip on a stronger dollar', 'demand outlook lifts traders', 'supply worries shake the market', 'inventory report surprises analysts', 'exports reach a record this quarter'];
+  const feeds = await a.evaluate(() => [...new Set(Object.values(__news.COMMODITIES).flatMap((c) => c.feeds.map((f) => f.u)))]);
+  const commFeed = (v) => { const items = Object.entries(NAMES).flatMap(([k, n]) => tails.map((t, i) => ({ t: `${n} ${t} ${v} ${k}${i}`, u: `https://www.livemint.com/commodity/${v}-${k}-${i}`, d: `A story about the ${n.toLowerCase()} market and what moves it this week.`, p: nowStr }))); items.push({ t: 'Gold rate today in Delhi, Mumbai and Chennai for jewellery buyers', u: 'https://www.livemint.com/commodity/city', d: 'gold gold', p: nowStr }, { t: 'Sugar mills ask for a higher support price this season', u: 'https://www.livemint.com/commodity/sugar', d: 'Cane.', p: nowStr }); for (const u of feeds) PAGES.set(u, { type: 'application/xml', body: mkRss(items) }); };
+  commFeed('one');
+  await a.waitForFunction(() => /Recall · 2 of/.test(document.querySelector('#sheet').innerText)); await a.evaluate(() => { for (let i = 0; i < 6 && __back(); i++); }); // the next card is drawn a moment after Got it
+  const titles = (p) => p.locator('#news .nw-card h3').allTextContents(), tabTo = async (p, k) => { await p.click(`#news [data-tab=${k}]`); await p.waitForSelector(`#news [data-tab=${k}].on`); await p.waitForSelector('#news .nw-sec .nw-card'); };
+  await a.click('#libNews'); await a.waitForSelector('#news .nw-card');
+  const seen = {};
+  for (const [k, n] of Object.entries(NAMES)) {
+    await tabTo(a, k);
+    const i = await a.evaluate(() => ({ secs: [...document.querySelectorAll('#news .nw-sec h2')].map((x) => x.firstChild.textContent), n: document.querySelectorAll('#news .nw-card').length, audio: !!document.querySelector('#news .nw-audio'), wide: document.querySelector('#news').shadowRoot.querySelector('.scroll').scrollWidth > innerWidth + 1, small: [...document.querySelectorAll('#news .nw-tabs button, #news .nw-refresh')].filter((b) => b.offsetHeight < 44 || b.offsetWidth < 44).length }));
+    seen[k] = await titles(a);
+    check(`${n} tab shows one Top 5 on its own subject, no India/Global split`, i.n === 5 && i.secs.join() === 'Top 5' && !i.audio && !i.wide && !i.small && seen[k].every((t) => t.startsWith(n + ' ')), JSON.stringify([i, seen[k]]));
+  }
+  await tabTo(a, 'gold');
+  await a.locator('#news .nw-card').first().click();
+  await a.waitForSelector('#news .nw-body p:not(.nw-status)');
+  const before = aiSent.length;
+  await a.locator('#news .nw-actions button', { hasText: 'Simplify to the core' }).click();
+  await a.waitForSelector('#news .nw-bulb-box li');
+  await a.fill('#news .nw-form input', 'What does this mean for gold?'); await a.click('#news .nw-form button'); await a.waitForSelector('#news .nw-turn .nw-a strong');
+  check('a commodity story opens in full with the Bulb and Ask Gemini', aiSent.slice(before).map((x) => x.mode).join() === 'news,ask' && aiSent[before].text.includes('Monetary Policy Committee') && aiSent[before].chapter === 'Gold', JSON.stringify(aiSent.slice(before).map((x) => [x.mode, x.chapter])));
+  await a.evaluate(() => __back()); await a.waitForSelector('#news [data-tab=gold].on');
+
+  // 13. Refresh fetches the latest, on a commodity tab and on Finance
+  const atOf = (p, k) => p.evaluate((k) => { const e = __news.readCache(); return k === 'finance' ? e.at : e.tabs[k].at; }, k), refresh = async (p, k) => { const was = await atOf(p, k); await p.click('#news .nw-refresh'); await p.waitForFunction(([k, was]) => { const e = __news.readCache(); return (k === 'finance' ? e.at : e.tabs[k].at) > was && !document.querySelector('#news .nw-refresh').disabled; }, [k, was]); };
+  commFeed('two'); await refresh(a, 'gold');
+  const goldTwo = await titles(a);
+  check('Refresh on a commodity tab shows the latest stories and the time', goldTwo.length === 5 && goldTwo.every((t) => / two gold/.test(t)) && /Updated \d/.test(await a.locator('#news .nw-fresh').innerText()), JSON.stringify(goldTwo));
+  await tabTo(a, 'finance');
+  PAGES.set('https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664', { type: 'application/xml', body: mkRss([{ t: 'Federal Reserve minutes show a split over the next rate cut', u: 'https://www.cnbc.com/2026/12/30/fed-minutes.html', d: 'Treasury yields and the dollar moved after the Federal Reserve minutes.', p: new Date().toUTCString() }, glob1[2]]) });
+  await refresh(a, 'finance');
+  const finA = await titles(a);
+  check('Refresh on Finance shows the latest India and Global stories', finA.length === 10 && finA.some((t) => /minutes show a split/.test(t)) && /Updated \d/.test(await a.locator('#news .nw-fresh').innerText()), JSON.stringify(finA));
+
+  // 14. Two devices: the same stories and the same read / unread marks
+  const idAt = (p, i) => p.evaluate((i) => { const t = document.querySelectorAll('#news .nw-card h3')[i].textContent, e = __news.readCache(); return [...e.india, ...e.global, ...Object.values(e.tabs).flatMap((x) => x.items)].find((x) => x.title === t).id; }, i);
+  await tabTo(a, 'gold');
+  const readId = await idAt(a, 1), unreadId = await idAt(a, 2);
+  for (const i of [1, 2]) { await a.locator('#news .nw-card').nth(i).click(); await a.waitForSelector('#news .nw-body p:not(.nw-status)'); if (i === 2) { await a.locator('#news .nw-actions button', { hasText: 'Mark unread' }).click(); await a.waitForSelector('#news .nw-actions button >> text=Mark read'); } await a.evaluate(() => __back()); }
+  const marks = (p) => p.evaluate(() => [...document.querySelectorAll('#news .nw-card')].map((c) => c.classList.contains('seen') ? 1 : 0).join(''));
+  const marksA = await marks(a);
+  check('opening marks a story read and Mark unread takes it back', marksA === '01000', marksA);
+  await sync(a);
+  const b = await device('News-tablet', { width: 800, height: 1000 });
+  await sync(b);
+  const rss = () => webLog.filter((u) => /rss|feed|news\.google/i.test(u)).length, n0 = rss();
+  await b.click('#libNews'); await b.waitForSelector('#news .nw-card');
+  const finB = await titles(b);
+  await tabTo(b, 'gold');
+  check('the second device shows exactly the same Finance and Gold stories without fetching', JSON.stringify(finB) === JSON.stringify(finA) && JSON.stringify(await titles(b)) === JSON.stringify(goldTwo) && rss() === n0, JSON.stringify({ finB, fetched: rss() - n0 }));
+  check('and the same read and unread marks', await marks(b) === marksA && await b.evaluate(([r, u]) => __news.isRead(r) && !__news.isRead(u), [readId, unreadId]), await marks(b));
+  // a change arriving while the screen is open appears on it, same tab
+  await a.locator('#news .nw-card').nth(3).click(); await a.waitForSelector('#news .nw-body p:not(.nw-status)'); await a.evaluate(() => __back()); await sync(a); await sync(b);
+  await b.waitForFunction(() => document.querySelectorAll('#news .nw-card.seen').length === 2);
+  check('a mark from the other device appears on the open screen', await b.locator('#news [data-tab=gold].on').count() === 1);
+  // each tab is merged on its own: one device refreshes Finance, the other Gold, before either has synced
+  commFeed('three'); await refresh(b, 'gold'); const goldThree = await titles(b);
+  await tabTo(a, 'finance'); PAGES.set('https://search.cnbc.com/rs/search/combinedcms/view.xml?partnerId=wrss01&id=10000664', { type: 'application/xml', body: mkRss([{ t: 'Federal Reserve chair speaks on inflation and bank rules', u: 'https://www.cnbc.com/2026/12/30/fed-chair.html', d: 'The Federal Reserve chair spoke on inflation, yields and banks.', p: new Date().toUTCString() }, glob1[2]]) });
+  await refresh(a, 'finance'); const finThree = await titles(a);
+  await sync(a); await sync(b); await sync(a);
+  await tabTo(a, 'gold'); const gA = await titles(a); await tabTo(a, 'finance'); const fA = await titles(a);
+  const gB = await titles(b); await tabTo(b, 'finance'); const fB = await titles(b);
+  check('a Finance refresh and a Gold refresh on two devices both survive and reach both', [gA, gB].every((x) => JSON.stringify(x) === JSON.stringify(goldThree)) && [fA, fB].every((x) => JSON.stringify(x) === JSON.stringify(finThree)), JSON.stringify([gA, gB, goldThree]));
+  await a.evaluate(() => { while (window.__newsBack?.()) ; });
 },
 async v149() {
   const a = await device('V149', { width: 1005, height: 600 });

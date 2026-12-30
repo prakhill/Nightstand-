@@ -827,7 +827,7 @@ window.__signedIn = (bad) => { if (bad) return sheet('Google Drive', h('p', {}, 
 /* syncing: the library file, notes waiting to be saved, and what changed in Drive meanwhile */
 let sT2, looked = 0;
 const syncSoon = () => { clearTimeout(sT2); sT2 = setTimeout(() => syncNow(), 6000); }; S.ontouch = syncSoon;
-async function syncNow(all, quietBg) { clearTimeout(sT2); if (!File.cloud.connected() || navigator.onLine === false) return false; let gotNews = 0; const job = Cloud.sync(() => R.id, (n) => { gotNews = n; if (n) window.__learnRefresh?.(); if (!R.id) { if (n) library(true); else syncBar(); } else if (n) S.onchange('marks'); }); if (!R.id && !quietBg) $('#sync').textContent = 'Syncing…'; const ok = await job; if (ok && (!quietBg || gotNews > 0)) look(all); return ok; }
+async function syncNow(all, quietBg) { clearTimeout(sT2); if (!File.cloud.connected() || navigator.onLine === false) return false; let gotNews = 0; const job = Cloud.sync(() => R.id, (n) => { gotNews = n; if (n) window.__learnRefresh?.(); if (n) window.__newsSynced?.(); if (!R.id) { if (n) library(true); else syncBar(); } else if (n) S.onchange('marks'); }); if (!R.id && !quietBg) $('#sync').textContent = 'Syncing…'; const ok = await job; if (ok && (!quietBg || gotNews > 0)) look(all); return ok; }
 async function look(now) { // changed and new files in Drive, at most every ten minutes
   if (!File.cloud.connected() || (!now && Date.now() - looked < 6e5)) return; looked = Date.now(); let changed = false;
   for (const [id, b] of [...S.books].filter(([, x]) => File.isDrive(x.drive?.uri)).sort((x, y) => (y[1].opened || 0) - (x[1].opened || 0)).slice(0, 15)) {
@@ -2242,7 +2242,7 @@ orig.addEventListener('pointerup', swipe); orig.addEventListener('touchend', (e)
 
 /* start: paint instant snapshot on frame 1 before IndexedDB opens, then hydrate seamlessly */
 $('#libDiscover').append(icon('discover')); $('#libDiscover').onclick = () => openDiscoverSheet();
-const openNews = () => { window.__learn?.close(); return import('./news.js').then((m) => m.open({ toast, S, sheet, closeSheet, connectSheet, aaSheet, copy, syncSoon, goLesson: more.goLesson, lookupOn: lookupSetting, companySheet: (n) => More.companySheet(more, n), getDisplay: () => ({ ...P }) })); }; $('#libNews').onclick = openNews;
+const openNews = () => { window.__learn?.close(); return import('./news.js').then((m) => m.open({ toast, S, sheet, closeSheet, connectSheet, aaSheet, copy, syncSoon, syncNow: () => syncNow(), goLesson: more.goLesson, lookupOn: lookupSetting, companySheet: (n) => More.companySheet(more, n), getDisplay: () => ({ ...P }) })); }; $('#libNews').onclick = openNews;
 const openXray = () => import('./xray.js').then((m) => m.openXray({ R, S, h, sheet, closeSheet, toast, jump: (p, o = 0) => { $('#rd').classList.add('clean'); jump(p, o); }, connectSheet, onClose: (f) => { onClose = f; } }));
 const openRecall = () => import('./recall.js').then((m) => m.openRecall({ S, h, sheet, closeSheet, syncSoon, goTo: more.goTo, goLesson: more.goLesson, openNews }));
 const openCourse = () => { window.__news?.close(); return import('./learn.js').then((m) => m.open({ toast, S, File, Cloud, syncSoon, aaSheet, copy, getDisplay: () => ({ ...P }) })); }; $('#libLearn').onclick = openCourse;
