@@ -2,6 +2,7 @@
 // first, with follow-ups (Simpler, In Hindi, Ask something, Read aloud, Save as note, Copy).
 // Offline key sentences / hard words / facts stay folded below and open only when there is no answer.
 import * as AI from './ai.js';
+import { on as locked } from './lock.js';
 import { cleanSel, findSentence, buildContext, clip } from './bookmind.js';
 
 const STOP = new Set('a about above after again against all am an and any are as at be because been before being below between both but by can could did do does doing down during each few for from further had has have having he her here hers herself him himself his how i if in into is it its itself just me more most my myself no nor not of off on once only or other our ours ourselves out over own same she should so some such than that the their theirs them themselves then there these they this those through to too under until up very was we were what when where which while who whom why will with you your yours yourself yourselves one two three also may might must would shall like well even much many still back even way make made take took come came see saw know knew get got give gave go went say said think thought time year people day man woman child world life hand part place case week company system program question work government number night point home water room mother area money story fact month lot right study book eye job word business issue side kind head house service friend father power hour game line end member law car city community name president team minute idea kid body information nothing ago lead social understand whether watch together follow around parent only stop face anything create public already speak others read level allow add office spend door health person art sure such war history party within grow result open change morning walk reason low win research girl guy early food before moment himself air teacher force offer'.split(' '));
@@ -169,7 +170,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
   const copyBtn = h('button', { class: 'chip', onclick: () => copy(lastAnswer || convoText()) }, 'Copy');
   const simplerBtn = h('button', { class: 'chip', onclick: () => askTurn('simpler', '') }, 'Simpler');
   const hindiBtn = h('button', { class: 'chip', onclick: () => askTurn('hindi', '') }, 'In Hindi');
-  const actions = h('div', { class: 'wrap ai-acts', hidden: true }, simplerBtn, hindiBtn, readBtn, savePageNote ? saveBtn : null, copyBtn);
+  const actions = h('div', { class: 'wrap ai-acts', hidden: true }, simplerBtn, hindiBtn, readBtn, savePageNote && !locked() ? saveBtn : null, copyBtn);
 
   const askInput = h('input', { type: 'text', placeholder: 'Ask something about this…', maxLength: 400, 'aria-label': 'Ask something' });
   const askSend = h('button', { class: 'btn ai-send', type: 'submit' }, 'Send');
@@ -179,7 +180,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
     if (!q || state.busy) return;
     askInput.value = '';
     askTurn('ask', q);
-  } }, askInput, typeof window.Native?.voice === 'function' ? h('button', { class: 'chip', type: 'button', 'aria-label': 'Ask by voice', onclick: async () => { const t = await (await import('./ask.js')).listen(toast); if (t && !state.busy && askInput.isConnected) { askInput.value = ''; askTurn('ask', t); } } }, '🎙') : null, askSend);
+  } }, askInput, typeof window.Native?.voice === 'function' && !locked() ? h('button', { class: 'chip', type: 'button', 'aria-label': 'Ask by voice', onclick: async () => { const t = await (await import('./ask.js')).listen(toast); if (t && !state.busy && askInput.isConnected) { askInput.value = ''; askTurn('ask', t); } } }, '🎙') : null, askSend);
 
   const useGeminiBtn = h('button', { class: 'chip', hidden: true, onclick: () => {
     AI.setConsent(true);
@@ -234,7 +235,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
   }
 
   function setNoAnswer(openOffline = true) {
-    fallback.hidden = hasAnyAnswer;
+    fallback.hidden = hasAnyAnswer || locked(); // the reading lock keeps other apps away
     if (openOffline && !hasAnyAnswer) offFold.open = true;
   }
 
@@ -248,7 +249,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
   function showError(code, retryFn) {
     msgText.textContent = ERR_COPY[code] || ERR_COPY.busy;
     msgBtns.replaceChildren();
-    if (code === 'auth' && connectSheet) {
+    if (code === 'auth' && connectSheet && !locked()) {
       msgBtns.append(h('button', { class: 'btn', onclick: () => { closeSheet(); connectSheet(); } }, 'Connect Drive'));
     } else if (code === 'busy' && retryFn) {
       msgBtns.append(h('button', { class: 'chip', onclick: retryFn }, 'Try again'));
@@ -525,7 +526,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
       if (ch?.t) kids.push(h('p', { style: 'margin:4px 0' }, h('b', {}, 'Chapter: '), ch.t));
       if (prevKey) kids.push(h('p', { class: 'dim', style: 'margin:4px 0;font-size:14px' }, 'Just before: “' + prevKey + '”'));
     }
-    if (savePageNote) kids.push(h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', onclick: () => {
+    if (savePageNote && !locked()) kids.push(h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', onclick: () => {
       const noteBody = [
         'Key sentences:',
         ...keySents.map((x) => '• ' + x.s),

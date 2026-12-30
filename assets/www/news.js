@@ -6,6 +6,7 @@ import { Readability } from './readability.js';
 import * as More from './more.js';
 import { S } from './store.js';
 import * as Quiet from './quiet.js';
+import * as Lock from './lock.js';
 import { upcomingEvents, formatEventDate } from './events.js';
 
 const CACHE_KEY = 'ns-news-v1';
@@ -622,7 +623,7 @@ function ensureHost() {
     const st = document.createElement('style'); st.id = 'nw-body-css'; st.textContent = BODY_CSS; document.head.append(st);
   }
   shadow = host.shadowRoot || host.attachShadow({ mode: 'open' });
-  shadow.innerHTML = `<style>${CSS}</style><div class="shell"><header class="top"></header><div class="scroll"><div class="in"><slot></slot></div></div></div><div class="sel-bar" hidden></div>`;
+  shadow.innerHTML = `<style>${CSS}${Lock.CSS}</style><div class="shell"><header class="top"></header><div class="scroll"><div class="in"><slot></slot></div></div></div><div class="sel-bar" hidden></div>`;
   topBar = shadow.querySelector('.top');
   scroller = shadow.querySelector('.scroll');
   wrap = document.createElement('div'); wrap.className = 'nw';
@@ -630,7 +631,7 @@ function ensureHost() {
 
   selBar = shadow.querySelector('.sel-bar');
   const stop = (e) => e.preventDefault();
-  explainBtn = el('button', { type: 'button', onpointerdown: stop, onmousedown: stop, onclick: () => {
+  explainBtn = el('button', { type: 'button', 'data-free': '', onpointerdown: stop, onmousedown: stop, onclick: () => {
     const d = selData; if (!d) return;
     document.getSelection()?.removeAllRanges(); hideSel();
     window.__explain?.(d.text, d.meta);
@@ -844,7 +845,7 @@ function paintHome(...nodes) {
 }
 
 function renderHome(ed, quiet = false) {
-  view = 'home'; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false; syncReadUi = () => {};
+  Lock.set(false); view = 'home'; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false; syncReadUi = () => {};
   bulbAc?.abort(); askAc?.abort(); stopBriefAudio(); hideSel();
   const comm = COMMODITIES[tab], part = comm ? ed?.tabs?.[tab] : ed;
   setHeader(comm ? `${comm.name} News` : 'Finance News', [], () => close());
@@ -1160,7 +1161,7 @@ const aiErr = (e) => ({
 async function openStory(item) {
   stopBriefAudio();
   const run = ++storyRun; aheadRun++;
-  view = 'story'; curStory = item; curArticle = null; bulbOn = false; bulbBusy = false; askHistory = [];
+  Lock.set(false); view = 'story'; curStory = item; curArticle = null; bulbOn = false; bulbBusy = false; askHistory = [];
   bulbAc?.abort(); askAc?.abort(); hideSel();
 
   const ed = readCache();
@@ -1168,11 +1169,11 @@ async function openStory(item) {
   recordRead(item.id);
   setRead(item.id, true);
 
-  const bulbBtn = el('button', { type: 'button', class: 'ic bulb', 'aria-label': 'Simplify this story to the core', 'aria-pressed': 'false', title: 'Simplify to the core', onclick: () => toggleBulb() });
+  const bulbBtn = el('button', { type: 'button', class: 'ic bulb', 'data-free': '', 'aria-label': 'Simplify this story to the core', 'aria-pressed': 'false', title: 'Simplify to the core', onclick: () => toggleBulb() });
   bulbBtn.innerHTML = I_BULB;
   const askBtn = el('button', { type: 'button', class: 'ic', 'aria-label': 'Ask Gemini about this story', title: 'Ask Gemini', onclick: () => focusAsk() });
   askBtn.innerHTML = I_ASK;
-  setHeader(item.source, [bulbBtn, askBtn], goHome);
+  setHeader(item.source, [bulbBtn, askBtn, Lock.button()], goHome);
   scroller.scrollTop = 0;
 
   const regionLabel = regionName(item.region);
@@ -1438,7 +1439,7 @@ export const forWidget = () => headlines().map((x) => ({ id: x.id, t: x.title.sl
 export async function openById(c, id) { await open(c); const x = stories(current()).find((s) => s.id === id) || Quiet.told().find((s) => s.id === id); if (!host || host.hidden) return true; if (x) await openStory(x); return !!x; }
 
 export function close() {
-  if (!host || host.hidden) return;
+  if (!host || host.hidden) return; Lock.set(false);
   bulbAc?.abort(); askAc?.abort(); stopBriefAudio();
   hideSel(); aheadRun++; homeRun++;
   host.hidden = true;
@@ -1465,4 +1466,4 @@ window.__newsBack = back;
 window.__newsActive = active;
 window.__newsCheck = checkMorning;
 window.__newsSynced = synced;
-window.__news = { readyCount: () => ready.size, open, close, back, active, checkMorning, ensureEdition, ensureTab, isRead, editionDay, readCache, parseRss, pickTop, pickCommodity, COMMODITIES, matchLessons, watchList, watchHits, upcomingEvents };
+window.__news = { quiet: stopBriefAudio, story: () => curStory?.id, scroller: () => scroller, readyCount: () => ready.size, open, close, back, active, checkMorning, ensureEdition, ensureTab, isRead, editionDay, readCache, parseRss, pickTop, pickCommodity, COMMODITIES, matchLessons, watchList, watchHits, upcomingEvents };

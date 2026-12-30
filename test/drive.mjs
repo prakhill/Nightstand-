@@ -4,7 +4,7 @@
 // node test/drive.mjs sync    one part   (needs playwright-core and Chrome; CHROME=/path/to/chrome if it is somewhere unusual)
 import { createServer } from 'node:http'; import { readFileSync, existsSync } from 'node:fs'; import { createHash } from 'node:crypto'; import { createRequire } from 'node:module';
 const { chromium, webkit } = createRequire(process.env.NODE_MODULES_AT ? process.env.NODE_MODULES_AT + '/x.js' : import.meta.url)('playwright-core'), root = new URL('../assets/www', import.meta.url).pathname, T = (f) => readFileSync(new URL(f, import.meta.url));
-const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course', 'goal', 'mine', 'select', 'quick', 'nine', 'bulb', 'fin', 'news', 'v149', 'ask', 'quiet'], part = process.argv[2];
+const PARTS = ['sync', 'safety', 'private', 'offline', 'extras', 'formats', 'scan', 'library', 'web', 'articles', 'stats', 'pen', 'devices', 'sizes', 'extras2', 'names', 'speed', 'discover', 'look', 'shelves', 'explain', 'match', 'course', 'goal', 'mine', 'select', 'quick', 'nine', 'bulb', 'fin', 'news', 'v149', 'ask', 'quiet', 'lock', 'pages'], part = process.argv[2];
 if (!part) { const { spawn } = await import('node:child_process'), { availableParallelism } = await import('node:os'), r = [], todo = [...PARTS], one = (p) => new Promise((ok) => { const c = spawn(process.execPath, [new URL(import.meta.url).pathname, p]); let t = ''; c.stdout.on('data', (d) => t += d); c.stderr.on('data', (d) => t += d); c.on('close', (n) => { console.log(`== ${p}\n${t}`); ok(n); }); }); await Promise.all(Array.from({ length: Math.max(4, availableParallelism()) }, async () => { while (todo.length) r.push(await one(todo.shift())); })); /* not more browsers at once than the computer can carry */ console.log(r.some(Boolean) ? 'ALL: FAIL' : 'ALL: PASS'); process.exit(r.some(Boolean) ? 1 : 0); }
 const mime = { js: 'text/javascript', html: 'text/html', json: 'application/json', woff2: 'font/woff2', png: 'image/png' };
 const PAGES = new Map(), webLog = [], P = (n) => `<p>${`Paragraph ${n} of the story about working capital, which explains slowly and with care why cash and profit are not the same thing at all. `.repeat(4)}</p>`; // the pretend internet, as Android's side hands it over
@@ -205,18 +205,18 @@ async quick() {
   await a.evaluate(async () => { const S = __ns.S, [id, x] = [...S.books][0]; x.drive.w = 1; await S.save0('books', id, x, true); }); const n0 = log.filter((l) => l.startsWith('PUT') || l.includes('/up/')).length, all = () => a.evaluate(() => JSON.stringify([...__ns.S.marks].map(([k, m]) => [k, m.c, m.n, m.q, m.updated]).sort())), was = await all(); D.get('one').body = Buffer.from(D.get('one').body); await a.evaluate(() => { document.querySelector('#toast')?.replaceChildren(); return __ns.brighten(); }); await idle(a);
   check('older highlights are written again by themselves', log.filter((l) => l.startsWith('PUT') || l.includes('/up/')).length > n0 && await a.evaluate(() => [...__ns.S.books.values()][0].drive.w) === 2); check('without touching a mark', await all() === was); const n1 = log.length; await a.evaluate(() => __ns.brighten()); await a.waitForTimeout(200); check('and only once', !log.slice(n1).some((l) => l.includes('/up/')));
   // Drive answers after 6 seconds: the book is there at once and everything works meanwhile
-  await sync(a); await sync(b); slow = 6000; await a.evaluate(() => { __ns.Cloud.state.at = 0; }); let t = Date.now(); await a.locator('#grid .open').first().click(); await shown(a); await a.waitForFunction(() => __ns.R.spans?.some((s) => s._t)); t = Date.now() - t; check('a slow Drive does not keep you waiting', t < 2500, t + ' ms');
+  await sync(a); await sync(b); slow = 6000; await a.waitForFunction(() => !__ns.Cloud.state.busy); await a.evaluate(() => { __ns.Cloud.state.at = 0; }); let t = Date.now(); await a.locator('#grid .open').first().click(); await shown(a); await a.waitForFunction(() => __ns.R.spans?.some((s) => s._t)); t = Date.now() - t; check('a slow Drive does not keep you waiting', t < 2500, t + ' ms');
   const c0 = await a.evaluate(() => __ns.S.marks.size); await a.evaluate(() => { const R = __ns.R; R.pos0 = R.page; }); await mark(a, 6, 4); check('marking works while Drive is still thinking', await a.evaluate(() => __ns.S.marks.size) === c0 + 1); await a.evaluate(() => __ns.turn(1)); await a.waitForFunction(() => __ns.R.page > (__ns.R.pos0 || 0), null, { timeout: 2500 }).then(() => check('and so does turning the page', true), () => check('and so does turning the page', false)); await back(a); slow = 0; await a.waitForTimeout(300); await idle(a);
   // the other device read on: its place is taken when nothing was touched here, else a button leads there
   await sync(b); await b.locator('#grid .open').first().click(); await shown(b); const to = async (p, n) => { await p.evaluate((n) => { document.querySelector('#scrub').onchange({ target: { value: n } }); }, n); await p.waitForFunction((n) => __ns.R.pos.p === n, n); await p.waitForTimeout(300); }; await to(b, 6); await back(b); await idle(b); await sync(b);
-  slow = 700; await a.evaluate(() => { __ns.Cloud.state.at = 0; }); await a.locator('#grid .open').first().click(); await shown(a); await a.waitForFunction(() => __ns.R.pos.p === 6, null, { timeout: 15000 }).catch(() => {}); check('the place from the other device is taken over', await a.evaluate(() => __ns.R.pos.p) === 6, await a.evaluate(() => JSON.stringify(__ns.R.pos))); slow = 0; await back(a); await idle(a); await sync(a); await sync(b);
-  await b.locator('#grid .open').first().click(); await shown(b); await to(b, 2); await back(b); await idle(b); await sync(b); slow = 1500; await a.evaluate(() => { __ns.Cloud.state.at = 0; }); await a.locator('#grid .open').first().click(); await shown(a); await a.evaluate(() => { dispatchEvent(new PointerEvent('pointerdown')); }); await a.waitForFunction(() => { const e = document.querySelector('#back,.back'); return __ns.R.hist?.some((h) => h.p === 2); }, null, { timeout: 15000 }).catch(() => {}); check('touched already: you stay, and a button leads there', await a.evaluate(() => __ns.R.pos.p !== 2 && __ns.R.hist?.some((h) => h.p === 2)), await a.evaluate(() => JSON.stringify([__ns.R.pos, __ns.R.hist]))); slow = 0; await back(a); await idle(a);
+  slow = 700; await a.waitForFunction(() => !__ns.Cloud.state.busy); await a.evaluate(() => { __ns.Cloud.state.at = 0; }); await a.locator('#grid .open').first().click(); await shown(a); await a.waitForFunction(() => __ns.R.pos.p === 6, null, { timeout: 15000 }).catch(() => {}); check('the place from the other device is taken over', await a.evaluate(() => __ns.R.pos.p) === 6, await a.evaluate(() => JSON.stringify(__ns.R.pos))); slow = 0; await back(a); await idle(a); await sync(a); await sync(b);
+  await b.locator('#grid .open').first().click(); await shown(b); await to(b, 2); await back(b); await idle(b); await sync(b); slow = 1500; await a.waitForFunction(() => !__ns.Cloud.state.busy); await a.evaluate(() => { __ns.Cloud.state.at = 0; }); await a.locator('#grid .open').first().click(); await shown(a); await a.evaluate(() => { dispatchEvent(new PointerEvent('pointerdown')); }); await a.waitForFunction(() => { const e = document.querySelector('#back,.back'); return __ns.R.hist?.some((h) => h.p === 2); }, null, { timeout: 15000 }).catch(() => {}); check('touched already: you stay, and a button leads there', await a.evaluate(() => __ns.R.pos.p !== 2 && __ns.R.hist?.some((h) => h.p === 2)), await a.evaluate(() => JSON.stringify([__ns.R.pos, __ns.R.hist]))); slow = 0; await back(a); await idle(a);
   // the bookmark button shows what it did, finds its page again and takes the bookmark off, on every page of a section and in both views
   await a.locator('#grid .open').first().click(); await shown(a); const bm = () => a.evaluate(() => [!document.querySelector('#ribbon').hidden, document.querySelector('#top .mk').classList.contains('kept'), __ns.S.marksOf(__ns.R.id, 'bm').length].join()), tap = async () => { await a.evaluate(() => document.querySelector('#top .mk').click()); await a.waitForTimeout(40); }, go = async (d) => { await a.evaluate((d) => __ns.turn(d), d); await a.waitForTimeout(650); }, wrong = []; await a.evaluate(async () => { const R = __ns.R; R.pos = { p: 1, o: 0 }; document.querySelector('#scrub').onchange({ target: { value: 1 } }); }); await a.waitForFunction(() => __ns.R.pos.p === 1 && __ns.R.page === 0); await a.waitForTimeout(400);
   for (let i = 0; i < 4; i++) { const r = [await bm()]; await tap(); r.push(await bm()); await go(1); r.push(await bm()); await go(-1); r.push(await bm()); await tap(); r.push(await bm()); await go(1); if (r.join('|') !== 'false,false,0|true,true,1|false,false,1|true,true,1|false,false,0') wrong.push(i + ': ' + r.join(' | ')); } check('a bookmark is shown, found again and taken off on every page', !wrong.length, wrong.join('\n'));
   await a.evaluate(() => document.querySelector('#mode [data-m=page]').click()); await a.waitForFunction(() => __ns.R.mode === 'page' && __ns.R.on); await tap(); const pg = [await bm()]; await tap(); pg.push(await bm()); check('and on the original page', pg.join('|') === 'true,true,1|false,false,0', pg.join('|')); check('a word says what happened', (await a.locator('#toast').innerText()) === 'Bookmark removed'); await back(a); await idle(a);
   // Drive cannot be reached at all: the copy opens and stays usable
-  await a.evaluate(() => { __ns.Cloud.state.at = 0; }); down = true; t = Date.now(); await a.locator('#grid .open').first().click(); await shown(a); t = Date.now() - t; check('without Drive the book opens at once too', t < 2500, t + ' ms'); down = false; await back(a); await idle(a);
+  await a.waitForFunction(() => !__ns.Cloud.state.busy); await a.evaluate(() => { __ns.Cloud.state.at = 0; }); down = true; t = Date.now(); await a.locator('#grid .open').first().click(); await shown(a); t = Date.now() - t; check('without Drive the book opens at once too', t < 2500, t + ' ms'); down = false; await back(a); await idle(a);
 },
 async sync() {
   const a = await device('A'); await shot(a, '01-empty');
@@ -424,7 +424,7 @@ async stats() {
   const a = await device('A'), b = await device('B');
   await a.click('#libStats'); await stOpen(a, 'when');
   let emptyT = await a.locator('#sheet').innerText(); check('nothing read: no Gemini line', !emptyT.includes('Gemini')); await stOpen(a, 'all'); emptyT += await a.locator('#sheet').innerText();
-  check('stats with nothing read', emptyT.includes('Nothing here yet') && /Counted since \d+ \w+ 20\d\d/.test(emptyT) && emptyT.includes('Read for an hour'));
+  check('stats with nothing read', emptyT.includes('Nothing here yet') && /Counted since \d+ \w+ 20\d\d/.test(emptyT) && emptyT.includes('Read 20 pages'));
   await a.evaluate(() => __back());
 
   // Core existing checks + rich data
@@ -437,15 +437,16 @@ async stats() {
     await put('art', { title: 'Art piece', pct: .25, pages: 4, web: 'https://e.com/a', site: 'e.com', opened: 3, shelf: 'Finance' });
     await put('old', { title: 'Old piece', web: 'https://e.com/b', done: true, pct: 1 });
     await put('pap1', { title: 'Attention Paper', kind: 'paper', field: 'AI', pct: .5, opened: 2 });
-    for (let i = 0; i < 40; i++) { C.noteRead('half', (e) => { e.m++; e.kind = 'book'; e.shelf = 'Finance'; }); C.addMinute(d(i < 10 ? 0 : i < 30 ? 1 : 20)); }
+    for (let i = 0; i < 40; i++) { C.noteRead('half', (e) => { e.m++; e.kind = 'book'; e.shelf = 'Finance'; }); C.addPages('half', 1, d(i < 10 ? 0 : i < 30 ? 1 : 20)); }
     C.noteRead('old', (e) => { e.d = 1; e.t = 'Old piece'; e.k = 'a'; e.kind = 'article'; });
-    C.noteRead('pap1', (e) => { e.m = 25; e.t = 'Attention Paper'; e.k = 'b'; e.kind = 'paper'; e.shelf = 'AI'; });
+    C.noteRead('pap1', (e) => { e.m = 25; e.t = 'Attention Paper'; e.k = 'b'; e.kind = 'paper'; e.shelf = 'AI'; }); C.addPages('pap1', 25, d(20)); C.addMinute(d(2)); C.addMinute(d(21)); // from the time of the minutes: a day of reading without a number
+    const p = C.pages(); p[C.device].s = d(20); localStorage.setItem('ns-pages', JSON.stringify(p));
   });
   await a.click('#libStats'); await stOpen(a, 'all'); await shot(a, '13-stats');
   const t = (await a.locator('#sheet').innerText()).replace(/\s+/g, ' ');
-  check('percent read, left, pages and time', /40% read, 60% left · 60 of 100 pages left · about 1 h to go · read for 40 min/.test(t), t);
+  check('percent read and pages left, no time', /40% read, 60% left · 60 of 100 pages left/.test(t) && !/\d (min|h)\b/.test(t), t);
   check('books and articles are counted apart', /1 book finished of 3, 1 started/.test(t) && /1 article finished of 2, 1 started/.test(t), t);
-  check('minutes', /10 min today 2 days in a row/.test(t) && /40 min in all 30 min in 7 days/.test(t), t);
+  check('pages today and in all', /10 pages today 2 days in a row/.test(t) && /291 pages in all 30 pages in 7 days/.test(t), t); check('days from before pages were counted keep the streak', await a.evaluate(async () => { const { sum, old } = __ns.Cloud.readDays(); return Object.keys(old).length === 1 && Object.keys(sum).length === 3; }));
   await a.locator('#sheet .st-body .seg button', { hasText: 'Articles' }).click(); const u = await a.locator('#sheet').innerText();
   check('only articles', u.includes('Art piece') && !u.includes('Half book'));
   await a.evaluate(() => __back());
@@ -456,21 +457,21 @@ async stats() {
   await stOpen(a, 'what'); check('one line open at a time', await a.locator('#sheet .st-body:visible').count() === 1);
   const moreT = (await a.locator('#sheet').innerText()).replace(/\s+/g, ' ');
   const noCourse = (await a.locator('#sheet [data-k=what] .st-sp').allInnerTexts()).join(' ');
-  check('removed paper and its topic still count', /Papers\s+1 · 25 min/.test(moreT) && moreT.includes('Topics you read most') && /AI\s+25 min/.test(moreT), moreT);
+  check('removed paper and its topic still count', /Papers\s+1 · 25 pages/.test(moreT) && moreT.includes('Topics you read most') && /AI\s+25 pages/.test(moreT), moreT);
   await a.evaluate(() => __back());
 
   // the course has its own line, the lines add up to the total, and the goal counts the same books as "finished"
   const same = await a.evaluate(async () => {
-    const { computeStats } = await import('./stats.js'), { kindOf } = await import('./kinds.js'), at = +new Date(2026, 11, 20), bk = (o) => ({ pct: 1, done: true, pages: 9, ...o });
+    const { computeStats } = await import('./stats.js'), { kindOf } = await import('./kinds.js'), at = +new Date(2026, 11, 20), bk = (o) => ({ pct: 1, done: true, pages: 1, ...o });
     const books = new Map([['b1', bk({ title: 'A book' })], ['p1', bk({ title: 'A scan', kind: 'document' })], ['p2', bk({ title: 'A paper', kind: 'paper' })]]), log = { b1: { m: 20, d: at }, p1: { m: 5, d: at }, p2: { m: 7, d: at }, gone: { m: 3, d: at, k: 'b', kind: 'paper', t: 'Gone paper' }, course: { m: 45, k: 'c', shelf: 'Course' } };
-    const d = computeStats({ S: { books }, Cloud: { days: () => ({ x: { '2026-12-20': 80 } }), readLog: () => ({ x: log }) }, pctOf: (b) => b.pct * 100, kindOf }, new Date(2026, 11, 28, 12));
-    return [d.total, Object.values(d.split).reduce((n, x) => n + x.m, 0) + d.course.m, d.finDates.length, ...d.counts.map((c) => c[0])].join();
+    const d = computeStats({ S: { books }, Cloud: { readDays: () => ({ sum: { '2026-12-20': 80 }, old: {}, since: '2026-12-20' }), pages: () => ({ x: { b: { b1: 20, p1: 5, p2: 7, gone: 3, course: 45 } } }), readLog: () => ({ x: log }) }, pctOf: (b) => b.pct * 100, kindOf }, new Date(2026, 11, 28, 12));
+    return [d.read, Object.values(d.split).reduce((n, x) => n + x.m, 0) + d.course.m, d.finDates.length, ...d.counts.map((c) => c[0])].join();
   });
   check('the kinds and the course add up to the total, finished books are the books of the goal', same === '80,80,1,1,0,2,1', same);
   check('no course line without course reading', !noCourse.includes('Finance course'), noCourse);
-  await a.evaluate(() => { for (let i = 0; i < 45; i++) __ns.Cloud.noteRead('course', (e) => { e.m++; e.k = 'c'; e.t = 'Course'; e.shelf = 'Course'; }); __ns.statsSheet(); }); await stOpen(a, 'what');
-  { const box = (await a.locator('#sheet [data-k=what] .st-sp').allInnerTexts()).join(' ').replace(/\s+/g, ' '); check('the finance course has its own line with its time', /Finance course 45 min$/.test(box), box); }
-  await a.evaluate(() => { __back(); const C = __ns.Cloud, l = C.readLog(); delete l[C.device].course; localStorage.setItem('ns-read', JSON.stringify(l)); });
+  await a.evaluate(() => { __ns.Cloud.noteRead('course', (e) => { e.k = 'c'; e.t = 'Course'; e.shelf = 'Course'; }); __ns.Cloud.addPages('course', 45, '2026-12-01'); __ns.statsSheet(); }); await stOpen(a, 'what');
+  { const box = (await a.locator('#sheet [data-k=what] .st-sp').allInnerTexts()).join(' ').replace(/\s+/g, ' '); check('the finance course has its own line with its pages', /Finance course 45 pages$/.test(box), box); }
+  await a.evaluate(() => { __back(); const C = __ns.Cloud, l = C.readLog(); delete l[C.device].course; localStorage.setItem('ns-read', JSON.stringify(l)); const p = C.pages(); delete p[C.device].b.course; delete p[C.device].d['2026-12-01']; localStorage.setItem('ns-pages', JSON.stringify(p)); });
 
   // moveRead keeps kind & shelf & max finish date
   const movedOk = await a.evaluate(() => {
@@ -498,7 +499,7 @@ async stats() {
   });
   await sync(b); await sync(a);
   await b.click('#libStats'); await stOpen(b, 'all');
-  check('the same numbers on the other device without doubling', /read for 40 min/.test(await b.locator('#sheet').innerText()) && await b.evaluate(() => { const h = __ns.Cloud.hours(), aId = Object.keys(h).find((k) => k !== __ns.Cloud.device); return h[aId][22] === 70 && h[__ns.Cloud.device][22] === 10 && __ns.Cloud.sess()[aId].n === 2 && __ns.Cloud.pace()[aId].p === 1; }));
+  check('the same numbers on the other device without doubling', /10 pages\s+today/.test(await b.locator('#sheet').innerText()) && await b.evaluate(() => { const C = __ns.Cloud, p = C.pages(), o = Object.keys(p).find((k) => k !== C.device); return p[o].b.half === 40; }) && await b.evaluate(() => { const h = __ns.Cloud.hours(), aId = Object.keys(h).find((k) => k !== __ns.Cloud.device); return h[aId][22] === 70 && h[__ns.Cloud.device][22] === 10 && __ns.Cloud.sess()[aId].n === 2 && __ns.Cloud.pace()[aId].p === 1; }));
   await b.evaluate(() => __back());
   const w = log.length; for (let i = 0; i < 2; i++) { await sync(a); await sync(b); }
   check('and it settles', !log.slice(w).some((l) => /^PATCH/.test(l)));
@@ -513,18 +514,18 @@ async stats() {
   // Old-version library.json & unknown newer field survive sync
   const libFile = [...D.values()].find((f) => f.name === 'library.json');
   const oldCopy = JSON.parse(libFile.body.toString());
-  delete oldCopy.hours; delete oldCopy.sess; delete oldCopy.pace;
+  delete oldCopy.pages; delete oldCopy.hours; delete oldCopy.sess; delete oldCopy.pace;
   for (const m of Object.values(oldCopy.read || {})) for (const e of Object.values(m)) { delete e.kind; delete e.shelf; }
   oldCopy.futureField = { ok: 1, tag: 'v99' };
   libFile.body = Buffer.from(JSON.stringify(oldCopy)); libFile.mod = ++clock;
   await sync(a);
   const afterOld = lib();
-  check('old-version library.json keeps new data and future fields survive sync', afterOld.hours && afterOld.sess && afterOld.pace && afterOld.futureField?.tag === 'v99' && Object.values(afterOld.read[await a.evaluate(() => __ns.Cloud.device)] || {}).some((e) => e.kind === 'paper' && e.shelf === 'Physics'), JSON.stringify({ h: !!afterOld.hours, f: afterOld.futureField }));
+  check('old-version library.json keeps new data and future fields survive sync', afterOld.hours && afterOld.sess && afterOld.pace && afterOld.pages && afterOld.futureField?.tag === 'v99' && Object.values(afterOld.read[await a.evaluate(() => __ns.Cloud.device)] || {}).some((e) => e.kind === 'paper' && e.shelf === 'Physics'), JSON.stringify({ h: !!afterOld.hours, f: afterOld.futureField }));
 
   // Unit-style check via stats.js: year change, leap day, best-week ties, DST-safe weekday average
   const mathOk = await a.evaluate(async () => {
     const M = await import('./stats.js');
-    const C = { days: () => ({ d1: { '2024-02-28': 10, '2024-02-29': 20, '2024-03-01': 30, '2025-12-29': 40, '2026-01-02': 20, '2026-01-12': 30, '2026-01-15': 30 } }), hours: () => ({}), sess: () => ({}), pace: () => ({}), readLog: () => ({}) };
+    const C = { readDays: () => ({ old: {}, since: '', sum: { '2024-02-28': 10, '2024-02-29': 20, '2024-03-01': 30, '2025-12-29': 40, '2026-01-02': 20, '2026-01-12': 30, '2026-01-15': 30 } }), pages: () => ({}), sess: () => ({}), pace: () => ({}), readLog: () => ({}) };
     const r = M.computeStats({ S: { books: new Map() }, Cloud: C, pctOf: () => 0, kindOf: () => 'book', categoryOf: () => '' }, new Date(2026, 0, 20, 12));
     return r.longest === 3 && r.bestWeek.m === 60 && r.bestWeekTies === 3 && r.bestWeek.k === '2026-01-12' && r.dowCount[0] === 99 && Math.abs(r.dowAvg[0] - 70 / 99) < 1e-9;
   });
@@ -535,7 +536,7 @@ async stats() {
   const noteBefore = await a.locator('#sheet .st-wide .st-note').first().innerText();
   await a.locator('#sheet .st-cal rect.st-c4, #sheet .st-cal rect.st-c3, #sheet .st-cal rect.st-c2, #sheet .st-cal rect.st-c1').first().click({ force: true });
   const noteAfter = await a.locator('#sheet .st-wide .st-note').first().innerText();
-  check('tapping a calendar square shows day and minutes', noteAfter !== noteBefore && /min|h/.test(noteAfter), `${noteBefore} -> ${noteAfter}`);
+  check('tapping a calendar square shows day and pages', noteAfter !== noteBefore && /page/.test(noteAfter), `${noteBefore} -> ${noteAfter}`);
   await a.evaluate(() => __back());
 
   // 5 years (1,826 days) + 500 books timing (< 100 ms) + screenshots light/dark at 390px and 800x1340
@@ -556,8 +557,7 @@ async stats() {
       S.books.set(id, { title: `Library Volume ${i}`, pages: 240, size: 1e6, added: Date.now() - i * 864e5, opened: i < 20 ? Date.now() - i * 1e5 : 0, pct, done: fin, pos: { p: Math.max(1, Math.round(pct * 240)), o: 0 }, shelf: shelves[i % shelves.length], kind: isArt ? 'article' : isPap ? 'paper' : 'book', ...(isArt ? { web: 'https://e.com/' + i, site: 'e.com' } : {}), ...(isPap ? { field: 'Economics' } : {}) });
       if (fin || pct > 0) rlog[id] = { m: 20 + (i % 140), ...(fin ? { d: Date.now() - (i % 11) * 28 * 864e5 } : {}), t: `Library Volume ${i}`, k: isArt ? 'a' : 'b', kind: isArt ? 'article' : isPap ? 'paper' : 'book', shelf: shelves[i % shelves.length] };
     }
-    localStorage.setItem('ns-days', JSON.stringify({ [dev]: days }));
-    localStorage.setItem('ns-hours', JSON.stringify({ [dev]: hrs }));
+    localStorage.setItem('ns-pages', JSON.stringify({ [dev]: { d: days, h: hrs, b: Object.fromEntries(Object.entries(rlog).map(([k, x]) => [k, x.m])), s: Object.keys(days).sort()[0] } }));
     localStorage.setItem('ns-sess', JSON.stringify({ [dev]: { n: 412, m: 14830 } }));
     localStorage.setItem('ns-pace', JSON.stringify({ [dev]: { p: 3200, m: 6400 } }));
     localStorage.setItem('ns-read', JSON.stringify({ [dev]: rlog }));
@@ -1905,7 +1905,7 @@ async course() {
   check('all 280 lessons render with non-empty charts and payoff pictures', scanAll.count === 280 && scanAll.charts === 440 && scanAll.pics === 15 && !scanAll.bad.length, JSON.stringify(scanAll).slice(0, 500));
 
   // Reading minutes recorded for 'course' with k:'c' without breaking statsSheet
-  await a.evaluate(() => { __ns.Cloud.addMinute('2026-12-27'); __ns.Cloud.noteRead('course', (e) => { e.m += 5; e.t = 'Course'; e.k = 'c'; }); });
+  await a.evaluate(() => { __ns.Cloud.addPages('course', 5, '2026-12-27'); __ns.Cloud.noteRead('course', (e) => { e.m += 5; e.t = 'Course'; e.k = 'c'; }); });
   await a.evaluate(() => { __ns.statsSheet(); }); await a.waitForSelector('#sheet .st-line'); await a.evaluate(() => __back()); check('a closed sheet leaves the library out of reach behind a lesson', await a.evaluate(() => window.__learnActive() && document.querySelector('#lib').inert));
   await a.evaluate(() => __back()); // course home
   await a.evaluate(() => { __ns.statsSheet(); }); await a.waitForSelector('#sheet .st-line'); await a.evaluate(() => __back()); check('nor behind the course list', await a.evaluate(() => document.querySelector('#lib').inert));
@@ -2226,7 +2226,7 @@ export async function aiToken(fresh) {
   await a.evaluate(() => { window.__aiTokenErr = null; __back(); });
 
   // the same Gemini, for the reading numbers: counted by the app, asked only on a tap, kept for the day
-  await a.evaluate(() => { const [id, b] = [...__ns.S.books][0]; __ns.Cloud.noteRead(id, (e) => { e.m = 40; e.t = b.title; e.k = 'b'; }); for (let i = 0; i < 40; i++) __ns.Cloud.addMinute(new Date().toLocaleDateString('en-CA')); });
+  await a.evaluate(() => { const [id, b] = [...__ns.S.books][0]; __ns.Cloud.noteRead(id, (e) => { e.m = 40; e.t = b.title; e.k = 'b'; }); __ns.Cloud.addPages(id, 40, new Date().toLocaleDateString('en-CA')); });
   await a.evaluate(() => __ns.statsSheet()); await stOpen(a, 'ai');
   const nCalls = aiCalls.length, sb = btn(a, 'What does my reading say about me?');
   await sb.waitFor(); await a.waitForTimeout(150);
@@ -2598,15 +2598,15 @@ async news() {
   // 9. Finance news counts in Your reading stats (stories read + reading minutes)
   await a.evaluate(() => {
     const d = new Date().toLocaleDateString('en-CA');
-    for (let i = 0; i < 12; i++) { __ns.Cloud.addMinute(d); __ns.Cloud.noteRead('news', (e) => { e.m++; e.k = 'n'; e.t = 'Finance news'; e.shelf = 'Finance news'; }); }
+    for (let i = 0; i < 12; i++) { __ns.Cloud.addPages('news', 1, d); __ns.Cloud.noteRead('news', (e) => { e.m++; e.k = 'n'; e.t = 'Finance news'; e.shelf = 'Finance news'; }); }
   });
   await a.click('#libStats');
   await stOpen(a, 'news');
   const newsSt = await a.locator('#sheet [data-k=news]').innerText();
-  check('stats shows Finance news line with stories read and time spent', newsSt.includes('2 stories read') && newsSt.includes('12 min'), newsSt.replace(/\s+/g, ' '));
+  check('stats shows Finance news line with stories read and time spent', newsSt.includes('2 stories read') && newsSt.includes('12 pages'), newsSt.replace(/\s+/g, ' '));
   await stOpen(a, 'what');
   const whatSt = await a.locator('#sheet [data-k=what]').innerText();
-  check('Finance news appears in What you read breakdown', whatSt.includes('Finance news') && whatSt.includes('12 min'), whatSt.replace(/\s+/g, ' '));
+  check('Finance news appears in What you read breakdown', whatSt.includes('Finance news') && whatSt.includes('12 pages'), whatSt.replace(/\s+/g, ' '));
   await a.evaluate(() => __back());
 
   // 10. Annual Report / Research PDF Finance X-Ray with clickable page jumps & Save in Notes
@@ -2921,8 +2921,8 @@ async ask() { // one box for any question, the search over all books, and what t
   await a.locator('.ask-src button').first().click(); await shown(a); check('the source opens the book', await a.evaluate((id) => __ns.R.id === id, tid)); await back(a);
   await a.click('#askBox'); check('the talk is still there when the box is opened again', await a.locator('.ask-turn').count() === 2); await a.locator('#sheet button', { hasText: 'Only my books' }).click(); await a.fill('#sheet input', 'zebra quasar'); await a.press('#sheet input', 'Enter'); await a.waitForFunction(() => /Nothing about this/.test(document.querySelector('#sheet').textContent)); check('nothing found: Gemini is not asked', sent.length === 2);
   await a.evaluate(() => __back());
-  const w = await a.evaluate(async () => { const got = { cov: [] }; window.Native = { widgetsOn: () => true, widgetCover: (id, b) => { if (b) got.cov.push(id); return !!b; }, widgets: (j) => { got.j = JSON.parse(j); } }; const M = await import('./widgets.js'); Object.assign(__ns.S.books.get('askbook'), { pct: .4, done: 0, opened: 9e12 }); __ns.Cloud.addMinute(new Date().toLocaleDateString('en-CA')); await M.push({ kindOf: __ns.kindOf, pctOf: (b) => Math.floor((b.pct || 0) * 100), categoryOf: __ns.categoryOf }); delete window.Native; return got; });
-  check('widgets: books being read, minutes and lessons are handed over', w.j?.read[0]?.t === 'The Merchant' && w.j.read[0].p === 40 && Object.values(w.j.days).some((x) => x >= 1) && w.j.learn.length === 8 && !!w.j.learn[0].t, JSON.stringify(w.j).slice(0, 400));
+  const w = await a.evaluate(async () => { const got = { cov: [] }; window.Native = { widgetsOn: () => true, widgetCover: (id, b) => { if (b) got.cov.push(id); return !!b; }, widgets: (j) => { got.j = JSON.parse(j); } }; const M = await import('./widgets.js'); Object.assign(__ns.S.books.get('askbook'), { pct: .4, done: 0, opened: 9e12 }); __ns.Cloud.addPages('askbook', 1, new Date().toLocaleDateString('en-CA')); await M.push({ kindOf: __ns.kindOf, pctOf: (b) => Math.floor((b.pct || 0) * 100), categoryOf: __ns.categoryOf }); delete window.Native; return got; });
+  check('widgets: books being read, pages and lessons are handed over', w.j?.read[0]?.t === 'The Merchant' && w.j.read[0].p === 40 && w.j.u === 'pages' && Object.values(w.j.days).some((x) => x >= 1) && w.j.learn.length === 8 && !!w.j.learn[0].t, JSON.stringify(w.j).slice(0, 400));
   await a.evaluate(() => __openAt('book:askbook')); await shown(a); check('widget tap: the book', await a.evaluate(() => __ns.R.id === 'askbook'));
   await a.evaluate(() => __openAt('stats')); await a.waitForSelector('#sheet .st-line'); check('widget tap: the numbers', await a.evaluate(() => !__ns.R.id));
   await a.evaluate((l) => __openAt('lesson:' + l), w.j.learn[0].id); await a.waitForFunction(() => window.__learnActive?.()); check('widget tap: a lesson', true); await a.evaluate(() => { __learn.close(); return __openAt('ask'); }); await a.waitForSelector('#sheet .ask-thread'); check('widget tap: the question box', true);
@@ -2960,14 +2960,69 @@ async quiet() { // what happens while nobody looks: briefing, big news, the dail
   { const two = await a.evaluate(async () => { const f = new Blob(['# Two\n\n' + 'Another small book to be opened from the widget. '.repeat(30)], { type: 'text/plain' }); await __ns.S.putFile('twobook', f); await __ns.S.save('books', 'twobook', { title: 'Two', added: Date.now(), size: f.size, drive: { off: true, title: 'Two.txt' } }); await __ns.openBook([...__ns.S.books].find(([, b]) => b.title === 'The Lamp Keeper')[0]); return true; }); await shown(a); await a.evaluate(() => __openAt('book:twobook')); await a.waitForTimeout(900); check('a widget tap goes from one open book to another', two && await a.evaluate(() => __ns.R.id === 'twobook')); await back(a); }
   // the backup and the way back
   await sync(a); await idle(a); await a.waitForFunction(() => localStorage.getItem('ns-backup')); let baks = [...D.values()].filter((f) => f.appProperties?.nsBackup); check('one backup a day in Nightstand / Backups', baks.length === 1 && D.get(baks[0].parents[0])?.name === 'Backups', JSON.stringify(baks.map((f) => f.name)));
-  const id = await a.evaluate(() => [...__ns.S.books].find(([, b]) => b.title === 'The Lamp Keeper')[0]); await a.evaluate(async (id) => { await __ns.S.save('marks', 'keepme', { t: 'hl', book: id, p: 1, o: 0, q: 'lamp', c: 'y' }); await __ns.Cloud.backup('Nightstand 2026-01-02'); await __ns.S.remove('marks', 'keepme'); await __ns.S.save('marks', 'later', { t: 'hl', book: id, p: 1, o: 9, q: 'later', c: 'y' }); }, id); await sync(a); await idle(a); { const f = [...D.values()].find((f) => f.name === 'library.json'), o = JSON.parse(f.body); o.gone['marks/keepme'] = Date.now() + 36e5; f.body = Buffer.from(JSON.stringify(o)); f.mod = clock += 1000; } // the other device's clock runs an hour ahead
+  const id = await a.evaluate(() => [...__ns.S.books].find(([, b]) => b.title === 'The Lamp Keeper')[0]); await a.evaluate(async (id) => { await __ns.S.save('marks', 'keepme', { t: 'hl', book: id, p: 1, o: 0, q: 'lamp', c: 'y' }); __ns.Cloud.addPages('keepme', 7, '2026-01-01'); await __ns.Cloud.backup('Nightstand 2026-01-02'); { const o = JSON.parse(localStorage.getItem('ns-pages')); for (const k in o) { delete o[k].b.keepme; delete o[k].d['2026-01-01']; } localStorage.setItem('ns-pages', JSON.stringify(o)); } await __ns.S.remove('marks', 'keepme'); await __ns.S.save('marks', 'later', { t: 'hl', book: id, p: 1, o: 9, q: 'later', c: 'y' }); }, id); await sync(a); await idle(a); { const f = [...D.values()].find((f) => f.name === 'library.json'), o = JSON.parse(f.body); o.gone['marks/keepme'] = Date.now() + 36e5; f.body = Buffer.from(JSON.stringify(o)); f.mod = clock += 1000; } // the other device's clock runs an hour ahead
   check('the mark is gone everywhere before', !lib().marks.keepme && !!lib().gone['marks/keepme']); await a.click('#sync'); await btn(a, 'Backups of the library').click(); const b0 = a.locator('#sheet button.it', { hasText: /2 Jan/ }); await b0.click(); await b0.click(); a.evaluate(() => __ns.syncNow()); await a.waitForFunction(() => __ns.S.marks.has('keepme')); await a.waitForTimeout(300); await idle(a); await sync(a);
-  check('one tap brings it back on all devices, newer marks stay', !!lib().marks.keepme && !!lib().marks.later && !lib().gone['marks/keepme'], JSON.stringify(Object.keys(lib().marks))); const z = await device('Quiet2'); await z.waitForFunction(() => __ns.S.marks.has('keepme'), null, { timeout: 8000 }).catch(() => {}); check('the other device has it too', await z.evaluate(() => __ns.S.marks.has('keepme') && __ns.S.marks.has('later')));
+  check('the pages read come back too', await a.evaluate(() => (__ns.Cloud.readDays().sum['2026-01-01'] || 0) >= 7)); check('one tap brings it back on all devices, newer marks stay', !!lib().marks.keepme && !!lib().marks.later && !lib().gone['marks/keepme'], JSON.stringify(Object.keys(lib().marks))); const z = await device('Quiet2'); await z.waitForFunction(() => __ns.S.marks.has('keepme'), null, { timeout: 8000 }).catch(() => {}); check('the other device has it too', await z.evaluate(() => __ns.S.marks.has('keepme') && __ns.S.marks.has('later')));
   { // Drive goes away right after the safety copy: nothing is lost, the next sync takes it there; a book that lives only on another device comes back too
     const f = () => [...D.values()].find((f) => f.name === 'library.json'), has = (n) => a.waitForFunction(async (n) => (await __ns.S.getFile('library'))?.books.faraway?.pct === n, n), edit = async (h) => { await idle(a); await a.waitForTimeout(150); await idle(a); const o = JSON.parse(f().body); h(o); f().body = Buffer.from(JSON.stringify(o)); f().mod = clock += 1000; }; await edit((o) => { o.books.faraway = { title: 'Far away', uri: 'content://x', added: 5, posAt: 5, pct: 60 }; }); await sync(a); await has(60);
     await a.evaluate(() => __ns.Cloud.backup('Nightstand 2026-01-03')); await edit((o) => { o.books.faraway = { title: 'Far away', uri: 'content://x', added: 5, posAt: 6, pct: 10 }; }); await sync(a); await has(10);
     const id3 = [...D.values()].find((f) => f.name === 'Nightstand 2026-01-03.json').id, p = a.evaluate((id) => __ns.Cloud.restore(id), id3); for (let i = 0; i < 400 && [...D.values()].filter((f) => f.appProperties?.nsBackup).length < 5; i++) await a.waitForTimeout(5); down = true; const r = await p; down = false;
     await edit((o) => { o.goal = { at: Date.now(), week: 2, month: 0, year: 0 }; }); await sync(a); await idle(a); check('a restore cut off from Drive is carried there later', lib().books.faraway.pct === 60, JSON.stringify([r, lib().books.faraway])); }
+},
+// the reading numbers count pages, not time: once, when a page has stood for three seconds
+async pages() {
+  const a = await device('A'), W = (n) => a.waitForTimeout(n), n = () => a.evaluate(() => Object.values(__ns.Cloud.readDays().sum).reduce((x, y) => x + y, 0)), of = (id) => a.evaluate((id) => __ns.Cloud.pages()[__ns.Cloud.device]?.b[id] || 0, id); await a.emulateMedia({ reducedMotion: 'reduce' });
+  await open(a, 'Lamp.epub'); await shown(a); await W(1500); check('a glance is not a page', await n() === 0); await W(2500); const one = await n(), size = await a.evaluate(() => (__ns.R.sec.b - __ns.R.sec.a + 1) / __ns.R.pages); check('a page that stays three seconds counts', one > 0 && Math.abs(one - size) < .02, `${one} ${size}`);
+  await W(7500); check('a screen left open adds nothing', await n() === one, `${one} ${await n()}`);
+  for (let i = 0; i < 3; i++) { await a.evaluate(() => __ns.turn(1)); await W(200); } for (let i = 0; i < 3; i++) { await a.evaluate(() => __ns.turn(-1)); await W(200); } await W(3600); check('leafing on and back adds nothing', await n() === one, String(await n()));
+  await a.evaluate(() => __ns.turn(1)); await W(3600); const two = await n(); check('the next page counts', two > one, `${one} ${two}`);
+  await a.reload(); await a.waitForFunction(() => window.__ns?.S.booted); await a.evaluate(() => { if (!__ns.R.id) __ns.openBook([...__ns.S.books][0][0]); }); await shown(a); await W(3800); check('opening the book again does not count the page twice', Math.abs(await n() - two) < .02, `${two} ${await n()}`); await back(a);
+  check('the front page says pages', /page/.test(await a.locator('#now').innerText()) && !/min today/.test(await a.locator('#now').innerText()), await a.locator('#now').innerText());
+  await a.click('#libStats'); await a.waitForSelector('#sheet .st-line'); const t = await a.locator('#sheet').innerText(); check('the stats say pages, not time', /pages? this week/.test(t.replace(/\s+/g, ' ')) && !/\d (min|h)\b/.test(t), t); await shot(a, 'pages'); await a.evaluate(() => __back());
+  await a.click('#libLearn'); await a.waitForFunction(() => window.__learn?.ids().length > 200); await a.evaluate(() => __learn.openLesson(__learn.ids()[3])); await a.waitForSelector('.ln-body p'); await W(7000); const l1 = await of('course'); await W(4000); check('a lesson counts what was on the screen, once', l1 > 0 && l1 < 3 && await of('course') === l1, `${l1} ${await of('course')}`);
+  check('a book that moved to Drive takes its pages along', await a.evaluate(() => { const C = __ns.Cloud, P = C.pages()[C.device].b, id = [...__ns.S.books][0][0], n = P[id]; C.moveRead(id, 'x:new'); const Q = C.pages()[C.device].b, ok = n > 0 && Math.abs(Q['x:new'] - n) < .02 && !(id in Q); C.moveRead('x:new', id); return ok; }));
+  await a.evaluate(() => { __learn.scroller().scrollTop = 600; }); await W(7000); const l2 = await of('course'); check('and more when it is read on', l2 > l1, `${l1} ${l2}`);
+},
+// the reading lock: no touch, no back button; the volume buttons turn, the bulb and a held word still answer
+async lock() {
+  const a = await device('A'), W = (n) => a.waitForTimeout(n), d = await a.context().newCDPSession(a), said = [], cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*' };
+  await a.emulateMedia({ reducedMotion: 'reduce' }); await a.context().route('https://nightstand-ai.pages.dev/**', (r) => { const q = r.request(); if (q.method() !== 'POST') return r.fulfill({ status: 204, headers: cors }); const b = JSON.parse(q.postData()); if (!b.text) return r.fulfill({ status: 200, headers: cors, contentType: 'application/json', body: '{"s":"x"}' }); return r.fulfill({ status: 200, headers: { ...cors, 'content-type': 'text/event-stream' }, body: `data: ${JSON.stringify({ t: b.text })}\n\ndata: {"done":true,"left":9}\n\n` }); });
+  await a.exposeFunction('__said', (v) => { said.push(v); }); await a.evaluate(() => { Native.lock = (v) => __said(v); localStorage.setItem('ns-ai-ok', '1'); localStorage.setItem('ns-ai-sess', JSON.stringify({ s: 'x', at: Date.now() })); });
+  const T = (type, ...p) => d.send('Input.dispatchTouchEvent', { type, touchPoints: p.map(([x, y], id) => ({ x, y, id })) }), hold = async (x, y, ms) => { await T('touchStart', [x, y]); await W(ms); await T('touchEnd'); await W(350); }, tap = (x, y) => hold(x, y, 40);
+  const swipe = async (x, to, y = 400) => { await T('touchStart', [x, y]); for (let i = 1; i < 7; i++) { await T('touchMove', [x + (to - x) * i / 6, y]); await W(16); } await T('touchEnd'); await W(600); }, spot = (q) => a.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, q);
+  const at = () => a.evaluate(() => { const R = __ns.R; return R.mode === 'page' ? 'p' + R.pos.p : R.k + '/' + R.page; }), vol = async (n) => { await a.evaluate((n) => __volume(n), n); await W(500); }, on = () => a.evaluate(() => document.querySelector('#rd').classList.contains('locked')), clean = () => a.evaluate(() => document.querySelector('#rd').classList.contains('clean'));
+  await open(a, 'Lamp.epub'); await shown(a); await W(400); await a.evaluate(() => { for (let i = 0; i < 9 && __ns.R.pages < 3; i++) __ns.turn(1); }); await W(600);
+  const p0 = await at(); await vol(1); check('without the lock the volume buttons turn nothing', await at() === p0);
+  await tap(...await spot('#lock')); check('one tap locks, and Android is told', await on() && said.join() === 'true', said.join()); await W(3400); await shot(a, 'locked');
+  await swipe(330, 60); await swipe(60, 330); await tap(200, 400); await W(400); check('a swipe and a tap do nothing', await at() === p0 && await clean(), await at());
+  await a.evaluate(() => __back()); check('the back button does not close the book', await a.evaluate(() => !!__ns.R.id) && await on());
+  await vol(1); const p1 = await at(); await vol(-1); check('volume down goes on, volume up goes back', p1 !== p0 && await at() === p0, `${p0} ${p1} ${await at()}`);
+  await a.evaluate(() => { __volume(1); __volume(1); }); await W(900); const p2 = await at(); await vol(-1); await vol(-1); check('two quick presses are two pages', p2 !== p1 && await at() === p0, `${p0} ${p1} ${p2} ${await at()}`);
+  const w = await a.evaluate(() => { const B = document.querySelector('#book').getBoundingClientRect(); for (const s of __ns.R.spans) { if (!s._t) continue; const n = document.createTreeWalker(s, 4).nextNode(); for (const m of n.data.matchAll(/\b(lamp|light|keeper|water|house|night|sea|door|the)\b/gi)) { const g = document.createRange(); g.setStart(n, m.index); g.setEnd(n, m.index + m[0].length); const q = g.getBoundingClientRect(); if (q.left > B.left + 5 && q.right < B.right - 5 && q.top > B.top + 60 && q.bottom < B.bottom - 60) return [q.x + q.width / 2, q.y + q.height / 2]; } } });
+  await hold(w[0], w[1], 650); await a.waitForFunction(() => !document.querySelector('#def').hidden).catch(() => {}); const bar = await a.evaluate(() => [...document.querySelectorAll('#sel>*')].filter((x) => x.offsetWidth).map((x) => x.textContent).join()); check('a held word shows its meaning, with nothing to mark it', await a.evaluate(() => !document.querySelector('#def').hidden) && bar === 'Explain', bar); await shot(a, 'locked-word');
+  await tap(200, 700); check('a tap puts the meaning away', await a.evaluate(() => document.querySelector('#def').hidden) && await clean());
+  await hold(w[0], w[1], 650); await vol(1); check('and so does the next page', await at() === p1 && await a.evaluate(() => document.querySelector('#def').hidden && document.querySelector('#sel').hidden)); await vol(-1);
+  await tap(...await spot('#keys .bulb')); await a.waitForFunction(() => !document.querySelector('#plain').hidden).catch(() => {}); check('the bulb works', await a.evaluate(() => !document.querySelector('#plain').hidden && document.querySelector('#keys .bulb').classList.contains('lit'))); await shot(a, 'locked-bulb');
+  await tap(200, 400); await vol(1); check('the pages turn from there too', await at() === p1 && await clean(), await at()); await vol(-1); await tap(...await spot('#keys .bulb')); check('and gives the page back', await a.evaluate(() => document.querySelector('#plain').hidden));
+  await tap(...await spot('#lock')); check('a short tap does not unlock', await on()); await hold(...await spot('#lock'), 800); check('holding the lock unlocks, and Android is told', !await on() && said.join() === 'true,false', said.join());
+  await swipe(330, 60); check('the finger turns pages again', await at() === p1, await at()); await vol(-1); check('and the volume buttons do not', await at() === p1);
+  await tap(...await spot('#lock')); await a.evaluate(() => __ns.openBook('')); await a.evaluate(() => __goBook('nothing')); check('still locked', await on()); await a.evaluate(() => document.querySelector('#lock').click()); check('a screen reader can unlock', !await on()); await back(a);
+  // the original page, also one that is taller than the screen
+  await a.click('#add'); await btn(a, 'Google Drive').click(); await btn(a, 'Finance').click(); await btn(a, 'Deep').click(); await btn(a, 'One.pdf').click(); await shown(a); await a.evaluate(() => __ns.setMode('page')); await W(700);
+  await tap(...await spot('#lock')); check('a pen draws nothing', await a.evaluate(() => { const s = document.querySelector('#stage svg'), e = (t, x) => s.dispatchEvent(new PointerEvent(t, { pointerType: 'pen', isPrimary: true, bubbles: true, buttons: 1, clientX: x, clientY: 300 })); e('pointerdown', 100); e('pointermove', 130); e('pointermove', 180); const r = !__ns.R.stroke && !__ns.R.tool; e('pointerup', 180); return r && ![...__ns.S.marks.values()].some((m) => m.s?.length); })); await swipe(330, 60); check('the original page stays under a swipe', await at() === 'p1', await at()); await T('touchStart', [150, 300], [250, 400]); await T('touchMove', [80, 200], [320, 500]); await T('touchEnd'); await W(300); check('and under two fingers', await a.evaluate(() => __ns.R.z) === 1);
+  const v = await a.evaluate(async () => { const { raw } = await __ns.R.x.raw(1).then((raw) => ({ raw })), r = raw.rows.find((q) => /\p{L}{4}/u.test(q.t)), b = document.querySelector('#stage').getBoundingClientRect(), k = b.width / __ns.R.pw; return [b.left + (r.x0 + 12) * k, b.top + (r.y - r.size * .3) * k]; }); await hold(v[0], v[1], 750); await a.waitForFunction(() => !document.querySelector('#def').hidden, null, { timeout: 4000 }).catch(() => {}); check('a word of the original page has its meaning', await a.evaluate(() => !document.querySelector('#def').hidden)); await tap(200, 560); check('nothing lies over the page', await a.evaluate(() => document.querySelector('#sheet').hidden && document.querySelector('#sel').hidden));
+  if (await a.evaluate(() => __ns.R.N > 1)) { await vol(1); check('volume down: next original page', await at() === 'p2', await at()); await vol(-1); check('volume up: the one before', await at() === 'p1', await at());
+    await a.setViewportSize({ width: 800, height: 390 }); await W(700); const y = () => a.evaluate(() => Math.round(document.querySelector('#orig').scrollTop)); const y0 = await y(); await vol(1); const y1 = await y(); check('a page taller than the screen is first read to its end', y1 > y0 && await at() === 'p1', `${y0} ${y1} ${await at()}`); for (let i = 0; i < 12 && await at() === 'p1'; i++) await vol(1); check('then the next one, from its top', await at() === 'p2' && await y() === 0, `${await at()} ${await y()}`); await vol(-1); check('and back to the end of the one before', await at() === 'p1' && await y() > 0, `${await at()} ${await y()}`); await a.setViewportSize({ width: 390, height: 800 }); await W(400); }
+  await a.evaluate(() => document.querySelector('#lock').click()); await back(a);
+  // a lesson and a news story
+  const page = () => a.evaluate(() => Math.round([window.__news, window.__learn].find((x) => x?.active()).scroller().scrollTop)), inS = (host, q) => a.evaluate(([h, q]) => { const r = document.querySelector(h).shadowRoot.querySelector(q).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }, [host, q]);
+  await a.click('#libLearn'); await a.waitForFunction(() => window.__learn?.ids().length > 200); check('the list of lessons has no lock', await a.evaluate(() => { const b = document.querySelector('#learn').shadowRoot.querySelector('.lockb'); return b.hidden && !b.offsetWidth; })); await a.evaluate(() => __learn.openLesson(__learn.ids()[3])); await a.waitForSelector('.ln-body p'); await W(400);
+  await tap(...await inS('#learn', '.lockb')); await tap(...await inS('#learn', '.ic')); await swipe(200, 200, 600); await T('touchStart', [200, 600]); for (const y of [500, 400, 300]) { await T('touchMove', [200, y]); await W(16); } await T('touchEnd'); await W(400); await a.evaluate(() => __back()); check('a lesson stays where it is', await page() === 0 && await a.evaluate(() => __learn.active()), String(await page())); await shot(a, 'locked-lesson');
+  await vol(1); const l1 = await page(); await vol(-1); check('volume moves the lesson a screen at a time', l1 > 300 && await page() === 0, String(l1)); await hold(...await inS('#learn', '.lockb'), 800); await a.evaluate(() => { __back(); __back(); });
+  check('Android was told each time', said.filter((x) => x).length === said.filter((x) => !x).length && said.length >= 8, said.join());
+  await a.evaluate(() => { const st = (i) => ({ id: 's' + i, region: 'india', source: 'Mint', title: 'Story number ' + i, summary: 'Some long words about the market. '.repeat(90), link: 'https://news.google.com/x' + i, at: Date.now() }); return import('./news.js').then(async (N) => { localStorage.setItem('ns-news-v1', JSON.stringify({ day: N.editionDay(), at: Date.now(), india: [st(1)], global: [st(2)], tabs: {}, read: {} })); __ns.openNews().then(() => 0); }); }); await a.locator('.nw-card').first().click(); await a.locator('.nw-body p').first().waitFor(); await W(500);
+  await tap(...await inS('#news', '.lockb')); await tap(...await inS('#news', '.ic')); const q = await a.locator('.nw-actions .nw-pill').nth(1).boundingBox(); await tap(q.x + 20, q.y + 10); check('a news story stays open and its buttons rest', await a.evaluate(() => __news.active() && document.activeElement?.tagName !== 'INPUT')); await vol(1); check('volume moves the story', await page() > 200, String(await page())); await vol(-1);
+  await tap(...await inS('#news', '.bulb')); await a.waitForFunction(() => document.querySelector('#news').shadowRoot.querySelector('.bulb').classList.contains('lit')).catch(() => {}); check('the bulb of the story works', await a.evaluate(() => document.querySelector('#news').shadowRoot.querySelector('.bulb').classList.contains('lit'))); await shot(a, 'locked-news'); await hold(...await inS('#news', '.lockb'), 800); check('unlocked at the end', said.at(-1) === false);
 },
 };
 await tests[part]().catch((e) => { fails.push('stopped early'); console.log('STOPPED', e.message.slice(0, 400), e.stack.match(/drive\.mjs:\d+:\d+/)?.[0]); });

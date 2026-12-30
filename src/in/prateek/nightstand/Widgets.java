@@ -93,20 +93,20 @@ public class Widgets {
     tabs(c, v, Today.class, id, 2); v.setOnClickPendingIntent(R.id.ask, go(c, "ask", PendingIntent.FLAG_IMMUTABLE)); v.setOnClickPendingIntent(R.id.mic, go(c, "voice", PendingIntent.FLAG_IMMUTABLE));
     list(c, v, l, hidden(c) ? LOCKED : on == 0 ? "Open News in Nightstand once and today’s headlines show up here." : "Open the course once and your next lessons show up here.", false); return v;
   }
-  static String span(int m) { return m < 60 ? m + " min" : m / 60 + " h" + (m % 60 == 0 ? "" : " " + m % 60 + " min"); }
+  static String span(int n) { return String.format(new Locale("en", "IN"), "%,d", n) + (n == 1 ? " page" : " pages"); }
   static String key(Calendar d) { return String.format(Locale.ROOT, "%04d-%02d-%02d", d.get(Calendar.YEAR), d.get(Calendar.MONTH) + 1, d.get(Calendar.DAY_OF_MONTH)); }
-  /** The minutes of the last n days, oldest first: worked out from the dates, so that it is right even when the app has not been opened since yesterday. */
+  /** The pages of the last n days, oldest first: worked out from the dates, so that it is right even when the app has not been opened since yesterday. */
   static int[] last(JSONObject days, int n, Calendar now) { int[] r = new int[n]; Calendar d = (Calendar) now.clone(); for (int i = n - 1; i >= 0; i--) { r[i] = days.optInt(key(d)); d.add(Calendar.DAY_OF_MONTH, -1); } return r; }
   static RemoteViews stats(Context c, int id) {
-    RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.w_stats); int on = tab(c, id); JSONObject o = data(c), days = o.optJSONObject("days"); if (days == null) days = new JSONObject();
+    RemoteViews v = new RemoteViews(c.getPackageName(), R.layout.w_stats); int on = tab(c, id); JSONObject o = data(c), days = o.optJSONObject("days"), was = o.optJSONObject("old"); if (was == null) was = new JSONObject(); if (days == null) days = new JSONObject(); if (!"pages".equals(o.optString("u"))) { was = days; days = new JSONObject(); } // handed over by a version that counted minutes: the days still count, the numbers do not
     if (hidden(c)) { v.setTextViewText(R.id.big, "Locked"); v.setTextViewText(R.id.small, "Your numbers stay hidden here."); v.setViewVisibility(R.id.goal, View.GONE); v.setImageViewBitmap(R.id.bars, bars(new int[7])); v.setContentDescription(R.id.bars, ""); tabs(c, v, Stats.class, id, 3); v.setOnClickPendingIntent(R.id.title, go(c, "stats", PendingIntent.FLAG_IMMUTABLE)); v.setOnClickPendingIntent(R.id.open, go(c, "stats", PendingIntent.FLAG_IMMUTABLE)); return v; }
-    int[] m = last(days, 60, Calendar.getInstance()); int today = m[59], week = 0, before = 0, month = 0, read = 0, row = 0; for (int i = 0; i < 60; i++) { if (i >= 53) week += m[i]; else if (i >= 46) before += m[i]; if (i >= 30) { month += m[i]; if (m[i] > 0) read++; } }
-    for (int i = today > 0 ? 59 : 58; i >= 0 && m[i] > 0; i--) row++; if (row >= 59) row = Math.max(row, o.optInt("row"));
+    int[] m = last(days, 60, Calendar.getInstance()), w = last(was, 60, Calendar.getInstance()); int today = m[59], week = 0, before = 0, month = 0, read = 0, row = 0; for (int i = 0; i < 60; i++) { if (i >= 53) week += m[i]; else if (i >= 46) before += m[i]; if (i >= 30) { month += m[i]; if (m[i] > 0 || w[i] > 0) read++; } }
+    for (int i = today > 0 || w[59] > 0 ? 59 : 58; i >= 0 && (m[i] > 0 || w[i] > 0); i--) row++; if (row >= 59) row = Math.max(row, o.optInt("row"));
     JSONObject gs = o.optJSONObject("goals"); JSONArray g = gs == null ? null : gs.optJSONArray(on == 2 ? "month" : "week"); int goal = g == null ? 0 : g.optInt(1), got = g == null ? 0 : g.optInt(0), done = o.optInt("done"); String aim = goal > 0 ? " · " + got + " of " + goal + (goal == 1 ? " book" : " books") : ""; String streak = row > 1 ? row + " days in a row" : row == 1 ? "1 day in a row" : "Read a little to start a streak";
     v.setTextViewText(R.id.big, span(on == 0 ? today : on == 1 ? week : month));
     v.setTextViewText(R.id.small, on == 0 ? streak : on == 1 ? "Last 7 days · " + (before > 0 ? span(before) + " the week before" : streak) + aim : "Last 30 days · read on " + read + (read == 1 ? " day" : " days") + (goal > 0 ? aim : done > 0 ? " · " + done + (done == 1 ? " book" : " books") + " finished in all" : ""));
     v.setViewVisibility(R.id.goal, on > 0 && goal > 0 ? View.VISIBLE : View.GONE); v.setProgressBar(R.id.goal, Math.max(1, goal), Math.min(goal, got), false);
-    int[] show = on == 2 ? Arrays.copyOfRange(m, 30, 60) : Arrays.copyOfRange(m, 53, 60); v.setImageViewBitmap(R.id.bars, bars(show)); v.setContentDescription(R.id.bars, "Minutes a day, last " + show.length + " days, oldest first: " + Arrays.toString(show));
+    int[] show = on == 2 ? Arrays.copyOfRange(m, 30, 60) : Arrays.copyOfRange(m, 53, 60); v.setImageViewBitmap(R.id.bars, bars(show)); v.setContentDescription(R.id.bars, "Pages a day, last " + show.length + " days, oldest first: " + Arrays.toString(show));
     tabs(c, v, Stats.class, id, 3); v.setOnClickPendingIntent(R.id.title, go(c, "stats", PendingIntent.FLAG_IMMUTABLE)); v.setOnClickPendingIntent(R.id.open, go(c, "stats", PendingIntent.FLAG_IMMUTABLE)); return v;
   }
   static Bitmap bars(int[] m) { // coloured by the layout, so it follows light and dark

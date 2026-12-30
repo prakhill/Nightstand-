@@ -11,7 +11,7 @@ export const stamp = (b) => Math.max(b.added || 0, b.posAt || 0, b.metaAt || 0);
 const finAt = (b) => b?.doneAt || (b?.done ? b.posAt || 1 : 0); // finished or Read again: the last press counts, whatever page was opened since
 const PLACE = ['pos', 'pct', 'done', 'doneAt', 'opened', 'posAt'], META = ['title', 'shelf', 'topic', 'field', 'kind', 'shelfBy', 'kindBy', 'metaAt', 'nameKeep'], pickKeys = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 const SEEN_MS = 15 * 60 * 1000;
-let known = null; const cache = async () => { if (known) return known; known = await S.getFile('library') || { books: {}, marks: {}, devices: {} }; for (const k of ['lists', 'news']) if (known.extra?.[k]) { delete known.extra[k]; known.text = null; } /* kept by an older version that did not know them: read Drive once more */ return known; };
+let known = null; const cache = async () => { if (known) return known; known = await S.getFile('library') || { books: {}, marks: {}, devices: {} }; for (const k of ['lists', 'news', 'pages']) if (known.extra?.[k]) { delete known.extra[k]; known.text = null; } /* kept by an older version that did not know them: read Drive once more */ return known; };
 export function deviceInfo() {
   let d = {}; try { d = JSON.parse(window.Native?.deviceInfo?.() || '{}'); } catch { d = {}; }
   return { name: d.name || 'This device', model: d.model || '', ver: d.ver || '', ram: d.ram || navigator.deviceMemory || 0 };
@@ -29,6 +29,15 @@ export function addMinute(day) { const d = days(), m = d[device] ||= {}; m[day] 
 const normHours = (a) => Array.from({ length: 24 }, (_, i) => Math.max(0, Number(a?.[i]) || 0));
 export const hours = () => ls('ns-hours', {});
 export function addHour(hr = new Date().getHours()) { const h = hours(), a = normHours(h[device]), i = ((hr | 0) % 24 + 24) % 24; a[i]++; h[device] = a; put('ns-hours', h); }
+// pages read, per device: by day (d), by hour (h), by book (b), and the day the counting of pages began (s). Before that day only minutes were counted.
+export const pages = () => ls('ns-pages', {});
+const r2 = (n) => Math.round((Number(n) || 0) * 100) / 100, slot = (p, v, s) => { const x = p[v] ||= { s }; x.d ||= {}; x.h = normHours(x.h); x.b ||= {}; return x; };
+export function addPages(id, n, day, hr = new Date().getHours()) { const p = pages(), x = slot(p, device, day); x.d[day] = r2((x.d[day] || 0) + n); x.h[hr] = r2(x.h[hr] + n); x.b[id] = r2((x.b[id] || 0) + n); put('ns-pages', p); }
+/** What the numbers are made of: pages by day over all devices, and the days with reading from the time of the minutes, which still count for the days in a row. */
+export function readDays() {
+  const sum = {}, old = {}; let since = ''; for (const x of Object.values(pages())) { if (x?.s && (!since || x.s < since)) since = x.s; for (const [k, n] of Object.entries(x?.d || {})) if (n > 0) sum[k] = (sum[k] || 0) + n; }
+  for (const m of Object.values(days())) for (const [k, n] of Object.entries(m || {})) if (n > 0 && (!since || k <= since)) old[k] = 1; return { sum, old, since };
+}
 const SESS_GAP = 15 * 60 * 1000;
 export const sess = () => ls('ns-sess', {});
 export function noteSess(now = Date.now()) { const s = sess(), cur = s[device] ||= { n: 0, m: 0 }, last = Number(ls('ns-sess-at', 0)) || 0; if (!last || now - last >= SESS_GAP || now < last) cur.n = (cur.n || 0) + 1; cur.m = (cur.m || 0) + 1; cur.s ||= now; /* counting began */ put('ns-sess', s); put('ns-sess-at', now); }
@@ -47,6 +56,7 @@ export function noteTurn(id, now = Date.now()) {
 export const readLog = () => ls('ns-read', {});
 export function noteRead(id, f) { const l = readLog(), m = l[device] ||= {}; f(m[id] ||= { m: 0 }); put('ns-read', l); }
 export function moveRead(from, to) {
+  const pg = pages(), bs = pg[device]?.b; if (bs?.[from]) { bs[to] = Math.round(((bs[to] || 0) + bs[from]) * 100) / 100; delete bs[from]; put('ns-pages', pg); }
   const l = readLog(), m = l[device], x = m?.[from]; if (!x) return;
   const y = m[to] ||= { m: 0 }, d = x.d && y.d ? Math.max(x.d, y.d) : (x.d || y.d);
   m[to] = { ...x, ...y, m: (x.m || 0) + (y.m || 0), ...(d ? { d } : {}) };
@@ -73,7 +83,7 @@ export const ratings = () => ls('ns-ratings', {});
 export function setRating(bookId, data) { const r = ratings(); r[bookId] = { ...data, at: Date.now() }; put('ns-ratings', r); S.ontouch(); }
 export function moveRating(from, to) { const r = ratings(); if (!r[from]) return; if (!r[to] || (r[from].at || 0) > (r[to].at || 0)) r[to] = r[from]; delete r[from]; put('ns-ratings', r); }
 
-const KNOWN_TOP = new Set(['v', 'books', 'marks', 'gone', 'days', 'read', 'hours', 'sess', 'pace', 'devices', 'folders', 'colors', 'queue', 'learn', 'goal', 'wish', 'dismissed', 'ratings', 'lists', 'news']);
+const KNOWN_TOP = new Set(['v', 'books', 'marks', 'gone', 'days', 'read', 'hours', 'sess', 'pace', 'pages', 'devices', 'folders', 'colors', 'queue', 'learn', 'goal', 'wish', 'dismissed', 'ratings', 'lists', 'news']);
 const cleanLearn = (x) => {
   if (!x || typeof x !== 'object') return null;
   const done = x.done && typeof x.done === 'object' ? { ...x.done } : {}, ts = x.ts && typeof x.ts === 'object' ? { ...x.ts } : {}, pos = x.pos && typeof x.pos === 'object' ? { ...x.pos } : {};
@@ -100,6 +110,7 @@ function build(outNow) {
   const hrs = hours(); if (Object.keys(hrs).length) { o.hours = {}; for (const [v, a] of Object.entries(hrs)) o.hours[v] = normHours(a); }
   const ss = sess(); if (Object.keys(ss).length) o.sess = ss;
   const pc = pace(); if (Object.keys(pc).length) o.pace = pc;
+  const pg = pages(); if (Object.keys(pg).length) o.pages = pg;
   for (const [id, b] of Object.entries(known.books || {})) if (!S.books.has(id) && !dead('books/' + id, stamp(b))) o.books[id] = b; // seen on another device only
   for (const [id, m] of Object.entries(known.marks || {})) if (o.books[m.book] && !dead('marks/' + id, m.updated || 0)) o.marks[id] = m;
   for (const [id, b] of S.books) { const k = known.books?.[id], p = pack(b, k); if ((k?.posAt || 0) > (b.posAt || 0)) { for (const x of PLACE) delete p[x]; Object.assign(p, pickKeys(k, PLACE)); } const d = finAt(k) > finAt(b) ? k : b, at = finAt(d);
@@ -155,6 +166,9 @@ async function merge(r, reading) {
   if (r.hours) { const h = hours(); for (const [v, a] of Object.entries(r.hours)) if (Array.isArray(a)) { const cur = normHours(h[v]); for (let i = 0; i < 24; i++) cur[i] = Math.max(cur[i], Math.max(0, Number(a[i]) || 0)); h[v] = cur; } put('ns-hours', h); }
   if (r.sess) { const s = sess(); for (const [v, x] of Object.entries(r.sess)) if (x && typeof x === 'object') { const cur = s[v] ||= { n: 0, m: 0 }; cur.n = Math.max(cur.n || 0, Number(x.n) || 0); cur.m = Math.max(cur.m || 0, Number(x.m) || 0); if (Number(x.s) > 0) cur.s = Math.min(cur.s || Infinity, Number(x.s)); } put('ns-sess', s); }
   if (r.pace) { const p = pace(); for (const [v, x] of Object.entries(r.pace)) if (x && typeof x === 'object') { const cur = p[v] ||= { p: 0, m: 0 }; cur.p = Math.max(cur.p || 0, Number(x.p) || 0); cur.m = Math.max(cur.m || 0, Number(x.m) || 0); } put('ns-pace', p); }
+  if (r.pages) {
+    const p = pages(); for (const [v, x] of Object.entries(r.pages)) if (x && typeof x === 'object') { const cur = slot(p, v, x.s); if (x.s && (!cur.s || x.s < cur.s)) cur.s = x.s; for (const f of ['d', 'b']) for (const [k, n] of Object.entries(x[f] || {})) cur[f][k] = Math.max(cur[f][k] || 0, Number(n) || 0); const h = normHours(x.h); for (let i = 0; i < 24; i++) cur.h[i] = Math.max(cur.h[i], h[i]); } put('ns-pages', p);
+  }
   // R5: take the larger minutes per book instead of replacing a device's whole log; preserve kind/shelf/t/k deterministically across old/new versions
   if (r.read) {
     const l = readLog();
@@ -267,7 +281,7 @@ async function bringBack(id) {
   await backup(); // the state of this moment, so that this can be undone too
   const now = Math.max(Date.now(), newest(known), newest(build(false)), newest(Object.fromEntries(S.gone)), newest([...S.marks.values()])) + 1; // later than everything there is, also after a device whose clock runs ahead
   const at = (o) => o && { ...o, at: now }, each = (o, f) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)])), ln = r.learn;
-  const x = { v: 1, days: r.days, hours: r.hours, sess: r.sess, pace: r.pace, read: r.read, gone: {},
+  const x = { v: 1, days: r.days, hours: r.hours, sess: r.sess, pace: r.pace, pages: r.pages, read: r.read, gone: {},
     books: each(r.books, (b) => ({ ...b, posAt: now, metaAt: now, done: !!b.done, doneAt: now })), marks: each(r.marks, (m) => ({ ...m, updated: now })),
     folders: at(r.folders), colors: at(r.colors), queue: at(r.queue), goal: at(r.goal), wish: each(r.wish, (w) => ({ ...w, updated: now })), ratings: each(r.ratings, at),
     lists: each(r.lists, (l) => each(l, at)), learn: ln && { ...ln, ts: { ...each({ ...(ln.done || {}), ...(ln.ts || {}) }, () => now), ...(ln.at ? { '@': now } : {}) }, pos: each(ln.pos || {}, (p) => [p[0], now]) } };

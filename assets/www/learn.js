@@ -1,6 +1,7 @@
 // Offline Course reader ("Learn": 280 lessons in 27 parts, interactive charts and payoff pictures).
 // Loaded lazily when the owner opens Course from the library header. Uses a shadow root so no CSS leaks either way.
 import { dropItem, items, lessonAt, live, markLesson, paintLesson, rangeOf, setItem, spotOf } from './more.js';
+import * as Lock from './lock.js';
 
 const two = (n) => String(n).padStart(2, '0');
 const iso = (d) => d.getFullYear() + '-' + two(d.getMonth() + 1) + '-' + two(d.getDate());
@@ -513,7 +514,7 @@ function checkSel() {
   selBar.hidden = false;
 }
 
-let offBtn;
+let offBtn, lockBtn;
 const paint = () => paintLesson(view === 'lesson' ? host?.querySelector('.ln-body') : null, lessonId);
 let tapAt = 0;
 function tapMark(e) { // a tap on marked words chooses them, so they can be changed or taken off
@@ -615,7 +616,7 @@ function ensureHost() {
   host = document.getElementById('learn');
   shadow = host.attachShadow({ mode: 'open' });
   const style = document.createElement('style');
-  style.textContent = CSS;
+  style.textContent = CSS + Lock.CSS;
   shell = document.createElement('div');
   shell.className = 'shell';
   const top = document.createElement('header');
@@ -627,7 +628,8 @@ function ensureHost() {
   const aa = document.createElement('button');
   aa.className = 'ic'; aa.setAttribute('aria-label', 'Display settings'); aa.innerHTML = I_AA;
   aa.onclick = () => ctx.aaSheet?.();
-  top.append(topBack, topTitle, aa);
+  lockBtn = Lock.button(); lockBtn.hidden = true;
+  top.append(topBack, topTitle, lockBtn, aa);
 
   scroller = document.createElement('div');
   scroller.className = 'scroll';
@@ -646,7 +648,7 @@ function ensureHost() {
   selBar.className = 'sel-bar'; selBar.hidden = true;
   const press = (e) => e.preventDefault();
   explainBtn = document.createElement('button');
-  explainBtn.textContent = 'Explain';
+  explainBtn.textContent = 'Explain'; explainBtn.dataset.free = '';
   explainBtn.onpointerdown = press; explainBtn.onmousedown = press;
   explainBtn.onclick = () => {
     const d = selData;
@@ -736,7 +738,7 @@ function openHome(dir = 'enter') {
   if (view === 'lesson' && lessonId) saveScrollNow(lessonId, true);
   hideSel();
   clearCharts();
-  view = 'home';
+  view = 'home'; Lock.set(false); lockBtn.hidden = true;
   lessonId = null;
   topTitle.textContent = 'Course';
   topBack.setAttribute('aria-label', 'Library');
@@ -800,7 +802,7 @@ async function openLesson(id) {
   if (view === 'lesson' && lessonId && lessonId !== id) saveScrollNow(lessonId, true);
   hideSel();
   clearCharts();
-  view = 'lesson';
+  view = 'lesson'; lockBtn.hidden = !Lock.can();
   lessonId = id;
   topTitle.textContent = it.title;
   topBack.setAttribute('aria-label', 'Course');
@@ -911,7 +913,7 @@ export async function open(c) {
 }
 
 export function close() {
-  if (!host || host.hidden) return;
+  if (!host || host.hidden) return; Lock.set(false);
   clearTimeout(scrollT);
   if (view === 'lesson' && lessonId) saveScrollNow(lessonId, true);
   hideSel();
@@ -959,7 +961,7 @@ window.__learnBack = back;
 window.__learnActive = active;
 window.__learnRefresh = refresh;
 window.__learn = {
-  open, close, back, active, refresh, openLesson, openHome, QUIZ_BANK, getQuizStats,
+  scroller: () => scroller, open, close, back, active, refresh, openLesson, openHome, QUIZ_BANK, getQuizStats,
   ids: () => flat.map((x) => x.id),
   today: () => flat[todayIdx(readState())]?.id,
   state: () => readState(),

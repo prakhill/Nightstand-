@@ -13,11 +13,11 @@ const small = async (blob) => { // a cover of 90 x 128, as Android's widgets hav
 };
 export async function contents({ kindOf, pctOf, categoryOf }, now = new Date()) {
   const read = [...S.books].filter(([, b]) => b.opened && !b.done && pctOf(b) < 100).sort((a, b) => b[1].opened - a[1].opened).slice(0, 20).map(([id, b]) => ({ id, t: (b.title || 'Untitled').slice(0, 140), p: pctOf(b), a: b.web || kindOf(b) === 'article' ? 1 : 0 }));
-  const days = {}, from = key(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 65)); for (const m of Object.values(Cloud.days() || {})) for (const [k, n] of Object.entries(m || {})) if (k >= from) days[k] = (days[k] || 0) + (Number(n) || 0);
+  const days = {}, old = {}, from = key(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 65)), rd = Cloud.readDays(); for (const [k, n] of Object.entries(rd.sum)) if (k >= from) days[k] = Math.max(1, Math.round(n)); for (const k in rd.old) if (k >= from) old[k] = 1;
   const st0 = computeStats({ S, Cloud, pctOf, kindOf, categoryOf }, now), fins = st0.finDates, goals = {}; for (const g of goalState(S.marks.get('cfg-goal') || {}, fins, now)) goals[g.k] = [g.done, g.n];
   const all = await lessons(), st = S.marks.get('cfg-learn') || {}, done = st.done || {}, at = Math.max(0, all.findIndex((l) => l.id === st.at?.id));
   const learn = [...all.slice(at), ...all.slice(0, at)].filter((l) => !done[l.id]).slice(0, 8), news = News.forWidget();
-  return { read, days, goals, done: fins.length, row: st0.curStreak || 0, learn, news };
+  return { read, u: 'pages', days, old, goals, done: fins.length, row: st0.curStreak || 0, learn, news };
 }
 export async function push(c) {
   const N = window.Native; if (!N?.widgets || !S.booted || !N.widgetsOn()) return;

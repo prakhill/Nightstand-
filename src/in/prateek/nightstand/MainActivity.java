@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
   /** Android is short of memory, or the app went to the background: let go of what can be made again, so Android does not close the book. */
   @Override public void onTrimMemory(int level) { super.onTrimMemory(level); if (ready && level >= 10) js("window.__trim&&__trim()"); }
   void sendInsets() { if (ready) js("window.__insets&&__insets(" + cutT + "," + cutR + "," + cutB + "," + cutL + ")"); }
-  @Override protected void onResume() { super.onResume(); hidden = false; lockIfNeeded(); sendViewed(); hideBars(); if (root != null) { root.post(this::hideBars); for (int ms : new int[]{ 700, 2500, 6000, 12000 }) root.postDelayed(this::checkBars, ms); } if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
+  @Override protected void onResume() { super.onResume(); hidden = false; if (root != null) unpinOld(); lockIfNeeded(); sendViewed(); hideBars(); if (root != null) { root.post(this::hideBars); for (int ms : new int[]{ 700, 2500, 6000, 12000 }) root.postDelayed(this::checkBars, ms); } if (ready) { js("window.__resume&&__resume()"); js("window.__bgState&&__bgState()"); } }
   @Override protected void onPause() { hidden = true; barsAgain = true; if (root != null) root.removeCallbacks(settle); super.onPause(); }
   @Override protected void onStop() { super.onStop(); if (!isChangingConfigurations() && cover == null) leftAt = android.os.SystemClock.elapsedRealtime(); }
 
@@ -302,6 +302,35 @@ public class MainActivity extends Activity {
     if (goTo != null) { js("window.__openAt(" + JSONObject.quote(goTo) + ")"); goTo = null; }
     if (link != null) { js("window.__link(" + JSONObject.quote(link) + ")"); link = null; }
     final List<Uri> l = new ArrayList<>(viewed); viewed.clear(); if (l.size() == 1) io.execute(() -> js("window.__view(" + meta(l.get(0)) + ")")); else if (!l.isEmpty()) io.execute(() -> { JSONArray a = new JSONArray(); for (Uri u : l) a.put(meta(u)); js("window.__many(" + a + ")"); });
+  }
+  /** The reading lock (lock.js): the volume buttons turn the page, and Android's own app pinning keeps the home gesture, the notification panel and pop-ups away. */
+  private volatile boolean reading; private boolean pinned;
+  private int pinState() { return ((android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE)).getLockTaskModeState(); }
+  void readingLock(boolean on) {
+    reading = on; if (!on) { letGo(6); return; }
+    try {
+      if (pinState() == android.app.ActivityManager.LOCK_TASK_MODE_NONE) { pinned = true; getPreferences(MODE_PRIVATE).edit().putBoolean("pinned", true).commit(); startLockTask(); } // Android asks the reader each time; written down first, so that a crash cannot leave the device pinned
+    } catch (RuntimeException e) { android.util.Log.w("Nightstand", "pinning: " + e.getClass().getName()); } // not possible on this device: the page is locked all the same
+  }
+  /** Unpins, and forgets the pin only when Android has really let go. */
+  private void letGo(int tries) {
+    if (!pinned || reading) return;
+    try { stopLockTask(); } catch (RuntimeException e) { android.util.Log.w("Nightstand", "unpinning: " + e.getClass().getName()); }
+    root.postDelayed(() -> {
+      if (!pinned || reading) return;
+      if (pinState() != android.app.ActivityManager.LOCK_TASK_MODE_NONE) { if (tries > 0) letGo(tries - 1); return; }
+      pinned = false; getPreferences(MODE_PRIVATE).edit().remove("pinned").apply(); checkBars(); for (int ms : new int[]{ 600, 1700, 3700 }) root.postDelayed(this::checkBars, ms); // Android brings its bars back when it lets go
+    }, 300);
+  }
+  /** Android closed the page while it was locked: it comes back unlocked, so the device must not stay pinned. */
+  private void unpinOld() { if (!reading && getPreferences(MODE_PRIVATE).getBoolean("pinned", false)) { pinned = true; letGo(6); } }
+  @Override public boolean dispatchKeyEvent(android.view.KeyEvent e) {
+    int k = e.getKeyCode();
+    if (reading && cover == null && !(tts != null && ttsOk && tts.isSpeaking()) /* then they set its volume */ && (k == android.view.KeyEvent.KEYCODE_VOLUME_UP || k == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)) {
+      if (e.getAction() == android.view.KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) js("window.__volume&&__volume(" + (k == android.view.KeyEvent.KEYCODE_VOLUME_DOWN ? 1 : -1) + ")");
+      return true;
+    }
+    return super.dispatchKeyEvent(e);
   }
   void handleBack() { if (cover != null) { moveTaskToBack(true); return; } web.evaluateJavascript("window.__back?window.__back():false", r -> { if (!"true".equals(r)) moveTaskToBack(true); }); }
   @SuppressWarnings("deprecation") @Override public void onBackPressed() { handleBack(); }
@@ -590,6 +619,7 @@ public class MainActivity extends Activity {
     void say(String id, String text, float rate) { tts.setSpeechRate(rate); if (tts.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, id) != android.speech.tts.TextToSpeech.SUCCESS) { tts.shutdown(); tts = null; ttsOk = false; spoke(id, false); } } // the voice app was updated or closed: the next press starts it anew
     void spoke(String id, boolean ok) { js("window.__spoke&&__spoke(" + JSONObject.quote(id) + "," + ok + ")"); }
     @JavascriptInterface public void hush() { runOnUiThread(() -> { nextId = null; if (tts != null && ttsOk) tts.stop(); }); }
+    @JavascriptInterface public void lock(boolean on) { runOnUiThread(() -> readingLock(on)); }
     @JavascriptInterface public void awake(boolean on) { runOnUiThread(() -> { if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); }); }
     @SuppressWarnings("deprecation") @JavascriptInterface public void bars(String color, boolean dark) { runOnUiThread(() -> { darkBars = dark; int c = Color.parseColor(color); web.setBackgroundColor(c); root.setBackgroundColor(c); getPreferences(MODE_PRIVATE).edit().putInt("bg", c).putBoolean("dark", dark).apply(); if (Build.VERSION.SDK_INT < 30) { getWindow().setStatusBarColor(c); getWindow().setNavigationBarColor(c); } hideBars(); }); }
     @JavascriptInterface public void share(String title, String text) { runOnUiThread(() -> { try { startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, title).putExtra(Intent.EXTRA_TEXT, text), "Share notes")); } catch (RuntimeException e) { tooLong(); } }); }
