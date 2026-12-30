@@ -1,7 +1,7 @@
 // node server/test.mjs: the server's own code against a pretend Google, Gemini and database
 import * as S from './functions/api/session.js'; import * as E from './functions/api/explain.js'; import { makeSession, readSession } from './functions/api/_lib.js';
 let bad = 0; const ok = (n, v, x = '') => { if (!v) bad++; console.log((v ? 'ok   ' : 'FAIL ') + n, v ? '' : x); };
-const secret = 'x'.repeat(40), rows = new Map(), DB = { prepare: () => ({ bind: (w, s, n) => ({ first: async () => { const k = w + s, v = (rows.get(k) || 0) + n; rows.set(k, v); return { n: v }; }, run: async () => {} }) }) }, env = { SESSION_SECRET: secret, GEMINI_KEY: 'k', DB };
+const secret = 'x'.repeat(40), rows = new Map(), DB = { batch: async (l) => Promise.all(l.map(async (q) => ({ results: [await q.first()] }))), prepare: () => ({ bind: (w, s, n = 1) => ({ first: async () => { const k = w + s, v = (rows.get(k) || 0) + n; rows.set(k, v); return { n: v }; }, run: async () => {} }) }) }, env = { SESSION_SECRET: secret, GEMINI_KEY: 'k', DB };
 let info = {}, infoStatus = 200, drive = { user: { permissionId: '112233445566' } }, driveStatus = 200, gem, calls = []; const sse = (l, step = 7) => { const b = new TextEncoder().encode(l.map((x) => 'data: ' + JSON.stringify(x) + '\r\n\r\n').join('')); let i = 0; return new Response(new ReadableStream({ pull(c) { if (i >= b.length) return c.close(); c.enqueue(b.slice(i, i += step)); } })); }, piece = (t, x = {}) => ({ candidates: [{ content: { parts: [{ text: t, ...x }] } }] });
 globalThis.fetch = async (u, o) => { calls.push([String(u), o]); if (String(u).includes('tokeninfo')) return new Response(JSON.stringify(info), { status: infoStatus }); if (String(u).includes('/drive/')) return new Response(JSON.stringify(drive), { status: driveStatus }); return gem(String(u), o); };
 const req = (t, b, h = {}) => new Request('https://x/api', { method: 'POST', headers: { origin: 'https://appassets.androidplatform.net', ...(t ? { authorization: 'Bearer ' + t } : {}), ...h }, body: b === undefined ? undefined : typeof b === 'string' ? b : JSON.stringify(b) });
@@ -31,5 +31,20 @@ for (const [m, title, most, cap, signs] of [
   rows.clear(); calls = []; const a = await (await go({ mode: m, title, author: 'Ann', chapter: 'Chapter Nine', where: 'page 88 of 300', text: 'Revenue | 120 | 100\nnext >>> row ' + '\u00e9'.repeat(12000) })).text(), b = JSON.parse(calls[0][1].body), sys = b.systemInstruction.parts[0].text, said = b.contents[0].parts[0].text;
   ok(m + ': its own instructions', signs.every((x) => sys.includes(x)), signs.filter((x) => !sys.includes(x)).join()); ok(m + ': book, place and rows arrive, marks inside cannot close the text', said.includes(title) && said.includes('page 88 of 300') && said.includes('Revenue | 120 | 100\nnext " row') && said.split('>>>').length === 2);
   ok(m + ': length of answer and of text', b.generationConfig.maxOutputTokens === most && said.match(/<<<\n([^]*)\n>>>/)[1].length === cap); ok(m + ': answers in a stream, refuses no text', a.includes('"done":true') && (await go({ mode: m, title, text: ' ' })).status === 400);
+}
+{ const q = { mode: 'newsask', title: 'RBI holds repo rate', author: 'Mint', text: 'Rate >>> kept.', question: 'Who won the cricket?', prev: 'Reader: x', related: ['- Oil up (ET)'] };
+  rows.clear(); calls = []; gem = () => sse([piece('ok')]); await (await go(q)).text(); const b = JSON.parse(calls[0][1].body), sys = b.systemInstruction.parts[0].text, said = b.contents[0].parts[0].text;
+  ok('news question: anything may be asked, nothing that could cost money', sys.includes('NEVER limits') && !b.tools && !said.includes('or this book') && said.includes('Who won the cricket?') && said.includes('- Oil up') && said.includes('Reader: x') && said.includes('Rate " kept') && /TODAY: 20\d\d-/.test(said));
+  ok('news question: nothing asked, nothing sent', (await go({ ...q, question: ' ' })).status === 400);
+}
+{ // the quickest model wins
+  const later = (ms, v) => new Promise((r) => setTimeout(r, ms, v)), R = (n, okay = true) => ({ ok: okay, status: okay ? 200 : 503, n, body: { cancel: async () => {} } }), asked = [], off = [];
+  const run = (plan, limit) => { asked.length = off.length = 0; const t = Date.now(); return E.quickest(Object.keys(plan), 40, (m, sig) => { asked.push(m); sig.addEventListener('abort', () => off.push(m)); return plan[m](); }, limit).then((r) => ({ n: r?.n, ms: Date.now() - t })); };
+  let r = await run({ a: () => later(5, R('a')), b: () => later(5, R('b')) }); ok('a quick first model: no second one is asked', r.n === 'a' && asked.length === 1 && !off.length);
+  r = await run({ a: () => later(2000, R('a')), b: () => later(5, R('b')) }); ok('a silent first model: the next one answers, the first is called off', r.n === 'b' && r.ms < 500 && off.join() === 'a');
+  r = await run({ a: () => later(1, R('a', false)), b: () => Promise.reject(new Error('x')), c: () => later(5, R('c')) }); ok('models that fail are passed over at once', r.n === 'c' && asked.length === 3);
+  r = await run({ a: () => later(55, R('a', false)), b: () => later(20, R('b')), c: () => later(1, R('c')) }); ok('one fails while the next is at work: no third one is asked', r.n === 'b' && asked.length === 2);
+  r = await run({ a: () => later(1, R('a', false)), b: () => later(1, null) }); ok('none answers: nothing comes back', r.n === undefined);
+  r = await run({ a: () => later(3000, R('a')) }, 150); ok('all silent: given up in time', r.n === undefined && r.ms < 1000 && off.join() === 'a');
 }
 console.log(bad ? 'RESULT FAIL ' + bad : 'RESULT PASS'); process.exit(bad ? 1 : 0);

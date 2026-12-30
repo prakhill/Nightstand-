@@ -6,7 +6,6 @@ import { Readability } from './readability.js';
 import * as More from './more.js';
 import { S } from './store.js';
 import { upcomingEvents, formatEventDate } from './events.js';
-import { startScrambleWait, animateResolve } from './scramble.js';
 
 const CACHE_KEY = 'ns-news-v1';
 const LOG_KEY = 'ns-news-log';
@@ -469,8 +468,7 @@ function recordRead(id) {
 
 let ctx = null, host = null, shadow = null, topBar = null, scroller = null, wrap = null;
 let selBar = null, explainBtn = null, compBtn = null, copyBtn = null, selData = null;
-let view = null, curStory = null, curArticle = null, bulbOn = false, bulbBusy = false, storyRun = 0, activeScramble = () => {};
-const stopAllScramble = () => { const f = activeScramble; activeScramble = () => {}; f(true); };
+let view = null, curStory = null, curArticle = null, bulbOn = false, bulbBusy = false, storyRun = 0;
 let bulbAc = null, askAc = null, askHistory = [], loadingEdition = null, morningTimer = null;
 let audioRun = null, audioRate = 1, eventsOpen = false, syncWaiting = false;
 let tab = 'finance', homeSig = '', syncReadUi = () => {};
@@ -567,7 +565,7 @@ function checkSel() {
     text,
     company: More.maybeCompany(text),
     meta: {
-      title: curStory.title,
+      news: liveFor, title: curStory.title,
       author: curStory.source,
       chapter: regionName(curStory.region) + ' News',
       about: `A ${COMMODITIES[curStory.region] ? COMMODITIES[curStory.region].name + ' market' : 'finance'} news story from ${curStory.source}. Explain any security, financial instrument, governing body, person, company, or market impact in plain words.`,
@@ -660,7 +658,7 @@ export async function ensureEdition(now = Date.now(), { force = false } = {}) {
 }
 
 // one commodity's Top 5; returns { day, at, items, failed? }
-export async function ensureTab(key, now = Date.now(), { force = false } = {}) {
+export async function ensureTab(key, now = Date.now(), { force = false, quiet = false } = {}) {
   const today = editionDay(now), get = () => current()?.tabs?.[key], has = (t) => t && t.day === today && t.items.length;
   let had = get();
   if (!force && has(had)) { publish(current()); return had; }
@@ -669,7 +667,7 @@ export async function ensureTab(key, now = Date.now(), { force = false } = {}) {
   if (navigator.onLine === false) return had || { day: today, at: 0, items: [], offline: true };
 
   const run = (async () => {
-    if (!force) { await pull(); had = get(); if (has(had)) return had; }
+    if (!force && !quiet) { await pull(); had = get(); if (has(had)) return had; }
     const c = COMMODITIES[key];
     const lists = await Promise.all(c.feeds.map((f) => webFetch(f.u).then((xml) => parseRss(xml, f.name, key)).catch(() => [])));
     let items = pickCommodity(lists.flat(), key, 5);
@@ -684,7 +682,7 @@ export async function ensureTab(key, now = Date.now(), { force = false } = {}) {
     const next = { ...before, tabs: { ...before.tabs, [key]: part } };
     writeCache(next);
     dropOld(before, next);
-    await publish(next);
+    if (!quiet) await publish(next);
     return part;
   })().finally(() => { loadingTabs.delete(key); });
   loadingTabs.set(key, run);
@@ -705,7 +703,7 @@ export async function checkMorning(now = Date.now()) {
   if (cached?.day === today && (cached.india.length || cached.global.length)) return false;
   if (navigator.onLine === false) return false;
   const ed = await ensureEdition(now);
-  if (host && !host.hidden && view === 'home') { if (tab === 'finance') renderHome(ed, true); else loadAndRenderHome(); }
+  if (host && !host.hidden && view === 'home') { if (tab === 'finance') takeIn(ed, ed.at); else loadAndRenderHome(); }
   return ed?.day === today && (ed.india.length > 0 || ed.global.length > 0);
 }
 
@@ -739,7 +737,7 @@ function eventsStrip() {
   const list = upcomingEvents(); if (!list.length) return null;
   const chev = el('span', { class: 'nw-ev-v', 'aria-hidden': 'true' }); chev.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" style="display:block"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const ask = (e) => window.__explain?.(e.title, {
-    title: 'Upcoming market events', author: '',
+    news: liveFor, title: 'Upcoming market events', author: '',
     about: `An upcoming market event for a reader in India: ${e.title} (${e.region}), ${e.est ? 'expected around' : 'on'} ${e.date}. Explain in plain words what it is, what to look for in the result, and how each outcome could move Nifty, bank shares, bonds, the rupee and gold.`,
     before: `${formatEventDate(e.date)} · ${e.region} · ${e.tag}.`, after: e.why,
   });
@@ -789,7 +787,7 @@ async function refresh() {
   const k = tab;
   if (refreshing.has(k)) return;
   if (navigator.onLine === false) return ctx?.toast?.('You are offline. Refresh works once you are back online.');
-  refreshing.add(k);
+  refreshing.add(k); tried.clear();
   const paint = () => { if (host && !host.hidden && view === 'home' && tab === k) renderHome(current(), true); };
   paint();
   let r;
@@ -809,9 +807,8 @@ function paintHome(...nodes) {
 }
 
 function renderHome(ed, quiet = false) {
-  stopAllScramble();
   view = 'home'; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false; syncReadUi = () => {};
-  bulbAc?.abort(); askAc?.abort(); stopBriefAudio(); stopAllScramble(); hideSel();
+  bulbAc?.abort(); askAc?.abort(); stopBriefAudio(); hideSel();
   const comm = COMMODITIES[tab], part = comm ? ed?.tabs?.[tab] : ed;
   setHeader(comm ? `${comm.name} News` : 'Finance News', [], () => close());
   wrap.className = quiet ? 'nw' : 'nw enter';
@@ -928,7 +925,21 @@ function renderHome(ed, quiet = false) {
   if (quiet) scroller.scrollTop = top;
 }
 
+const goHome = () => { renderHome(current()); loadAhead(); };
+let homeRun = 0;
+// newer stories arrived while older ones are on screen: never cuts off the briefing, never changes the cards under someone who has scrolled down
+function takeIn(ed, at) {
+  const same = signature(ed) === homeSig, far = scroller.scrollTop > 60;
+  if (!same && !audioRun && !far) return renderHome(ed, true);
+  wrap.querySelector('.nw-fresh')?.replaceWith(refreshRow(at));
+  if (same) return;
+  if (audioRun) { syncWaiting = true; return; }
+  wrap.querySelector('.nw-new')?.remove();
+  wrap.prepend(el('button', { type: 'button', class: 'nw-btn nw-new', style: 'position:sticky;top:8px;z-index:3;display:block;margin:0 auto 8px', onclick: goHome }, 'Today’s news is ready · Show'));
+}
+
 async function loadAndRenderHome() {
+  const run = ++homeRun;
   view = 'home';
   const k = tab, comm = COMMODITIES[k];
   setHeader(comm ? `${comm.name} News` : 'Finance News', [], () => close());
@@ -936,15 +947,19 @@ async function loadAndRenderHome() {
   if (part && part.day === editionDay() && (comm ? part.items.length : part.india.length || part.global.length)) {
     renderHome(cached);
     publish(cached);
+    loadAhead();
     return;
   }
-  wrap.className = 'nw';
-  homeSig = '';
-  paintHome(el('div', { class: 'nw-empty', role: 'status' }, el('p', {}, comm ? `Fetching ${comm.name} news…` : 'Preparing your 6 AM finance briefing…')));
-  const got = comm ? await ensureTab(k) : await ensureEdition();
-  if (!host || host.hidden || view !== 'home' || tab !== k) return;
+  const old = !!part && !!(comm ? part.items.length : part.india.length || part.global.length);
+  refreshing.add(k); // today's are on their way: Refresh need not fetch them twice
+  if (old) renderHome(cached); // yesterday's stories at once, today's take their place
+  else { wrap.className = 'nw'; homeSig = ''; paintHome(el('div', { class: 'nw-empty', role: 'status' }, el('p', {}, comm ? `Fetching ${comm.name} news…` : 'Preparing your 6 AM finance briefing…'))); }
+  let got; try { got = comm ? await ensureTab(k) : await ensureEdition(); } finally { refreshing.delete(k); }
+  if (run !== homeRun || !host || host.hidden || view !== 'home' || tab !== k) return;
   const ed = current();
-  renderHome((comm ? got.items.length : got.india.length || got.global.length) ? ed || got : null);
+  const some = (comm ? got.items.length : got.india.length || got.global.length) ? ed || got : null;
+  if (old && some) takeIn(some, comm ? got.at : some.at); else renderHome(some);
+  loadAhead();
 }
 
 // Drive brought something: show the newer edition and read marks without moving the reader
@@ -1023,20 +1038,84 @@ function extractBlocksFromHtml(html, fallbackSummary) {
   return { blocks: fb, text: sum, full: false };
 }
 
-async function fetchFullStory(item) {
-  const key = 'news:' + item.id;
+// a story is loaded once: ahead of time or by the tap, whichever comes first, and stays ready in memory
+const ready = new Map(), storyJobs = new Map(), tried = new Set(); // tried: gave no full text, not fetched ahead again until Refresh or a new connection
+addEventListener('online', () => tried.clear());
+const keepReady = (id, art) => { ready.delete(id); ready.set(id, art); if (ready.size > 60) ready.delete(ready.keys().next().value); return art; };
+function fetchFullStory(item, ahead = false) {
+  if (ready.has(item.id)) return Promise.resolve(ready.get(item.id));
+  const under = storyJobs.get(item.id);
+  if (under) { if (ahead === false) under.now(); return under.job; }
+  let hurried = false, now; const hurry = new Promise((ok) => { now = () => { hurried = true; ok(); }; }); if (!ahead) now();
+  // false: nobody waits for this page any more, so it is not read out
+  const pause = async () => { if (!hurried) await Promise.race([hurry, calm(() => hurried || !ahead())]); return hurried || ahead(); };
+  const job = loadStory(item, pause).then((art) => { if (!art.full) { if (tried.size > 200) tried.clear(); tried.add(item.id); } return art; }).finally(() => storyJobs.delete(item.id));
+  storyJobs.set(item.id, { job, now });
+  return job;
+}
+async function loadStory(item, pause) {
+  const key = 'news:' + item.id, short = { blocks: item.summary ? [{ tag: 'p', t: item.summary }] : [], text: item.summary || item.title, full: false };
   const cached = await ctx?.S?.getFile?.(key).catch(() => null);
-  if (cached && Array.isArray(cached.blocks) && cached.text) return cached;
+  if (cached && Array.isArray(cached.blocks) && cached.text) return keepReady(item.id, cached);
   const headlineOnly = /^https:\/\/news\.google\.com\//.test(item.link); // Google's link is a redirect page, not the article
-  if (headlineOnly || navigator.onLine === false) return { blocks: item.summary ? [{ tag: 'p', t: item.summary }] : [], text: item.summary || item.title, full: false };
+  if (headlineOnly || navigator.onLine === false) return short;
   try {
     const html = await webFetch(item.link);
+    if (!await pause()) return short; // reading a page takes the screen for a moment: never while the reader is scrolling
     const parsed = extractBlocksFromHtml(html, item.summary);
-    if (parsed.full) await ctx?.S?.putFile?.(key, parsed).catch(() => {});
+    if (parsed.full) { keepReady(item.id, parsed); await ctx?.S?.putFile?.(key, parsed).catch(() => {}); }
     return parsed;
   } catch {
-    return { blocks: item.summary ? [{ tag: 'p', t: item.summary }] : [], text: item.summary || item.title, full: false };
+    return short;
   }
+}
+
+// While the headlines are on screen, their stories and the other topics are fetched quietly, so that a tap opens at once.
+let lastTouch = 0, aheadRun = 0;
+for (const t of ['pointerdown', 'pointermove', 'touchmove', 'wheel', 'scroll', 'keydown']) addEventListener(t, () => { lastTouch = Date.now(); }, { capture: true, passive: true });
+const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+async function calm(stop) { while (Date.now() - lastTouch < 700) { if (stop?.()) return; await wait(200); } await new Promise((ok) => (typeof requestIdleCallback === 'function' ? requestIdleCallback(ok, { timeout: 1000 }) : setTimeout(ok, 50))); }
+async function loadAhead() {
+  const run = ++aheadRun, net = navigator.connection, go = () => run === aheadRun && view === 'home' && ctx && host && !host.hidden && !document.hidden && navigator.onLine !== false;
+  if (net?.saveData) return; // the phone was told to spare mobile data
+  const today = editionDay(), list = (k) => { const ed = current(), p = k === 'finance' ? ed : ed?.tabs?.[k]; return p?.day !== today ? [] : k === 'finance' ? [...ed.india, ...ed.global] : p.items; };
+  const pull2 = async (items) => { const q = items.filter((x) => !ready.has(x.id) && !tried.has(x.id)), one = async () => { for (let x; go() && (x = q.shift());) { await fetchFullStory(x, go); } }; await Promise.all([one(), one()]); };
+  await wait(300);
+  if (go()) await pull2(list(tab));
+  if (net?.type === 'cellular') return; // on mobile data only what is on screen
+  for (const [k] of TABS) { if (!go()) return; if (k !== tab && !list(k).length) { await calm(); if (go()) await (k === 'finance' ? ensureEdition() : ensureTab(k, Date.now(), { quiet: true })).catch(() => {}); } }
+  if (go()) await publish(current()); // the topics go to Drive once, together
+  for (const [k] of TABS) if (k !== tab && go()) await pull2(list(k));
+}
+
+// what goes along with a question: prices of this minute and the newest headlines about what was asked (both free), then the other stories of the day
+const PRICES = [['Gold, world (US$ per ounce)', 'GC=F'], ['Silver, world (US$ per ounce)', 'SI=F'], ['Brent crude oil (US$ per barrel)', 'BZ=F'], ['Natural gas, US (US$ per mmBtu)', 'NG=F'], ['Copper, US (US$ per pound)', 'HG=F'], ['1 US dollar in rupees', 'INR=X'], ['NIFTY 50', '^NSEI'], ['Sensex', '^BSESN']];
+const IDLE = new Set('a an the is are was were be been do does did have has had will would can could should may what which who whom whose when where why how i me my we you your it its this that these those there of in on at to for from by with about and or but if so than then as tell give show explain please latest current currently news today now right happening happened mean means price any some more most big'.split(' '));
+const day = (ms) => new Date(ms).toLocaleString('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' });
+// the eight prices are asked once a minute at most, and already while the question is being typed
+let priceAt = 0, priceJob = null;
+const prices = (net = !!ctx?.lookupOn?.() && navigator.onLine !== false) => {
+  if (!net) return Promise.resolve([]);
+  if (priceJob && Date.now() - priceAt < 6e4) return priceJob;
+  priceAt = Date.now();
+  const job = priceJob = Promise.all(PRICES.map(([n, s]) => Promise.race([webFetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(s)}?range=1d&interval=1d`), new Promise((_, no) => setTimeout(no, 1500))]).then((t) => { const m = JSON.parse(t).chart.result[0].meta; return Number.isFinite(m.regularMarketPrice) ? { s, v: m.regularMarketPrice, line: `${n}: ${m.regularMarketPrice} (${day((m.regularMarketTime || 0) * 1000)})` } : null; }).catch(() => null)));
+  job.then((r) => { if (priceJob === job && r.every((x) => !x)) priceJob = null; }); // none came: the next question asks again
+  return job;
+};
+export async function liveFor(q, skip = '') {
+  const net = !!ctx?.lookupOn?.() && navigator.onLine !== false, soon = (p) => Promise.race([p, new Promise((r) => setTimeout(r, 1600, null))]).catch(() => null);
+  const words = q.replace(/[^\p{L}\p{N}&.' -]+/gu, ' ').split(/\s+/).filter((w) => w && !IDLE.has(w.toLowerCase())).slice(0, 8).join(' ');
+  const [found, rates] = await Promise.all([
+    net && words ? soon(webFetch(`https://news.google.com/rss/search?q=${encodeURIComponent(words + ' when:30d')}&hl=en-IN&gl=IN&ceid=IN:en`).then((x) => parseRss(x, 'Google News', 'global'))) : null,
+    soon(prices(net)),
+  ]);
+  const got = (rates || []).filter(Boolean), of = (s) => got.find((r) => r.s === s)?.v, g = of('GC=F'), si = of('SI=F'), inr = of('INR=X');
+  if (g && inr) got.push({ line: `Gold 24 carat worked out from the world price: about ₹${Math.round(g * inr / 3.11035).toLocaleString('en-IN')} per 10 g, before Indian import duty, GST and making charges` });
+  if (si && inr) got.push({ line: `Silver worked out the same way: about ₹${Math.round(si * inr / 31.1035 * 1000).toLocaleString('en-IN')} per kg, before duty and GST` });
+  const line = (x, dated) => `- ${x.title}${dated && x.at ? ` (${day(x.at)})` : ` (${x.source})`}`.slice(0, 170);
+  const heads = [...(found || []).sort((x, y) => (y.at || 0) - (x.at || 0)).slice(0, 10).map((x) => line(x, true)), ...stories(current()).filter((x) => x.title !== skip).map((x) => line(x))];
+  const related = ['', '', '', '']; for (const x of heads) { const i = related.findIndex((r) => r.length + x.length < 698); if (i < 0) break; related[i] += (related[i] ? '\n' : '') + x; }
+  return { about: got.length ? `Live prices:\n${got.map((r) => r.line).join('\n')}` : '', related: related.filter(Boolean) };
 }
 
 const aiErr = (e) => ({
@@ -1049,8 +1128,7 @@ const aiErr = (e) => ({
 
 async function openStory(item) {
   stopBriefAudio();
-  stopAllScramble();
-  const run = ++storyRun;
+  const run = ++storyRun; aheadRun++;
   view = 'story'; curStory = item; curArticle = null; bulbOn = false; bulbBusy = false; askHistory = [];
   bulbAc?.abort(); askAc?.abort(); hideSel();
 
@@ -1063,7 +1141,7 @@ async function openStory(item) {
   bulbBtn.innerHTML = I_BULB;
   const askBtn = el('button', { type: 'button', class: 'ic', 'aria-label': 'Ask Gemini about this story', title: 'Ask Gemini', onclick: () => focusAsk() });
   askBtn.innerHTML = I_ASK;
-  setHeader(item.source, [bulbBtn, askBtn], () => renderHome(current()));
+  setHeader(item.source, [bulbBtn, askBtn], goHome);
   scroller.scrollTop = 0;
 
   const regionLabel = regionName(item.region);
@@ -1085,11 +1163,11 @@ async function openStory(item) {
 
   const qaThread = el('div', { class: 'nw-thread' });
   const qaStatus = el('p', { class: 'nw-status', role: 'status', hidden: true });
-  const qaInput = el('input', { type: 'text', placeholder: 'Ask about any term, security, body, company or impact…', 'aria-label': 'Ask Gemini about this story', onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); askGemini(qaInput.value); } } });
+  const qaInput = el('input', { type: 'text', placeholder: 'Ask anything, about this story or not…', 'aria-label': 'Ask Gemini about this story', onfocus: () => { prices(); import('./ai.js').then((AI) => AI.warm?.()).catch(() => {}); }, onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); askGemini(qaInput.value); } } });
   const qaSubmit = el('button', { type: 'button', class: 'nw-btn', onclick: () => askGemini(qaInput.value) }, 'Ask');
   const qaSection = el('div', { class: 'nw-qa' },
-    el('h3', {}, 'Ask Gemini about this story'),
-    el('p', { class: 'nw-hint' }, 'Ask straight away about any security, instrument, governing body, company, person, or market effect — or select any word above.'),
+    el('h3', {}, 'Ask Gemini anything'),
+    el('p', { class: 'nw-hint' }, 'Ask about this story, other news, a company, a person, a price or anything else, or select any word above.'),
     el('div', { class: 'nw-chips' },
       el('button', { type: 'button', class: 'nw-chip', onclick: () => askGemini('What does this mean for Indian markets and everyday investors?') }, 'Impact on India'),
       el('button', { type: 'button', class: 'nw-chip', onclick: () => askGemini('Explain all securities, financial instruments, and governing bodies mentioned here in simple words.') }, 'Terms & regulators'),
@@ -1169,21 +1247,18 @@ async function openStory(item) {
       nodes.push(el('p', { class: 'nw-note' }, `Showing the ${item.summary ? 'summary' : 'headline'} from ${item.source}. Tap the bulb to break it down with Gemini, or ask anything below.`));
     }
     bodyHost.replaceChildren(...nodes);
-    if (bulbBusy && !bulbOn) { stopAllScramble(); activeScramble = startScrambleWait(bodyHost); }
     return art;
   });
 
   const toggleBulb = async () => {
     if (run !== storyRun) return;
-    if (bulbOn && !bulbBusy) { stopAllScramble(); bulbOn = false; syncBulbUi(); scroller.scrollTop = 0; return; }
+    if (bulbOn && !bulbBusy) { bulbOn = false; syncBulbUi(); scroller.scrollTop = 0; return; }
     if (bulbBusy) return;
     const AI = await import('./ai.js').catch(() => null);
     if (!AI || run !== storyRun) return;
     if (!await ensureAiConsent(AI, () => toggleBulb())) return;
 
     bulbBusy = true; syncBulbUi();
-    stopAllScramble();
-    if (curArticle) activeScramble = startScrambleWait(bodyHost);
     if (!curArticle) {
       await Promise.race([artReady, new Promise((r) => setTimeout(r, 6000))]).catch(() => {});
       if (run !== storyRun) return;
@@ -1196,18 +1271,13 @@ async function openStory(item) {
     const cached = await AI.getCached(ctx?.S, 'news', 'v2', item.title, text).catch(() => null);
     if (run !== storyRun) return;
     if (cached?.text) {
-      stopAllScramble();
       bulbOn = true; bulbBusy = false; syncBulbUi();
       const out = el('div');
       const v = AI.createStreamView(out);
       v.push(cached.text); v.finish();
       bulbHost.replaceChildren(el('div', { class: 'nw-bulb-banner' }, bannerText), out);
-      activeScramble = animateResolve(out, 360);
       return;
     }
-
-    // Scramble the article words visibly while Gemini prepares the full conceptual breakdown
-    if (curArticle) { stopAllScramble(); activeScramble = startScrambleWait(bodyHost); }
 
     bulbAc?.abort();
     bulbAc = new AbortController();
@@ -1222,7 +1292,6 @@ async function openStory(item) {
             if (run !== storyRun) return;
             if (!started) {
               started = true;
-              stopAllScramble();
               bulbOn = true; syncBulbUi();
               bulbHost.replaceChildren(el('div', { class: 'nw-bulb-banner' }, bannerText), out);
             }
@@ -1233,13 +1302,9 @@ async function openStory(item) {
       viewStream.finish();
       if (run !== storyRun) return;
       bulbBusy = false; bulbOn = true; syncBulbUi();
-      // Gently resolve only the opening block if streaming finished almost instantaneously (e.g. short/fast reply), never re-scrambling a long already-read stream
-      const firstBlock = out.firstElementChild;
-      if (firstBlock && !started) activeScramble = animateResolve(out, 360);
       if (r.text?.trim()) await AI.putCached(ctx?.S, 'news', 'v2', item.title, text, r.text, r.left).catch(() => {});
     } catch (e) {
       viewStream.cancel();
-      stopAllScramble();
       if (e?.code === 'abort' || run !== storyRun) return;
       bulbBusy = false; bulbOn = false; syncBulbUi();
       if (e?.code === 'auth' && ctx?.connectSheet) ctx.connectSheet();
@@ -1256,7 +1321,7 @@ async function openStory(item) {
 
     qaInput.value = '';
     askAc?.abort();
-    askAc = new AbortController();
+    const ac = askAc = new AbortController();
     qaSubmit.disabled = true;
     qaStatus.hidden = false;
     qaStatus.textContent = 'Asking Gemini…';
@@ -1267,23 +1332,27 @@ async function openStory(item) {
     turnEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
 
     const sv = AI.createStreamView(ansEl);
-    const prev = askHistory.at(-1) || '';
+    const prev = askHistory.slice(-3).map((x) => `Reader: ${x.q}\nYou: ${x.a.slice(0, 850)}`).join('\n\n');
     try {
+      const { about, related } = await liveFor(q, item.title);
+      if (ac.signal.aborted) throw Object.assign(new Error('abort'), { code: 'abort' }); // another question was asked meanwhile
+      if (curStory !== item) return sv.cancel();
       const r = await AI.streamExplain(
-        { mode: 'ask', title: item.title, author: item.source, chapter: regionLabel, text: storyText(), question: q, prev },
+        { mode: 'newsask', title: item.title, author: item.source, chapter: regionLabel, text: storyText(), question: q, prev, about, related },
         {
-          signal: askAc.signal,
-          onDelta: (d) => { if (curStory === item) { qaStatus.hidden = true; sv.push(d); } },
+          signal: ac.signal,
+          onDelta: (d) => { if (curStory === item && !ac.signal.aborted) { qaStatus.hidden = true; sv.push(d); } },
         }
       );
       sv.finish();
-      if (curStory !== item) return;
-      askHistory.push(r.text || '');
+      if (ac.signal.aborted || curStory !== item) return;
+      askHistory.push({ q, a: r.text || '' });
       if (askHistory.length > 6) askHistory.shift();
       qaStatus.hidden = true; qaSubmit.disabled = false;
     } catch (e) {
       sv.cancel();
-      if (e?.code === 'abort' || curStory !== item) return;
+      if (ac.signal.aborted && !ansEl.textContent.trim()) turnEl.remove(); // a question that was replaced leaves no empty line behind
+      if (ac.signal.aborted || e?.code === 'abort' || curStory !== item) return;
       turnEl.remove();
       qaSubmit.disabled = false;
       qaStatus.hidden = false;
@@ -1309,8 +1378,8 @@ export async function open(c) {
 
 export function close() {
   if (!host || host.hidden) return;
-  bulbAc?.abort(); askAc?.abort(); stopBriefAudio(); stopAllScramble();
-  hideSel();
+  bulbAc?.abort(); askAc?.abort(); stopBriefAudio();
+  hideSel(); aheadRun++; homeRun++;
   host.hidden = true;
   view = null; curStory = null; curArticle = null; bulbOn = false; bulbBusy = false;
   document.getElementById('lib').inert = !document.getElementById('learn')?.hidden;
@@ -1324,7 +1393,7 @@ export function back() {
     hideSel();
     return true;
   }
-  if (view === 'story') { renderHome(current()); return true; }
+  if (view === 'story') { goHome(); return true; }
   close();
   return true;
 }
@@ -1335,4 +1404,4 @@ window.__newsBack = back;
 window.__newsActive = active;
 window.__newsCheck = checkMorning;
 window.__newsSynced = synced;
-window.__news = { open, close, back, active, checkMorning, ensureEdition, ensureTab, isRead, editionDay, readCache, parseRss, pickTop, pickCommodity, COMMODITIES, matchLessons, watchList, watchHits, upcomingEvents };
+window.__news = { readyCount: () => ready.size, open, close, back, active, checkMorning, ensureEdition, ensureTab, isRead, editionDay, readCache, parseRss, pickTop, pickCommodity, COMMODITIES, matchLessons, watchList, watchHits, upcomingEvents };

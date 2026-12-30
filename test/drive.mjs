@@ -2391,7 +2391,9 @@ async news() {
   PAGES.set('https://www.theguardian.com/uk/business/rss', { type: 'application/xml', body: mkRss(glob2.slice(2)) });
   PAGES.set('re:^https://(www\\.livemint|economictimes|www\\.cnbc|www\\.bbc|www\\.theguardian)', { type: 'text/html', body: fullHtml });
 
+  let sebiOff = true; // this story cannot be fetched ahead, so that a tap on it has to wait (5b)
   const a = await device('News-phone', { width: 390, height: 844 });
+  await a.route('**/_web?*', async (route) => { if (route.request().url().includes('sebi-fo-rules')) { if (sebiOff) return route.fulfill({ status: 404, body: '' }); await new Promise((r) => setTimeout(r, 700)); } await route.fallback(); });
   await a.evaluate(() => localStorage.setItem('ns-ai-sess', JSON.stringify({ s: 'news-sess', at: Date.now() })));
   const aiSent = [];
   const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
@@ -2440,7 +2442,7 @@ async news() {
   await a.evaluate(() => __back());
   await a.click('#libNews');
   await a.waitForSelector('#news .nw-card');
-  check('reopening news same day uses cached 6 AM edition without refetching', webLog.length === webBefore, `${webBefore} -> ${webLog.length}`);
+  check('reopening news same day uses cached 6 AM edition without refetching', webLog.slice(webBefore).filter((u) => /rss|xml|feeds|\.cms/.test(u) && !/gold|crude|natural|silver|copper|commodit|news\.google/i.test(u)).length === 0, `${webBefore} -> ${webLog.length}`);
   const roll = await a.evaluate(() => {
     const d559 = new Date(2026, 11, 28, 5, 59, 0).getTime();
     const d600 = new Date(2026, 11, 28, 6, 0, 0).getTime();
@@ -2485,17 +2487,27 @@ async news() {
   // Switch back to original story for selection test
   await a.locator('#news .nw-actions button', { hasText: 'Show original story' }).click();
 
+  // 5a2. A new morning: yesterday's stories at once, today's never pushed under someone who has scrolled down
+  {
+    const old = () => a.evaluate(async () => { __news.close(); const c = JSON.parse(localStorage.getItem('ns-news-v1')); c.day = '2020-01-01'; c.india = c.india.slice(1); localStorage.setItem('ns-news-v1', JSON.stringify(c)); await __ns.S.save0('marks', 'cfg-news', { ...__ns.S.marks.get('cfg-news'), day: '2020-01-01', india: c.india }, true); });
+    let slowFeeds = true; const hold = async (route) => { if (slowFeeds && /rss|\.cms|xml/.test(route.request().url())) await new Promise((r) => setTimeout(r, 900)); await route.fallback(); }; await a.route('**/_web?*', hold);
+    await old(); await a.click('#libNews'); await a.waitForSelector('#news .nw-card', { timeout: 700 });
+    check('a new morning: yesterday’s stories show at once and Refresh is already at work', await a.evaluate(() => /Showing the 6 AM briefing from/.test(document.querySelector('#news').innerText) && document.querySelector('#news .nw-refresh').disabled));
+    await a.waitForFunction(() => __news.readCache().day === __news.editionDay() && !/Showing the 6 AM/.test(document.querySelector('#news').innerText)); check('today’s take their place by themselves', await a.evaluate(() => !document.querySelector('#news .nw-refresh').disabled && !document.querySelector('#news .nw-new')));
+    await old(); await a.click('#libNews'); await a.waitForSelector('#news .nw-card'); const t0 = await a.evaluate(() => { document.querySelector('#news').shadowRoot.querySelector('.scroll').scrollTop = 400; return document.querySelector('#news .nw-card h3').textContent; });
+    await a.waitForSelector('#news .nw-new'); check('someone who has scrolled keeps their stories and gets a button', await a.evaluate((t) => document.querySelector('#news .nw-card h3').textContent === t, t0));
+    await a.click('#news .nw-new'); check('the button shows today’s from the top', await a.evaluate(() => !document.querySelector('#news .nw-new') && document.querySelector('#news').shadowRoot.querySelector('.scroll').scrollTop === 0 && !/Showing the 6 AM/.test(document.querySelector('#news').innerText)));
+    slowFeeds = false; await a.locator('#news .nw-card', { hasText: 'RBI' }).first().click(); await a.waitForSelector('#news .nw-body p:not(.nw-status)');
+  }
+
   // 5b. Slow article load + immediate Bulb tap waits for full article (never sends only 1-line RSS summary)
   const slowUrl = 'https://www.livemint.com/markets/sebi-fo-rules';
   PAGES.set(slowUrl, {
     body: `<!doctype html><html><body><article><p>The Securities and Exchange Board of India introduced stricter margin and position limits for index options derivatives across NSE and BSE to protect retail participants from expiry-day volatility spikes.</p><p>Brokers and institutional market makers noted that intraday monitoring of delta-equivalent open interest will reduce sudden gamma squeezes while keeping liquidity healthy in benchmark contracts.</p></article></body></html>`,
   });
-  await a.route('**/_web?*', async (route) => {
-    if (route.request().url().includes('sebi-fo-rules')) await new Promise((r) => setTimeout(r, 700));
-    await route.continue();
-  });
   await a.evaluate(() => __back()); // back to news home
   await a.waitForSelector('#news .nw-card');
+  await a.waitForFunction((n) => __news.readyCount() >= n, 5); check('the stories on screen are ready before they are tapped', true); sebiOff = false;
   const aiCountBeforeSlow = aiSent.length;
   await a.locator('#news .nw-card', { hasText: 'SEBI' }).first().click();
   // Tap Bulb immediately while article is still loading
@@ -2535,7 +2547,19 @@ async news() {
   await a.click('#news .nw-form button');
   await a.waitForSelector('#news .nw-turn .nw-a strong');
   const qaReq = aiSent.at(-1);
-  check('inline Ask Gemini sends mode=ask with article context and streams answer', qaReq.mode === 'ask' && qaReq.question.includes('repo rate') && qaReq.text.includes('Monetary Policy Committee') && (await a.locator('#news .nw-turn .nw-a').innerText()).includes('RBI'));
+  check('inline Ask Gemini sends mode=newsask with article context and streams answer', qaReq.mode === 'newsask' && qaReq.question.includes('repo rate') && qaReq.text.includes('Monetary Policy Committee') && (await a.locator('#news .nw-turn .nw-a').innerText()).includes('RBI'));
+
+  // Any question is allowed: the other headlines and the talk so far go along; a word chosen in a story asks the same way
+  await a.fill('#news .nw-form input', 'Who won the last cricket world cup?'); await a.click('#news .nw-form button'); await a.waitForFunction(() => document.querySelectorAll('#news .nw-turn')[1]?.querySelector('.nw-a strong') && document.querySelector('#news .nw-form button').disabled === false);
+  const anyReq = aiSent.at(-1);
+  check('a question about something else goes out with the talk so far and the other headlines', anyReq.mode === 'newsask' && anyReq.question.includes('cricket') && anyReq.prev.includes('Reader: How does the repo rate') && anyReq.related?.length > 0 && !anyReq.related.join().includes(anyReq.title), JSON.stringify([anyReq.prev, anyReq.related]));
+  const live = await a.evaluate(async () => { const was = window.fetch, item = '<rss><channel><item><title>Natural gas jumps nine percent on a cold forecast - Mint</title><link>https://news.google.com/x</link><pubDate>' + new Date().toUTCString() + '</pubDate></item></channel></rss>';
+    window.fetch = (u, o) => { u = decodeURIComponent(decodeURIComponent(String(u))); return u.includes('news.google.com') ? (window.__askedNews = u, Promise.resolve(new Response(item))) : u.includes('finance.yahoo') ? Promise.resolve(new Response(JSON.stringify({ chart: { result: [{ meta: { regularMarketPrice: u.includes('INR') ? 90 : 3500, regularMarketTime: Date.now() / 1000 } }] } }))) : was(u, o); };
+    try { return await (await import('./news.js')).liveFor('What is the latest news about natural gas?'); } finally { window.fetch = was; } });
+  check('a news question takes live prices and fresh news along', live.about.includes('Gold, world') && live.about.includes('1,01,2') && live.related.join().includes('cold forecast') && (await a.evaluate(() => __askedNews)).includes('q=natural gas'), JSON.stringify([live, await a.evaluate(() => window.__askedNews)]));
+  await a.evaluate(() => __explain('RBI monetary policy decision', { news: async () => ({ about: 'Live prices: x', related: [] }), title: 'Upcoming market events' })); await a.waitForSelector('#sheet .ai-ans');
+  check('a long name or an event in the news asks freely too, with a question', aiSent.at(-1).mode === 'newsask' && aiSent.at(-1).text.includes('RBI monetary') && aiSent.at(-1).question.length > 20, JSON.stringify(aiSent.at(-1))); await a.evaluate(() => __back()); aiSent.pop();
+  check('a word chosen in the news may be asked about freely too', aiSent.at(-3).mode === 'newsask' && aiSent.at(-3).question.includes('HDFC Bank'), JSON.stringify(aiSent.at(-3)));
 
   // 8. Back navigation: story -> briefing -> library cleanly
   // First verify News <-> Course auto-links inside the open story
@@ -2637,7 +2661,7 @@ async news() {
   await a.locator('#news .nw-actions button', { hasText: 'Simplify to the core' }).click();
   await a.waitForSelector('#news .nw-bulb-box li');
   await a.fill('#news .nw-form input', 'What does this mean for gold?'); await a.click('#news .nw-form button'); await a.waitForSelector('#news .nw-turn .nw-a strong');
-  check('a commodity story opens in full with the Bulb and Ask Gemini', aiSent.slice(before).map((x) => x.mode).join() === 'news,ask' && aiSent[before].text.includes('Monetary Policy Committee') && aiSent[before].chapter === 'Gold', JSON.stringify(aiSent.slice(before).map((x) => [x.mode, x.chapter])));
+  check('a commodity story opens in full with the Bulb and Ask Gemini', aiSent.slice(before).map((x) => x.mode).join() === 'news,newsask' && aiSent[before].text.includes('Monetary Policy Committee') && aiSent[before].chapter === 'Gold', JSON.stringify(aiSent.slice(before).map((x) => [x.mode, x.chapter])));
   await a.evaluate(() => __back()); await a.waitForSelector('#news [data-tab=gold].on');
 
   // 13. Refresh fetches the latest, on a commodity tab and on Finance

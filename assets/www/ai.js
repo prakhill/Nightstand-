@@ -138,8 +138,8 @@ async function ensureSession(fresh, signal) {
 
 // Clamp every request field to the server's exact hard limits.
 export function buildBody(p) {
-  const mode = ['explain', 'simpler', 'hindi', 'ask', 'stats', 'rewrite', 'news', 'brief', 'xray', 'table', 'recap', 'map'].includes(p.mode) ? p.mode : 'explain';
-  const limit = ({ news: 9000, table: 9000, recap: 10000, map: 10000 })[mode] || 6000;
+  const mode = ['explain', 'simpler', 'hindi', 'ask', 'stats', 'rewrite', 'news', 'newsask', 'brief', 'xray', 'table', 'recap', 'map'].includes(p.mode) ? p.mode : 'explain';
+  const limit = ({ news: 9000, newsask: 9000, table: 9000, recap: 10000, map: 10000 })[mode] || 6000;
   const body = {
     text: clip(p.text, limit),
     before: clip(p.before, 3000),
@@ -158,6 +158,14 @@ export function buildBody(p) {
   if (p.question) body.question = clip(p.question, 400);
   if (mode !== 'explain' && p.prev) body.prev = clip(p.prev, 4000);
   return body;
+}
+
+// while a question is being typed, or the bulb comes into view: the line to the server is ready before it is sent (only after the reader agreed to Gemini)
+let warmAt = 0;
+export async function warm() {
+  if (hasConsent() !== true || navigator.onLine === false || Date.now() - warmAt < 6e4) return;
+  warmAt = Date.now();
+  if (readSess()) await fetch(BASE + '/api/explain', { method: 'OPTIONS' }).catch(() => {}); // without a pass nothing is asked here: Google could put a question on the screen
 }
 
 // Stream an explanation from /api/explain with 1× session refresh on 401 and 25 s first-word timeout.

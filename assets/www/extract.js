@@ -96,8 +96,7 @@ export class Extractor {
     return this.secC.get(k);
   }
   async _section(k) {
-    const a = k * SEC + 1, b = Math.min(this.N, a + SEC - 1), pages = [];
-    for (let n = a; n <= b; n++) pages.push(await this.raw(n));
+    const a = k * SEC + 1, b = Math.min(this.N, a + SEC - 1), pages = await Promise.all(Array.from({ length: b - a + 1 }, (_, i) => this.raw(a + i)));
     const all = pages.flatMap((p) => p.rows);
     const body = modeOf(all.map((r) => [Math.round(r.size * 2) / 2, r.t.length])) || 10;
     // running headers and footers repeat across pages

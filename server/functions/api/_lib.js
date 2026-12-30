@@ -14,3 +14,4 @@ export async function readSession(secret, s, now = Date.now()) {
   try { return await crypto.subtle.verify('HMAC', await key(secret), bytes(m[3]), enc.encode(`session:${m[1]}.${m[2]}`)) ? m[1] : ''; } catch { return ''; }
 }
 export const add = async (db, who, slot, by = 1) => (await db.prepare('INSERT INTO uses (who, slot, n) VALUES (?1, ?2, ?3) ON CONFLICT (who, slot) DO UPDATE SET n = n + ?3 RETURNING n').bind(who, slot, by).first()).n;
+export const addAll = async (db, rows) => { const q = db.prepare('INSERT INTO uses (who, slot, n) VALUES (?1, ?2, 1) ON CONFLICT (who, slot) DO UPDATE SET n = n + 1 RETURNING n'); return (await db.batch(rows.map(([who, slot]) => q.bind(who, slot)))).map((r) => r.results[0].n); };

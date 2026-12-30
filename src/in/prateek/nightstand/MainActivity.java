@@ -357,19 +357,27 @@ public class MainActivity extends Activity {
     for (int hop = 0; hop < 8; hop++) {
       if ("http".equals(u.getProtocol())) u = new java.net.URL("https", u.getHost(), u.getFile()); if (!"https".equals(u.getProtocol())) throw new IOException("not a web page");
       for (java.net.InetAddress a : java.net.InetAddress.getAllByName(u.getHost())) if (blocked(a)) throw new IOException("not on the internet");
-      java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
+      java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection(); boolean clean = false;
       try {
         c.setInstanceFollowRedirects(false); c.setConnectTimeout(12000); c.setReadTimeout(15000); c.setRequestProperty("User-Agent", u.getHost().endsWith("finance.yahoo.com") ? "Mozilla/5.0" : ua); c.setRequestProperty("Accept", "application/json,text/html,application/xhtml+xml,application/pdf,image/webp,image/png,image/jpeg,*/*;q=0.5"); c.setRequestProperty("Accept-Language", Locale.getDefault().toLanguageTag() + ",en;q=0.7");
         int code = c.getResponseCode(); String to = c.getHeaderField("Location"); if (code >= 300 && code < 400 && to != null) { u = new java.net.URL(u, to); continue; } if (code != 200) throw new FileNotFoundException("answer " + code);
-        final File t = File.createTempFile("web", ".tmp", getCacheDir());
-        try (InputStream in = c.getInputStream(); OutputStream o = new FileOutputStream(t)) {
-          byte[] b = new byte[65536]; int n; long tot = 0;
-          while ((n = in.read(b)) > 0) { tot += n; if (tot > cap) throw new IOException("too big"); o.write(b, 0, n); }
-        } catch (IOException e) { t.delete(); throw e; }
+        // small answers (prices, headlines, most articles) stay in memory; from 512 KB on they go to a temp file (R1)
+        File f = null; ByteArrayOutputStream mem = new ByteArrayOutputStream(32768); OutputStream o = mem;
+        try (InputStream in = c.getInputStream()) {
+          byte[] b = new byte[32768]; int n; long tot = 0;
+          while ((n = in.read(b)) > 0) {
+            tot += n; if (tot > cap) throw new IOException("too big");
+            if (f == null && tot > 524288) { f = File.createTempFile("web", ".tmp", getCacheDir()); o = new FileOutputStream(f); mem.writeTo(o); mem = null; }
+            o.write(b, 0, n);
+          }
+          o.close();
+        } catch (IOException | RuntimeException | OutOfMemoryError e) { try { o.close(); } catch (IOException x) { /* gone anyway */ } if (f != null) f.delete(); throw e; }
         Map<String, String> h = new HashMap<>(); h.put("Cache-Control", "no-store"); h.put("X-Content-Type-Options", "nosniff"); h.put("X-Url", u.toExternalForm());
         String ct = c.getContentType(); if (ct != null) h.put("X-Type", ct); // R7: only when server sent one
+        final File t = f; clean = true; // read to its end: the connection stays open for the next request to this site
+        if (t == null) return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new ByteArrayInputStream(mem.toByteArray())); // never as a page: nothing in it can run
         return new WebResourceResponse("application/octet-stream", null, 200, "OK", h, new FileInputStream(t) { @Override public void close() throws IOException { super.close(); t.delete(); } }); // never as a page: nothing in it can run
-      } finally { c.disconnect(); }
+      } finally { if (!clean) c.disconnect(); }
     }
     throw new IOException("too many redirects");
   }

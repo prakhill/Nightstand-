@@ -317,12 +317,16 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
     if (isFirst && shortSel && !qText) {
       qText = `What does "${clip(rawText, 60)}" mean here?`;
     }
+    if (isFirst && ctx.news && !qText) qText = 'Explain this in simple words: what it means, why it matters, and an example.';
     setBusy(true);
     msgBox.hidden = true;
     useGeminiBtn.hidden = true;
 
+    // In the news a question may be about anything, and its answer may be different tomorrow: never kept.
+    const wire = ctx.news && (isFirst || mode === 'ask') ? 'newsask' : (isFirst && shortSel) || mode === 'ask' ? 'ask' : mode; // one word: the question is about the word, not the whole sentence
+
     // 1. Instant on-device cache check (no network, no gate/drive call).
-    const cached = await AI.getCached(S, mode, qText, title, aiText).catch(() => null);
+    const cached = ctx.news ? null : await AI.getCached(S, mode, qText, title, aiText).catch(() => null);
     if (!alive()) return;
     if (cached) {
       hideNoAnswer();
@@ -345,7 +349,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
     // 2. Otherwise prepare turn & book context, then stream from Gemini.
     waitEl.hidden = false;
     if (hasAnyAnswer) hideNoAnswer();
-    const c = await ensureBookCtx();
+    const [c, live] = await Promise.all([ensureBookCtx(), typeof ctx.news === 'function' && wire === 'newsask' ? ctx.news(mode === 'ask' ? qText : rawText, title).catch(() => null) : null]);
     if (!alive()) return;
 
     // For short selections, send the containing sentence when available so Gemini explains in context.
@@ -370,14 +374,14 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
         text: sendText,
         before: c.before,
         after: c.after,
-        about: c.about,
+        about: [live?.about, c.about].filter(Boolean).join('\n'),
         toc: c.toc,
         where: c.where,
-        related: c.related,
+        related: live?.related || c.related,
         title,
         author,
         chapter: chapterTitle,
-        mode: isFirst && shortSel ? 'ask' : mode, // one word: the question is about the word, not the whole sentence
+        mode: wire,
         question: qText,
         prev,
       }, {
@@ -399,7 +403,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
       actions.hidden = false;
       askForm.hidden = false;
       setBusy(false);
-      AI.putCached(S, mode, qText, title, aiText, full, res.left).catch(() => {});
+      if (!ctx.news) AI.putCached(S, mode, qText, title, aiText, full, res.left).catch(() => {});
     } catch (e) {
       if (!alive()) return;
       waitEl.hidden = true;
@@ -464,7 +468,7 @@ export async function openUnderstand(ctx, selectedText = '', selRange = null) {
   // Decide initial path: cached answer opens instantly even before consent;
   // otherwise first-use question, declined state, or immediate stream.
   (async () => {
-    const cached = await AI.getCached(S, 'explain', shortSel ? `What does "${clip(rawText, 60)}" mean here?` : '', title, aiText).catch(() => null);
+    const cached = ctx.news ? null : await AI.getCached(S, 'explain', shortSel ? `What does "${clip(rawText, 60)}" mean here?` : '', title, aiText).catch(() => null);
     if (!alive()) return;
     if (cached) {
       await askTurn('explain', '');

@@ -110,7 +110,7 @@ export async function openEpub(blob) {
   const opf = tags(parse(box, 'application/xml'), 'rootfile')[0]?.getAttribute('full-path'), d = opf && parse(await z.text(opf) || '', 'application/xml'); if (!d) throw { code: 'notbook' };
   const items = new Map(tags(d, 'item').map((i) => [i.getAttribute('id'), { href: path(opf, i.getAttribute('href') || ''), type: i.getAttribute('media-type') || '', props: i.getAttribute('properties') || '' }]));
   const spine = tags(d, 'itemref').filter((r) => r.getAttribute('linear') !== 'no').map((r) => items.get(r.getAttribute('idref'))).filter((i) => i && /html|xml/.test(i.type) && !/svg/.test(i.type)), chapters = [];
-  for (const i of spine) { const t = await z.text(i.href); chapters.push({ href: i.href, blocks: t ? blocksOf(parse(t, 'application/xhtml+xml'), i.href) : [] }); }
+  for (let at = 0; at < spine.length; at += 12) { const part = spine.slice(at, at + 12), texts = await Promise.all(part.map((i) => z.text(i.href))); part.forEach((i, n) => chapters.push({ href: i.href, blocks: texts[n] ? blocksOf(parse(texts[n], 'application/xhtml+xml'), i.href) : [] })); } // unpacked twelve at a time, kept in order
   const b = new Pages(z, chapters), keyOf = (href, base) => { const [f, id] = href.split('#'), ci = chapters.findIndex((c) => c.href === (f ? path(base, f) : base)); return ci < 0 ? null : ci + '#' + (id ? dec(id) : ''); };
   const where = (href, base) => { const k = keyOf(href, base); return k ? (b.at.get(k) || b.at.get(k.split('#')[0] + '#')) : null; };
   b.noteFor = (href, base) => { const k = keyOf(href, base); return k ? b.byId.get(k) || null : null; };
