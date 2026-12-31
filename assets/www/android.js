@@ -19,4 +19,6 @@ async function write(uri, blob, known) {
   for (let i = 0; i < blob.size; i += STEP) { Native.part(key, await toB64(blob.slice(i, i + STEP))); }
   return ask((c) => Native.write(c, key, uri, known));
 }
+/** Hands a file to Android in pieces; the key says which one it is. */
+export async function toNative(blob) { const key = 'x' + Date.now() + Math.random(), STEP = 1572864; for (let i = 0; i < blob.size; i += STEP) Native.part(key, await toB64(blob.slice(i, i + STEP))); return key; }
 export const android = { pick, list, info, read, write, rename };

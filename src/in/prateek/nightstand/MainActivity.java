@@ -37,7 +37,7 @@ import org.json.*;
 /** Shows the reader (assets/www) and gives it Android's file access: pick, read, rename and overwrite PDFs in Drive, OneDrive or device storage. */
 public class MainActivity extends Activity {
   static final String HOST = "appassets.androidplatform.net", HOME = "https://" + HOST + "/index.html";
-  static final int PICK = 1, TREE = 2, REQ_NOTIF = 4, VOICE = 5;
+  static final int PICK = 1, TREE = 2, REQ_NOTIF = 4, VOICE = 5, SAVE = 6, OUT = 7;
   static final Object FILE = new Object(); // one reader or writer at a time, so a half-written PDF is never read
   static volatile MainActivity active;
   WebView web; android.widget.FrameLayout root;
@@ -45,7 +45,7 @@ public class MainActivity extends Activity {
   final Map<String, File> parts = new ConcurrentHashMap<>();
   final Map<String, File> siteFiles = new ConcurrentHashMap<>();
   android.net.ConnectivityManager.NetworkCallback net;
-  String goTo, voiceCb; String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready, darkBars, hidden;
+  String goTo, voiceCb, saveCb, saveKey, outCb; final Map<String, String> outDirs = new ConcurrentHashMap<>(); String pickCb; final Deque<Uri> viewed = new ArrayDeque<>(); String link, ua = ""; String note, folder; boolean ready, darkBars, hidden;
   int cutT, cutR, cutB, cutL; Drive drive; Dialog siteDialog; WebView siteWeb;
   android.speech.tts.TextToSpeech tts; boolean ttsOk; String nextId, nextText; float nextRate;
 
@@ -467,6 +467,8 @@ public class MainActivity extends Activity {
     hideBars(); if (root != null) root.post(this::hideBars);
     if (req == Drive.ASK) { drive.answered(res, d, this::connected); return; }
     if (req == VOICE) { String v = voiceCb; voiceCb = null; if (v == null) return; List<String> said = res == RESULT_OK && d != null ? d.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) : null; try { reply(v, said == null || said.isEmpty() ? err("cancelled") : new JSONObject().put("t", said.get(0))); } catch (JSONException x) { reply(v, err("cancelled")); } return; }
+    if (req == SAVE) { final String c = saveCb, k = saveKey; saveCb = saveKey = null; if (c == null) return; final Uri to = res == RESULT_OK && d != null ? d.getData() : null; io.execute(() -> export(c, k, to, to != null && meta(to).optLong("size", 1) == 0)); return; }
+    if (req == OUT) { final String c = outCb; outCb = null; outDirs.clear(); if (c == null) return; JSONArray a = new JSONArray(); if (res == RESULT_OK && d != null && d.getData() != null) try { a.put(new JSONObject().put("uri", d.getData().toString())); } catch (JSONException x) { /* cannot happen */ } reply(c, a); return; }
     final String cb = pickCb; pickCb = null;
     if (cb == null && (res != RESULT_OK || d == null)) return;
     if (res != RESULT_OK || d == null) { reply(cb, new JSONArray()); return; }
@@ -484,7 +486,56 @@ public class MainActivity extends Activity {
     });
   }
 
+  /** Writes a file the page handed over (in parts) into a new document, and takes the empty document away again if that fails. */
+  void export(String cb, String key, Uri to, boolean made) {
+    File f = key == null ? null : parts.remove(key);
+    try {
+      if (to == null) { reply(cb, err("cancelled")); return; }
+      if (f == null) throw new IOException("read");
+      OutputStream o; try { o = getContentResolver().openOutputStream(to, "wt"); } catch (SecurityException e) { throw e; } catch (Exception e) { o = getContentResolver().openOutputStream(to, "rwt"); } if (o == null) throw new IOException("cannot write"); copy(new FileInputStream(f), o);
+      reply(cb, new JSONObject().put("uri", to.toString()));
+    } catch (Exception | OutOfMemoryError e) {
+      if (to != null && made) try { DocumentsContract.deleteDocument(getContentResolver(), to); } catch (Exception x) { /* nothing to take away */ }
+      reply(cb, err(noSave(e)));
+    } finally { if (f != null) f.delete(); }
+  }
+  static String noSave(Throwable e) { for (Throwable x = e; x != null; x = x.getCause()) if (String.valueOf(x.getMessage()).matches("(?s).*(ENOSPC|No space).*")) return "There is no room left where the books are saved."; return "The file could not be saved there."; }
+  /** The folder with this name inside another one of an export; made when it is not there. */
+  String outDir(Uri tree, String parent, String name) throws IOException {
+    String key = tree + "\n" + parent + "\n" + name, had = outDirs.get(key); if (had != null) return had;
+    try (Cursor c = getContentResolver().query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, parent), new String[] {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE}, null, null, null)) {
+      while (c != null && c.moveToNext()) if (Document.MIME_TYPE_DIR.equals(c.getString(2)) && name.equalsIgnoreCase(c.getString(1))) { outDirs.put(key, c.getString(0)); return c.getString(0); }
+    }
+    Uri n = DocumentsContract.createDocument(getContentResolver(), DocumentsContract.buildDocumentUriUsingTree(tree, parent), Document.MIME_TYPE_DIR, name); if (n == null) throw new IOException("cannot write");
+    String id = DocumentsContract.getDocumentId(n); outDirs.put(key, id); return id;
+  }
+
   class Bridge {
+    /** The folder an export goes to: for this one time, and never taken for a folder to import. */
+    @JavascriptInterface public void pickOut(String cb) {
+      runOnUiThread(() -> { if (outCb != null) reply(outCb, new JSONArray()); outCb = cb; try { startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION), OUT); } catch (ActivityNotFoundException e) { outCb = null; reply(cb, err("No file picker on this device")); } });
+    }
+    /** Saves one file where the reader chooses. */
+    @JavascriptInterface public void saveAs(String cb, String key, String name, String mime) {
+      runOnUiThread(() -> {
+        if (saveCb != null) { File f = parts.remove(key); if (f != null) f.delete(); reply(cb, err("cancelled")); return; }
+        saveCb = cb; saveKey = key;
+        try { startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(mime).putExtra(Intent.EXTRA_TITLE, name), SAVE); }
+        catch (ActivityNotFoundException e) { saveCb = saveKey = null; File f = parts.remove(key); if (f != null) f.delete(); reply(cb, err("No file picker on this device")); }
+      });
+    }
+    /** Saves one file of many into a chosen folder; dirs: the folders inside it, as a list. Never writes over a file: Android gives a second one its own name. */
+    @JavascriptInterface public void saveIn(String cb, String key, String tree, String dirs, String name, String mime) {
+      io.execute(() -> {
+        Uri to = null; Throwable why = null;
+        try {
+          Uri t = Uri.parse(tree); String at = DocumentsContract.getTreeDocumentId(t); JSONArray l = new JSONArray(dirs); for (int i = 0; i < l.length(); i++) at = outDir(t, at, l.getString(i));
+          to = DocumentsContract.createDocument(getContentResolver(), DocumentsContract.buildDocumentUriUsingTree(t, at), mime, name);
+        } catch (Exception e) { why = e; }
+        if (to == null) { outDirs.clear(); File f = parts.remove(key); if (f != null) f.delete(); reply(cb, err(noSave(why))); return; }
+        export(cb, key, to, true);
+      });
+    }
     /** A button on the home screen with the cover of one book. */
     @JavascriptInterface public boolean pin(String id, String title, String b64) {
       android.content.pm.ShortcutManager m = getSystemService(android.content.pm.ShortcutManager.class); if (m == null || !m.isRequestPinShortcutSupported()) return false;

@@ -2,13 +2,15 @@ import { S } from './store.js';
 import * as More from './more.js';
 import { Extractor, letterAt } from './extract.js';
 import * as File from './device.js';
+import { ask2, toNative } from './android.js';
 import { kind, openEpub, openText, notesIn, withNotes, booksIn } from './epub.js';
 import * as Cloud from './cloud.js';
-import { KINDS, KIND_LABEL, kindOf, isBook, categoryOf, topicOf } from './kinds.js';
+import { KINDS, KIND_LABEL, kindOf, isBook, categoryOf } from './kinds.js';
 import { openBookAnim, closeBookAnim, stopBookAnim } from './bookanim.js';
 import * as Col from './collections.js';
 import * as Lock from './lock.js';
 import * as Pages from './pages.js';
+import * as Dirs from './folders.js';
 
 // Lazy-loaded modules: keeps cold start fast on Helio G99 and Snapdragon 720G
 let _sorter, _dict, _ann, _art, _namer, _disc, _turn, _cov, _und, _lens, _pod, _spl, _con, _fsync, Tmod = null, lensMod = null, splMod = null, podInst = null;
@@ -31,6 +33,7 @@ try { if (localStorage.getItem('ns-lens') === '1') getLens().catch(() => {}); } 
 const $ = (s) => document.querySelector(s), root = document.documentElement;
 const h = (tag, a = {}, ...kids) => { const e = document.createElement(tag); for (const k in a) k === 'class' ? e.className = a[k] : k.startsWith('on') ? e[k] = a[k] : k in e && k !== 'style' ? e[k] = a[k] : e.setAttribute(k, a[k]); e.append(...kids.filter((x) => x != null)); return e; };
 const I = { next: 'M4 12h12M11 7l5 5-5 5M20 5v14', back: 'M15 5l-7 7 7 7', search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM16 16l5 5', mark: 'M7 4h10v16l-5-4-5 4z', list: 'M4 6h16M4 12h16M4 18h10', aa: 'M2.5 18L8 6l5.500 12M4.500 14h7M21 18v-7M21 14.500a3 3 0 1 1-6 0 3 3 0 0 1 6 0z', more: 'M12 6v.01M12 12v.01M12 18v.01', pen: 'M4 20l1-4L16 5l3 3L8 19zM14 7l3 3', marker: 'M9 15l-3 5h6l1-2M9 15l7-11 5 3-7 11z', erase: 'M9 20h11M6 17l-2-2 10-10 6 6-8 8H9z', undo: 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3', x: 'M6 6l12 12M18 6L6 18', play: 'M8 5l11 7-11 7z', stop: 'M7 7h10v10H7z', drive: 'M7 18a4.500 4.500 0 0 1-.5-9A6 6 0 0 1 18 10.500a3.800 3.800 0 0 1-.5 7.500z', fit: 'M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4M9 9h6v6H9z', chart: 'M5 20v-8M12 20V5M19 20v-5', quote: 'M5 5h14v11h-8l-5 4v-4H5zM9 9h6M9 12h4', discover: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM16.2 7.8l-2.1 6.3-6.3 2.1 2.1-6.3z', bulb: 'M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.1 1.3 1.2 2.1h4.6c.1-.8.5-1.6 1.2-2.1A6 6 0 0 0 12 3z', split: 'M4 5h16v14H4zM14 5v14' };
+I.up = 'M12 15V4M8 8l4-4 4 4M5 14v5a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-5'; I.folder = 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z'; I.file = 'M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6'; I.note = 'M6 3h12v18H6zM9 8h6M9 12h6M9 16h3'; I.link = 'M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 1 0 7.07 7.07L13 19.07'; I.feed = 'M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16M5 19a1 1 0 1 0 0.01 0';
 I.mic = 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM6 11a6 6 0 0 0 12 0M12 17v4';
 const icon = (n) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), p = document.createElementNS(s.namespaceURI, 'path'); s.setAttribute('viewBox', '0 0 24 24'); p.setAttribute('d', I[n]); s.append(p); return s; };
 const ib = (n, label, f, cls = '') => h('button', { class: 'ic ' + cls, 'aria-label': label, title: label, onclick: f }, icon(n));
@@ -103,7 +106,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 
 function lockSection() {
   const st = window.Native?.lockState?.(); if (!st) return []; const lab = h('div', { class: 'lab' }, 'Fingerprint lock'); if (st === 'none') return [lab, h('p', { class: 'dim' }, 'Set a fingerprint or a screen lock on this device first.')];
-  const b = (on, l) => h('button', { class: 'chip' + ((Native.lockState() === 'on') === on ? ' on' : ''), onclick: async () => { if ((Native.lockState() === 'on') === on) return; const { ask2 } = await import('./android.js'); try { await ask2((cb) => Native.lockSet(cb, on)); toast(on ? 'Nightstand is locked when you leave it for a minute' : 'Lock is off'); } catch { /* not recognised: nothing changes */ } w.replaceChildren(b(true, 'On'), b(false, 'Off')); } }, l), w = h('div', { class: 'wrap' }); w.append(b(true, 'On'), b(false, 'Off')); return [lab, w];
+  const b = (on, l) => h('button', { class: 'chip' + ((Native.lockState() === 'on') === on ? ' on' : ''), onclick: async () => { if ((Native.lockState() === 'on') === on) return; try { await ask2((cb) => Native.lockSet(cb, on)); toast(on ? 'Nightstand is locked when you leave it for a minute' : 'Lock is off'); } catch { /* not recognised: nothing changes */ } w.replaceChildren(b(true, 'On'), b(false, 'Off')); } }, l), w = h('div', { class: 'wrap' }); w.append(b(true, 'On'), b(false, 'Off')); return [lab, w];
 }
 function aaSheet() {
   const upd = (k, v, lay) => { P[k] = v; display(true); if (lay) relayout(); };
@@ -283,13 +286,13 @@ function saveLibSnap(first, qList, shelves, groups) {
       }
       const f = first ? [first[0], first[1].title, pctOf(first[1]), first[1].pos?.p || 1, first[1].pages] : null;
       const u = qList.slice(0, 12).map((id) => [id, S.books.get(id)?.title || '']);
-      localStorage.setItem('ns-snap-lib', JSON.stringify({ v: 2, n: S.books.size, f, u, s: shelves.slice(0, 20), g: top }));
+      localStorage.setItem('ns-snap-lib', JSON.stringify({ v: 3, n: S.books.size, f, u, s: shelves.slice(0, 20), g: top }));
     } catch { /* ignore */ }
   }, 250);
 }
 function paintLibSnap() {
   let d; try { d = JSON.parse(localStorage.getItem('ns-snap-lib') || 'null'); } catch { return false; }
-  if (!d || (d.v !== 1 && d.v !== 2) || !d.n) return false;
+  if (!d || d.v !== 3 || !d.n) return false;
   $('#empty').hidden = true; $('#tools').hidden = false; $('#sort').value = LV.sort;
   if (d.f) {
     const [id, title, pct, p, pages] = d.f, cv = h('div', { class: 'cv' }, h('span', {}, title)), bar = h('i'); bar.style.width = pct + '%';
@@ -303,7 +306,7 @@ function paintLibSnap() {
   }
   if (d.s?.length) {
     $('#shelves').hidden = false;
-    $('#shelves').replaceChildren(...['', ...d.s].map((x) => h('button', { class: 'chip' + (LV.shelf === x ? ' on' : ''), onclick: () => setLV('shelf', x) }, x || 'All')));
+    $('#shelves').replaceChildren(...[['', 'All'], ...d.s].map(([k, n]) => h('button', { class: 'chip' + (LV.shelf === k ? ' on' : ''), onclick: () => setLV('shelf', k) }, n)));
   }
   $('#grid').classList.toggle('shelf', LV.view === 'shelf');
   const nodes = [];
@@ -319,6 +322,7 @@ function paintLibSnap() {
 }
 
 function syncBar() {
+  if (impNow && impShow) { $('#sync').textContent = impNow; $('#sync').onclick = impShow; return; }
   const conn = File.cloud.connected(), left = [...S.books.values()].filter((b) => unsaved(b) && !b.drive.off).length, cut = !conn && (File.web ? File.cloud.linked() : !!Cloud.state.at);
   $('#sync').onclick = conn ? () => driveSheet() : () => connectSheet();
   $('#sync').textContent = cut ? (left ? `Tap to sync ${left}` : 'Tap to reconnect') : navigator.onLine === false ? 'Offline' : saving.size ? 'Saving…' : left ? `${left} waiting to save` : !conn ? 'Connect Drive' : Cloud.state.busy ? 'Syncing…' : Cloud.state.err ? 'Not synced' : Cloud.state.at ? 'Synced ' + ago(Cloud.state.at) : 'Drive connected';
@@ -327,7 +331,7 @@ function library(force) {
   syncBar();
   const qList = queue(), t = reading(), wList = Object.values(Cloud.wish()).sort((a, b) => (b.updated || 0) - (a.updated || 0)), rtMap = Cloud.ratings(), cols = Col.allCollections();
   if (LV.col && !cols.some((c) => c.id === LV.col)) LV.col = '';
-  const sig = `${LV.sort}|${LV.kind}|${LV.shelf}|${LV.topic}|${LV.col}|${LV.q}|${LV.view}|${cols.map((c) => c.id + ':' + (c.books?.length || 0) + ':' + (c.goal || 0)).join(',')}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${S.booted ? 1 : 0}`;
+  const sig = `${LV.sort}|${LV.kind}|${LV.shelf}|${LV.topic}|${LV.col}|${LV.q}|${LV.view}|${cols.map((c) => c.id + ':' + (c.books?.length || 0) + ':' + (c.goal || 0)).join(',')}|${t.today}|${t.row}|${qList.join(',')}|${wList.length}:${wList[0]?.id || ''}|${Object.keys(rtMap).length}|${feed.length}|${S.books.size}|${[...saving.keys()].join()}|${bookRev}|${folders().map((f) => f.uri).join()}|${S.booted ? 1 : 0}`;
   if (!force && sig === libSig) return;
   libSig = sig; if (S.booted) widgetsSoon();
   const list = [...S.books].sort((a, b) => (b[1].opened || b[1].added) - (a[1].opened || a[1].added)); $('#empty').hidden = list.length > 0 || !S.booted;
@@ -350,23 +354,24 @@ function library(force) {
   $('#kinds').hidden = kindsPresent.length < 2;
   if (kindsPresent.length >= 2) $('#kinds').replaceChildren(...['', ...kindsPresent].map((k) => h('button', { class: 'chip' + (LV.kind === k ? ' on' : ''), onclick: () => setLV('kind', k) }, k ? KIND_LABEL[k] : 'All')));
   const byKind = LV.kind ? list.filter(([, b]) => kindOf(b) === LV.kind) : list;
-  const catOf = (b) => LV.kind ? categoryOf(b) : (kindOf(b) === 'paper' ? 'Research papers' : kindOf(b) === 'document' ? 'Documents' : categoryOf(b));
-  const shelves = [...new Set(byKind.map(([, b]) => catOf(b)).filter(Boolean))].sort((a, b) => a.localeCompare(b));
-  if (LV.shelf && !shelves.includes(LV.shelf)) { LV.shelf = ''; LV.topic = ''; }
+  const dirMap = Dirs.present(byKind); if (!LV.kind) for (const f of folders()) { const k = idFor(f.uri); if (!dirMap.has(k)) dirMap.set(k, { k, n: f.name || 'Folder', subs: new Set() }); } // an empty folder stays in sight, so that it can be removed
+  const dirs = Dirs.sortDirs([...dirMap.values()]), keyOfBook = (b) => b.dir?.k || Dirs.OTHER; if (dirs.length && byKind.some(([, b]) => !b.dir?.k)) dirs.push({ k: Dirs.OTHER, n: Dirs.OTHER_NAME, subs: new Set() });
+  if (LV.shelf && !dirs.some((d) => d.k === LV.shelf)) { LV.shelf = ''; LV.topic = ''; }
   const activeCol = LV.col ? cols.find((c) => c.id === LV.col) : null;
-  $('#tools').hidden = !list.length; $('#sort').value = LV.sort; $('#shelves').hidden = !shelves.length && !cols.length && !list.length;
+  $('#tools').hidden = !list.length; $('#sort').value = LV.sort; $('#shelves').hidden = !dirs.length && !cols.length && !list.length;
   document.querySelectorAll('#viewTog button').forEach((x) => x.classList.toggle('on', x.dataset.v === LV.view));
   $('#grid').classList.toggle('shelf', LV.view === 'shelf');
   const colChips = cols.map((c) => h('button', { class: 'chip' + (LV.col === c.id ? ' on' : ''), onclick: () => setLV('col', LV.col === c.id ? '' : c.id) }, LV.col === c.id ? `${c.name} ×` : c.name));
   const manageColBtn = list.length ? [h('button', { class: 'chip', onclick: () => Col.collectionSheet(colCtx()) }, cols.length ? 'Collections' : '+ Collection')] : [];
-  $('#shelves').replaceChildren(...['', ...shelves].map((x) => h('button', { class: 'chip' + (!LV.col && LV.shelf === x ? ' on' : ''), onclick: () => { LV.col = ''; setLV('shelf', x); } }, x || 'All')), ...colChips, ...manageColBtn);
-  const topics = !LV.col && LV.shelf ? [...new Set(byKind.filter(([, b]) => catOf(b) === LV.shelf).map(([, b]) => topicOf(b)).filter(Boolean))].sort((a, b) => a.localeCompare(b)) : [];
+  const holdable = (el, k, sub) => k === Dirs.OTHER ? el : Dirs.onHold(el, () => Dirs.folderSheet(dirCtx, k, sub));
+  $('#shelves').replaceChildren(h('button', { class: 'chip' + (!LV.col && !LV.shelf ? ' on' : ''), onclick: () => { LV.col = ''; setLV('shelf', ''); } }, 'All'), ...dirs.map((d) => holdable(h('button', { class: 'chip' + (!LV.col && LV.shelf === d.k ? ' on' : ''), onclick: () => { LV.col = ''; setLV('shelf', d.k); } }, d.n), d.k)), ...colChips, ...manageColBtn);
+  const inDir = !LV.col && LV.shelf ? dirs.find((d) => d.k === LV.shelf) : null, topics = inDir ? [...inDir.subs].filter(Boolean).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })) : [];
   if (LV.topic && !topics.includes(LV.topic)) LV.topic = '';
-  $('#topics').hidden = topics.length < 2;
-  if (topics.length >= 2) $('#topics').replaceChildren(...['', ...topics].map((x) => h('button', { class: 'chip' + (LV.topic === x ? ' on' : ''), onclick: () => setLV('topic', x) }, x || 'All')));
+  const subRow = !!topics.length && inDir.subs.size > 1; $('#topics').hidden = !subRow;
+  if (subRow) $('#topics').replaceChildren(...['', ...topics].map((x) => { const e = h('button', { class: 'chip' + (LV.topic === x ? ' on' : ''), onclick: () => setLV('topic', x) }, x || 'All'); return x ? holdable(e, inDir.k, x) : e; }));
   const q = LV.q.toLowerCase(), by = { opened: () => 0, title: (a, b) => a[1].title.localeCompare(b[1].title, undefined, { numeric: true }), added: (a, b) => b[1].added - a[1].added, left: (a, b) => (pctOf(a[1]) === 100) - (pctOf(b[1]) === 100) || pctOf(b[1]) - pctOf(a[1]) }[LV.sort] || (() => 0);
   const pool = activeCol ? Col.booksInCollection(activeCol.id, S.books).filter(([, b]) => !LV.kind || kindOf(b) === LV.kind) : byKind;
-  const shown = pool.filter(([, b]) => (activeCol || !LV.shelf || catOf(b) === LV.shelf) && (activeCol || !LV.topic || topicOf(b) === LV.topic) && (!q || `${b.title} ${b.shelf || ''} ${b.field || ''} ${b.topic || ''}`.toLowerCase().includes(q))).sort(by);
+  const shown = pool.filter(([, b]) => (activeCol || !LV.shelf || keyOfBook(b) === LV.shelf) && (activeCol || !LV.topic || b.dir?.s === LV.topic) && (!q || `${b.title} ${b.dir?.n || ''} ${b.dir?.s || ''} ${b.shelf || ''} ${b.field || ''} ${b.topic || ''}`.toLowerCase().includes(q))).sort(by);
   const isShelf = LV.view === 'shelf';
   const tileOf = ([id, b]) => {
     const cv = h('div', { class: 'cv' }); cover(id, cv, false, isShelf);
@@ -375,16 +380,16 @@ function library(force) {
     const note = rt?.v ? `${baseNote} · ★ ${Number(rt.v).toFixed(1)}` : baseNote;
     return h('div', { class: 'bk' + (b.done ? ' done-book' : ''), 'data-bid': id, style: isShelf ? spineStyle(b) : '' }, h('button', { class: 'open', onclick: () => openBook(id, null, false, cv) }, cv, h('b', {}, b.title)), h('div', { class: 'ft' }, h('span', {}, note), ib('more', 'Options for ' + b.title, () => bookSheet(id))));
   };
-  const groups = activeCol
-    ? [[activeCol.name, shown]]
-    : !LV.shelf && !q && (shelves.length || shown.some(([, b]) => b.done))
-      ? [
-          ...[...shelves, ''].map((x) => [x || 'General reading', shown.filter(([, b]) => !b.done && catOf(b) === x)]).filter(([, l]) => l.length),
-          ...((doneList) => doneList.length ? [['Finished', doneList]] : [])(shown.filter(([, b]) => b.done)),
-        ]
-      : [['', shown]];
+  const parts = (d) => { // one heading per folder, and one per subfolder
+    const subs = [...d.subs].sort((a, b) => a.localeCompare(b, undefined, { numeric: true })); if (d.k === Dirs.OTHER || !subs.some(Boolean)) return [{ d, s: '', n: d.n }];
+    return subs.map((x) => ({ d, s: x, n: x ? `${d.n} › ${x}` : d.n }));
+  }, inPart = (g, b) => keyOfBook(b) === g.d.k && (!g.d.subs.size || (b.dir?.s || '') === g.s);
+  const sections = activeCol || q || LV.topic ? [] : inDir ? parts(inDir) : dirs, heads = sections.flatMap((d) => d.d ? [d] : parts(d)), doneL = shown.filter(([, b]) => b.done);
+  const groups = activeCol ? [[activeCol.name, shown]] : (inDir ? heads.length > 1 : !q && (heads.length || doneL.length))
+    ? [...(heads.length ? heads : [null]).map((g) => [g?.n || '', shown.filter(([, b]) => !b.done && (!g || inPart(g, b))), g]).filter(([, l]) => l.length), ...(doneL.length ? [['Finished', doneL]] : [])]
+    : [['', shown]];
   const flat = [];
-  for (const [n, l] of groups) { if (n) flat.push({ h: n, c: l.length, colId: activeCol ? activeCol.id : '' }); for (const x of l) flat.push({ b: x }); }
+  for (const [n, l, g] of groups) { if (n) flat.push({ h: n, c: l.length, g, colId: activeCol ? activeCol.id : '' }); for (const x of l) flat.push({ b: x }); }
   let at = 0; gridObs?.disconnect(); gridMore = null;
   const grid = $('#grid'), sent = h('div', { style: 'grid-column:1/-1;height:1px' });
   const renderChunk = (firstBatch) => {
@@ -393,8 +398,8 @@ function library(force) {
     while (at < flat.length && n < PAGE_TILES) {
       const it = flat[at++];
       if (it.h) {
-        const prog = it.colId ? Col.collectionProgress(it.colId, S.books) : Col.shelfProgress(it.h, S.books, LV.kind);
-        frag.append(h('h2', {}, it.h, h('small', {}, ` ${it.c}`), Col.colBar(prog)));
+        const prog = it.colId ? Col.collectionProgress(it.colId, S.books) : it.g ? Col.progressOf(byKind.filter(([, b]) => inPart(it.g, b))) : {};
+        const e = h('h2', {}, it.h, h('small', {}, ` ${it.c}`), Col.colBar(prog)); frag.append(it.g ? holdable(e, it.g.d.k, it.g.s) : e);
       }
       else { frag.append(tileOf(it.b)); n++; }
     }
@@ -407,13 +412,13 @@ function library(force) {
     if (LV.q) grid.append(h('div', { style: 'grid-column:1/-1;margin-top:8px' },
       h('p', { class: 'dim', style: 'margin:0 0 10px' }, `No book in your library matches “${LV.q}”.`),
       h('button', { class: 'btn', onclick: () => openDiscoverSheet('books', LV.q) }, `Search all books for “${LV.q}”`)));
-    else grid.append(h('p', { class: 'dim', style: 'grid-column:1/-1' }, 'No book matches.'));
+    else grid.append(h('p', { class: 'dim', style: 'grid-column:1/-1' }, inDir ? 'No books in this folder yet.' : 'No book matches.'));
   } else if (LV.q && shown.length) {
     grid.append(h('button', { class: 'chip', style: 'grid-column:1/-1;margin-top:8px;justify-self:start', onclick: () => openDiscoverSheet('books', LV.q) }, `Search all books for “${LV.q}”`));
   }
-  if (!LV.q && !LV.shelf && !LV.kind) saveLibSnap(first, qList, shelves, groups);
-  const news = feed.filter((f) => !S.books.has(idFor(f.uri))); $('#feed').hidden = !news.length;
-  $('#feed').replaceChildren(h('h2', {}, 'New in your Drive folders'), ...news.slice(0, 5).map((f) => h('button', { class: 'it', onclick: () => openFile(f) }, f.name)), ...(news.length > 5 ? [h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => fileSheet() }, `See all ${news.length}`)] : []));
+  if (!LV.q && !LV.shelf && !LV.kind) saveLibSnap(first, qList, dirs.map((d) => [d.k, d.n]), groups);
+  const news = feed.filter((f) => !S.books.has(idFor(f.uri)) && !Dirs.gone(f.dir)); $('#feed').hidden = !news.length;
+  $('#feed').replaceChildren(h('h2', {}, 'New in your Drive folders'), ...news.slice(0, 5).map((f) => h('button', { class: 'it', onclick: () => openFile(f) }, f.name)), ...(news.length > 5 ? [h('button', { class: 'chip', style: 'margin-top:12px', onclick: () => fileSheet('*') }, `See all ${news.length}`)] : []));
 }
 $('#sort').onchange = (e) => setLV('sort', e.target.value); $('#find').oninput = (e) => setLV('q', e.target.value.trim());
 $('#viewTog').onclick = (e) => { const v = e.target.dataset?.v; if (v && v !== LV.view) setLV('view', v); };
@@ -460,7 +465,7 @@ function bookSheet(id) {
   getSorter().then((SR) => { srMod = SR; if (names.isConnected) fillLists(SR); }).catch(() => {});
   if (kindSel) kindSel.onchange = () => fillLists(srMod);
   shelf.oninput = () => fillLists(srMod);
-  const risk = (unsaved(b) || !!b.drive.off || !b.drive.sha) && S.marksOf(id).some((m) => m.t !== 'bm'), wide = 'width:100%;margin-top:10px';
+  const risk = atRisk(id, b), wide = 'width:100%;margin-top:10px';
   const del = h('button', { class: 'btn q', style: wide, onclick: () => {
     if (!del.dataset.sure) { del.dataset.sure = 1; del.classList.add('bad'); del.textContent = risk ? 'Some of your notes may NOT be in the file. Tap again to lose them' : b.drive.off === 'app' ? 'Tap again: deletes it, it is kept only in Nightstand' : 'Tap again: removes it here and on your other devices. The file stays'; return; }
     onClose = null; closeSheet(); const ql = queue(); if (ql.includes(id)) setQueue(ql.filter((x) => x !== id)); S.removeBook(id).then(() => library(true)); } }, 'Remove from library');
@@ -487,7 +492,8 @@ function bookSheet(id) {
       leaveQueue(id); Cloud.noteRead(id, (e) => { e.d = Date.now(); e.t = b.title; e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); }); Object.assign(b, { done: true, doneAt: Date.now(), pct: 1, posAt: Date.now() }); S.save('books', id, b); closeSheet(); library(true); toast('Marked as read');
     } }, 'Mark as read'); return x; })() : null,
     b.done ? h('button', { class: 'btn q', style: wide, onclick: () => { Object.assign(b, { pos: { p: 1, o: 0 }, pct: 0, done: false, doneAt: Date.now(), posAt: Date.now() }); S.save('books', id, b); closeSheet(); openBook(id); } }, 'Read again') : null,
-    h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); backupSheet(id); } }, 'Earlier notes'), del);
+    h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); backupSheet(id); } }, 'Earlier notes'),
+    h('button', { class: 'btn q', style: wide, onclick: () => { closeSheet(); Dirs.exportBooks(dirCtx, [id], b.title); } }, 'Export this book'), del);
   if (isRealBook && !rt0 && lookupSetting() && navigator.onLine !== false) {
     getDisc().then((D) => D.lookupRating(id, b, discCtx())).then((r) => {
       if (r?.v && ratLine?.isConnected) { ratLine.textContent = ratText(r); ratLine.hidden = false; }
@@ -508,6 +514,7 @@ function bookSheet(id) {
     }
   };
 }
+const atRisk = (id, b) => (unsaved(b) || !!b.drive?.off || !b.drive?.sha) && S.marksOf(id).some((m) => m.t !== 'bm');
 async function backupSheet(id) {
   const l = (await S.backups(id)).slice().reverse(), b = S.books.get(id);
   sheet('Earlier notes', h('p', { class: 'dim' }, l.length ? 'Each time notes are saved, their state is kept here. Putting one back replaces the notes you have now.' : 'Nothing yet. A state is kept each time your notes are saved in the file.'), ...l.map((x) => { const n = x.list.filter((m) => m.t !== 'bm').length; const e = h('button', { class: 'it', onclick: async () => {
@@ -593,7 +600,7 @@ const dull = (id, b) => b.drive?.saved && !b.drive.off && (b.drive.w || 1) < 2 &
 async function brighten() { if (importing || pushJob || saving.size || R.id || document.hidden || navigator.onLine === false) return; for (const [id, b] of S.books) if (!tried.has(id) && dull(id, b) && (File.cloud.connected() || !File.isDrive(b.drive.uri)) && await S.getFile(id)) { tried.add(id); return saveDrive(id, null); } }
 const synced = () => File.cloud.connected() ? ' Your notes are kept in Nightstand and reach your other devices through your Drive.' : ' Your notes are kept in the app on this device only.';
 const driveNote = (b) => `From ${b.site || (b.drive.place === 'this phone' ? 'this device' : b.drive.place)}. ` + (b.missing ? 'It is no longer there; this is the last copy.' : b.drive.off ? File.why({ code: b.drive.off }) + synced() : unsaved(b) ? 'Your latest changes are not in the file yet.' : 'Your changes are saved inside this file.');
-const folders = () => S.marks.get('cfg-folders')?.folders || [], setFolders = (f) => S.save('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: f });
+const folders = () => (S.marks.get('cfg-folders')?.folders || []).filter((f) => !Dirs.removed(idFor(f.uri))), setFolders = (f) => S.save('marks', 'cfg-folders', { t: 'cfg', book: '-', folders: f });
 const idFor = (uri) => { let a = 5381, b = 52711; for (let i = 0; i < uri.length; i++) { const c = uri.charCodeAt(i); a = (a * 33 ^ c) >>> 0; b = (b * 31 ^ c) >>> 0; } return 'n-' + a.toString(36) + b.toString(36); };
 let fRunN = 0;
 function bgSection(reopen) {
@@ -688,17 +695,29 @@ function browseSheet(o = {}) {
   sheet('Google Drive', h('input', { type: 'search', placeholder: 'Search all of Drive', value: q, enterKeyHint: 'search', 'aria-label': 'Search all of Drive', style: 'margin-top:12px', onkeydown: (e) => { if (e.key === 'Enter') browseSheet({ view, q: e.target.value.trim() }); } }),
     h('div', { class: 'seg', style: 'margin-top:12px' }, ...VIEWS.map(([k, l]) => h('button', { class: k === view && !q ? 'on' : '', onclick: () => browseSheet({ view: k }) }, l))),
     at || q ? h('button', { class: 'it', onclick: () => browseSheet(q ? { view } : { view, path: path.slice(0, -1) }) }, '← ' + (q ? 'Back' : at.name)) : null,
-    at ? h('div', { class: 'wrap', style: 'margin-top:12px' },
-      h('button', { class: 'chip', onclick: async () => { closeSheet(); await addFolder(at.uri, at.name); } }, 'Import & watch this folder'),
-      h('button', { class: 'chip', onclick: async (e) => { const have = folders().some((f) => f.uri === at.uri); await setFolders(have ? folders().filter((f) => f.uri !== at.uri) : [...folders(), { uri: at.uri, name: at.name }]); e.target.textContent = have ? 'Show this folder in my library' : 'Stop showing this folder'; if (have) feed = []; look(true); } }, folders().some((f) => f.uri === at.uri) ? 'Stop showing this folder' : 'Show this folder in my library')) : null, st, out, more);
+    at ? h('button', { class: 'btn', style: 'width:100%;margin-top:12px', onclick: () => { closeSheet(); addFolder(at.uri, at.name); } }, folders().some((f) => f.uri === at.uri) ? 'Look for new books in this folder' : 'Import this folder') : null, st, out, more);
   const load = (page) => File.cloud.browse({ view, q, page, parent: at?.id }).then((r) => {
     if (run !== fRunN) return; st.textContent = r.files.length || page ? '' : q ? 'Nothing found.' : 'Nothing here.'; more.hidden = !r.next; more.onclick = () => { more.hidden = true; st.textContent = 'Loading…'; load(r.next); };
     out.append(...r.files.map((f) => h('button', { class: 'it' + (f.kind === 'no' ? ' dim' : ''), disabled: f.kind === 'no', onclick: () => { if (f.kind === 'folder') return browseSheet({ view, path: [...path, f] }); closeSheet(); openFile(f); } }, f.name, h('br'), h('small', {}, tag(f)))));
   }, (e) => { if (run === fRunN) st.textContent = File.why(e); }); load();
 }
-function fileSheet(at = null, q = '') {
-  const fs = folders().filter((f) => !File.isDrive(f.uri) || File.cloud.connected()), run = ++fRunN, st = h('p', { class: 'dim', role: 'status', style: 'margin:8px 0 4px;font-size:13.5px' }), out = h('div', {}), all = [];
-  const box = h('input', { type: 'search', placeholder: 'Filter files in your folders', value: q, 'aria-label': 'Search your folders', style: 'margin-top:10px', oninput: () => draw() });
+// import and export, behind one button: three ways in, your folders, and the way out again
+const impRow = (ic, title, sub, onclick) => h('button', { class: 'imp', onclick }, icon(ic), h('span', { class: 'grow' }, h('b', {}, title), h('small', {}, sub)), h('span', { class: 'chev', 'aria-hidden': 'true' }, '›'));
+function fileSheet(at = null, out = false) {
+  if (at) return filesSheet(at === '*' ? null : at);
+  const fs = folders(), conn = File.cloud.connected(), tab = (on, l) => h('button', { class: on === out ? 'on' : '', 'aria-pressed': String(on === out), onclick: () => { if (on !== out) fileSheet(null, on); } }, l), seg = h('div', { class: 'seg', style: 'margin-top:12px' }, tab(false, 'Import'), tab(true, 'Export'));
+  if (out) return sheet('Import and export', seg, ...Dirs.exportRows(dirCtx), conn ? impRow('drive', 'Backups of the library', 'Marks, places and shelves, kept in your Drive', () => safeSheet()) : null);
+  sheet('Import and export', seg, h('div', { class: 'imps' },
+    impRow('folder', 'A whole folder', 'Every book inside. New ones follow by themselves', pickFolder),
+    impRow('file', 'Files from this device', 'PDF, EPUB, text or ZIP, one or many', async () => { const l = await File.pick(false).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); l.length === 1 ? openFile(l[0]) : importMany(l); }),
+    impRow('drive', conn ? 'Google Drive' : 'Connect Google Drive', conn ? 'Choose a file or a folder' : 'Books and notes on every device', () => browseSheet()),
+    File.web ? null : impRow('link', 'An article or blog', 'From its link', () => linkSheet()),
+    File.web ? null : impRow('feed', 'Writers you follow', 'Blogs and newsletters', () => More.feedSheet(more))),
+  ...(fs.length ? [h('div', { class: 'open-sec' }, 'Your folders'), ...fs.map((f) => { const n = Dirs.booksIn(idFor(f.uri)).length; return Dirs.onHold(impRow('folder', f.name, `${n} ${n === 1 ? 'book' : 'books'}${f.auto ? '' : ', new ones do not come in by themselves'}`, () => fileSheet(f.uri)), () => Dirs.folderSheet(dirCtx, idFor(f.uri))); }), h('p', { class: 'dim', style: 'font-size:13px' }, 'Tap a folder to see its files. Hold it to remove it.')] : []));
+}
+function filesSheet(at) { // the files of one saved folder, or of all of them
+  const fs = folders().filter((f) => (!at || f.uri === at) && (!File.isDrive(f.uri) || File.cloud.connected())), run = ++fRunN, st = h('p', { class: 'dim', role: 'status', style: 'margin:8px 0 4px;font-size:13.5px' }), out = h('div', {}), all = [];
+  const box = h('input', { type: 'search', placeholder: 'Find a file', 'aria-label': 'Find a file in your folders', style: 'margin-top:10px', oninput: () => draw() });
   const extOf = (name) => { const m = String(name || '').match(/\.([a-z0-9]{2,5})$/i); return m ? m[1].toUpperCase() : 'FILE'; };
   const cleanName = (name) => String(name || '').replace(/\.(pdf|epub|docx?|txt|zip)$/i, '').replace(/[_]+/g, ' ').trim() || name;
   const draw = () => {
@@ -707,52 +726,48 @@ function fileSheet(at = null, q = '') {
       h('span', { class: 'open-ext' }, extOf(f.name)),
       h('span', { class: 'open-fname' }, cleanName(f.name)),
       f.size ? h('span', { class: 'open-fsize' }, mb(f.size)) : null)));
-    if (fs.length && !l.length && !st.textContent) out.append(h('p', { class: 'dim', style: 'font-size:14px;margin:8px 0' }, t ? 'No matching files.' : 'No books in this folder yet.'));
+    if (!l.length && !st.textContent) out.append(h('p', { class: 'dim', style: 'font-size:14px;margin:8px 0' }, t ? 'No matching files.' : 'No books in this folder yet.'));
   };
-  const svgIc = (d) => { const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true'); const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); s.append(p); return s; };
-  const card = (d, title, sub, onclick) => h('button', { class: 'open-card', onclick }, svgIc(d), h('b', {}, title), h('small', {}, sub));
-  const conn = File.cloud.connected();
-  sheet('Open a book',
-    h('button', { class: 'open-hero', onclick: () => browseSheet() },
-      icon('drive'),
-      h('span', {}, h('b', {}, conn ? 'Google Drive' : 'Connect Google Drive'), h('small', {}, conn ? 'Browse folders and sync across devices' : 'Sync books, highlights, and notes safely')),
-      h('span', { class: 'chev', 'aria-hidden': 'true' }, '›')),
-    h('div', { class: 'open-sec' }, 'From this device'),
-    h('div', { class: 'open-grid' },
-      card('M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6', File.web ? 'This device' : 'This device or another app', 'PDF, EPUB, Word, or ZIP', async () => { const l = await File.pick(false).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); l.length === 1 ? openFile(l[0]) : importMany(l); }),
-      card('M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z', 'A whole folder', 'Import every book inside', pickFolder)),
-    File.web ? null : h('div', { class: 'open-sec' }, 'From the web'),
-    File.web ? null : h('div', { class: 'open-grid' },
-      card('M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 1 0 7.07 7.07L13 19.07', 'An article or blog', 'Save any web link cleanly', () => linkSheet()),
-      card('M4 11a9 9 0 0 1 9 9M4 4a16 16 0 0 1 16 16M5 19a1 1 0 1 0 0.01 0', 'Writers you follow', 'Blogs and newsletters', () => More.feedSheet(more))),
-    fs.length ? h('div', { class: 'open-fhead' }, h('div', { class: 'open-sec' }, 'Saved folders'), at ? h('button', { class: 'chip', style: 'min-height:44px;padding:0 12px;font-size:13px', onclick: async () => { await setFolders(folders().filter((f) => f.uri !== at)); feed = []; look(true); fileSheet(); } }, 'Stop showing this folder') : null) : null,
-    fs.length ? h('div', { class: 'wrap' }, h('button', { class: 'chip' + (at ? '' : ' on'), onclick: () => fileSheet() }, 'All'), ...fs.map((f) => h('button', { class: 'chip' + (at === f.uri ? ' on' : ''), onclick: () => fileSheet(f.uri) }, f.name))) : null,
-    fs.length ? box : null,
-    fs.length ? st : null,
-    fs.length ? out : null);
-  if (!fs.length) return;
-  (async () => { st.textContent = 'Reading your folders…'; let bad = ''; const F = await getFsync().catch(() => null); for (const f of fs) { if (at && f.uri !== at) continue; try { all.push(...await (F ? F.listFolderRecursive(File, f.uri, { name: f.name, maxFiles: 3000 }) : File.list(f.uri))); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
+  sheet(at && fs[0] ? fs[0].name : 'Files in your folders', h('button', { class: 'it', onclick: () => fileSheet() }, '← Import and export'), at && fs[0] ? h('button', { class: 'btn', style: 'width:100%;margin-top:12px', onclick: () => { closeSheet(); addFolder(fs[0].uri, fs[0].name); } }, 'Look for new books') : null, box, st, out);
+  if (!fs.length) { st.textContent = 'Connect Google Drive to see the files in this folder.'; return; }
+  (async () => { st.textContent = 'Reading your folders…'; let bad = ''; for (const f of fs) { try { all.push(...await listDir(f)); } catch (e) { bad = `${f.name}: ${File.why(e)}`; } if (run !== fRunN) return; } st.textContent = bad; draw(); })();
 }
 /* a whole folder or a zip: every book in it, folders inside folders too */
-const addFolder = async (uri, name) => { await setFolders([...folders().filter((f) => f.uri !== uri), { uri, name, auto: true }]); toast('Looking through the folder…'); try { const F = await getFsync().catch(() => null); askMany(await (F ? F.listFolderRecursive(File, uri, { name, maxFiles: 3000 }) : File.list(uri)), name); } catch (e) { sheet('Could not read this folder', h('p', {}, File.why(e))); } };
-window.__folder = addFolder;
-async function pickFolder() { const l = await File.pick(true).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); File.web ? askMany(l, 'This folder') : addFolder(l[0].uri, l[0].name); }
+// every readable file of a saved folder, each with its place in it; what was removed from the library by subfolder is left out
+async function listDir(f, maxFiles = 3000) { const F = await getFsync().catch(() => null), d = { k: idFor(f.uri), name: f.name, uri: f.uri }, l = await (F ? F.listFolderRecursive(File, f.uri, { name: f.name, maxFiles }) : File.list(f.uri)); return l.map((x) => ({ ...x, dir: Dirs.place(x, d) })).filter((x) => x.dir); }
+const claimDir = async (l, f) => { const n = await Dirs.claim(l, { k: idFor(f.uri), name: f.name, uri: f.uri }, { idFor, moved }); if (n) { syncSoon(); if (!R.id) library(true); } return n; };
+const addFolder = async (uri, name, all) => { // all: chosen anew by hand, so a subfolder that was taken out comes back too; "Look for new books" leaves it out
+  if (all || !folders().some((f) => f.uri === uri)) await Dirs.add(idFor(uri)); await setFolders([...folders().filter((f) => f.uri !== uri), { uri, name, auto: true }]); toast('Looking through the folder…');
+  try { const f = { uri, name }, l = await listDir(f); await claimDir(l, f); library(true); if (!Dirs.removed(idFor(uri))) askMany(l, name); } catch (e) { sheet('Could not read this folder', h('p', {}, File.why(e))); }
+};
+window.__folder = (uri, name) => addFolder(uri, name, true);
+async function pickFolder() {
+  const l = await File.pick(true).catch((e) => { toast(File.why(e)); return []; }); if (!l.length) return; closeSheet(); if (!File.web) return addFolder(l[0].uri, l[0].name, true);
+  const name = l[0].root || 'Folder', k = idFor('web:' + name); await Dirs.add(k); askMany(l.map((f) => ({ ...f, dir: Dirs.place(f, { k, name }) })), name);
+}
+const dirCtx = { h, sheet, closeSheet, toast, File, folders, keyOf: (u) => idFor(u), addFolder, atRisk, syncSoon: () => syncSoon(), leaveQueue: async (id) => { if (queue().includes(id)) await setQueue(queue().filter((x) => x !== id)); }, notesText: (id) => notesText(id), row: impRow, bake: (id) => bake(id), toNative, ask: ask2,
+  movedTo: (id) => moved()[id], busy: () => importing || pendingLists.length > 0, reading: () => !!R.id, kind: () => sheetKind, setKind: (k) => { sheetKind = k; }, sheetOpen: () => !$('#sheet').hidden, awake: (on) => { if (on || (!importing && !scanning && !R.speak && !podInst?.isActive())) Native.awake(on); }, setClose: (f) => { onClose = f; }, done: () => { feed = []; library(true); look(true); },
+  dropFolder: (k) => setFolders((S.marks.get('cfg-folders')?.folders || []).filter((f) => idFor(f.uri) !== k)) };
 function askMany(l, name) {
-  const mv = moved();
+  const mv = moved(), size = (x) => x.reduce((n, f) => n + (f.size || 0), 0);
   l = l.filter((f) => { const id = idFor(f.uri || ''); return !S.books.has(id) && !S.books.has(mv[id]); });
   if (!l.length) return sheet(name, h('p', {}, 'There are no new books in this folder. Nightstand looks for PDF, EPUB, text and zip files.'));
-  sheet(name, h('p', {}, `${l.length} new ${l.length === 1 ? 'file' : 'files'}, ${mb(l.reduce((n, f) => n + (f.size || 0), 0))}. Nightstand keeps a copy of each, so they open without internet.`), h('button', { class: 'btn', style: 'width:100%', onclick: () => importMany(l) }, l.length === 1 ? 'Import it' : 'Import all'));
+  if (l.length <= 100 && size(l) < 5e8) return importMany(l); // chosen by hand, so it starts at once; only a very big folder asks first
+  sheet(name, h('p', {}, `${l.length} new ${l.length === 1 ? 'file' : 'files'}, ${mb(size(l))}. Nightstand keeps a copy of each, so they open without internet.`), h('button', { class: 'btn', style: 'width:100%', onclick: () => importMany(l) }, 'Import all'));
 }
-let importing = false, pendingLinks = [];
+let importing = false, impNow = '', impShow = null, pendingLinks = [], pendingLists = [];
 async function importMany(list, opts = {}) {
+  if (importing) { if (!opts.quiet) { pendingLists.push(list); toast('These follow when the running import is finished'); } return { bad: [], same: [] }; }
   const quiet = !!opts.quiet;
-  const q = list.map((f) => ({ f, d: 0 })), bad = [], badList = [], sameUris = [], addedIds = []; let i = 0, got = 0, zips = 0, stop = false; const p = h('p', { role: 'status' }), bar = h('i');
+  const q = list.map((f) => ({ f, d: 0 })), bad = [], badList = [], sameUris = [], addedIds = []; let i = 0, got = 0, zips = 0, left = 0, stop = false, hidden = false; const p = h('p', { role: 'status' }), bar = h('i');
   importing = true; Native.awake(true);
-  if (!R.id && !quiet) { sheet('Importing', p, h('div', { class: 'bar' }, bar), h('button', { class: 'btn q', style: 'width:100%;margin-top:14px', onclick: () => closeSheet() }, 'Stop')); onClose = () => { stop = true; }; }
+  const show = () => { hidden = false; $('#toast').hidden = true; sheet('Importing', p, h('div', { class: 'bar' }, bar), h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: () => closeSheet() }, 'Carry on in the background'), h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: () => { stop = true; onClose = null; closeSheet(); } }, 'Stop')); sheetKind = 'import'; onClose = () => { hidden = true; syncBar(); }; };
+  if (!quiet) { impShow = show; if (R.id) hidden = true; else show(); }
   try {
     for (; i < q.length && !stop && !S.tight; i++) {
       const { f, d } = q[i]; q[i] = null; // R2: release finished items & parent zips as we go
-      if (!quiet) { p.textContent = `${i + 1} of ${q.length}: ${f.name}`; bar.style.width = i / q.length * 100 + '%'; }
+      if (!quiet) { impNow = `Importing ${i + 1} of ${q.length}`; if (hidden && !R.id) syncBar(); p.textContent = `${i + 1} of ${q.length}: ${f.name}`; bar.style.width = i / q.length * 100 + '%'; }
+      if (Dirs.gone(f.dir)) { left++; continue; } // its folder was removed while it waited
       try {
         const r = await openFile(f, 'many');
         if (r?.more) { if (d > 2) throw { code: 'big' }; zips++; q.push(...r.more.map((x) => ({ f: x, d: d + 1 }))); }
@@ -763,16 +778,18 @@ async function importMany(list, opts = {}) {
       }
     }
   } finally {
-    importing = false; if (!R.speak && !podInst?.isActive() && !scanning) Native.awake(false); if (!quiet) onClose = null;
+    importing = false; if (!R.speak && !podInst?.isActive() && !scanning) Native.awake(false); if (!quiet) { impNow = ''; impShow = null; if (sheetKind === 'import') onClose = null; }
   }
   if (!R.id) library(true);
   pushAll();
   if (addedIds.length && !R.id) setTimeout(() => sortOnline({ gapMs: 0, max: Math.min(12, addedIds.length) }), 1500);
-  const same = i - got - bad.length - zips;
+  const same = i - got - bad.length - zips - left;
   // Check if any newly imported books have messy file names (quietly offers a single review button)
   const messyBtn = h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', hidden: true }, 'Check messy book names');
-  if (!R.id && !quiet) {
-    sheet(stop ? 'Stopped' : 'Import finished', h('p', {}, `${got} ${got === 1 ? 'book' : 'books'} added.` + (same > 0 ? ` ${same} already in your library.` : '') + (S.tight ? ' This device is full, so the rest was left out.' : '')), bad.length ? h('div', { class: 'lab' }, `${bad.length} could not be opened`) : null, ...bad.slice(0, 50).map(([n, w]) => h('div', { class: 'it' }, n, h('br'), h('small', {}, w))), messyBtn, h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: closeSheet }, 'Done'));
+  const ours = !R.id && (sheetKind === 'import' || (stop && $('#sheet').hidden)); // never over something else that was opened meanwhile
+  if (!quiet && !ours) toast(`${got} ${got === 1 ? 'book' : 'books'} added` + (bad.length ? `, ${bad.length} could not be opened` : ''));
+  else if (!quiet) {
+    sheet(stop ? 'Stopped' : 'Import finished', h('p', {}, `${got} ${got === 1 ? 'book' : 'books'} added.` + (same > 0 ? ` ${same} already in your library.` : '') + (S.tight ? ' This device is full, so the rest was left out.' : '')), got && addedIds.some((id) => S.books.get(id)?.dir) ? h('p', { class: 'dim' }, 'To remove a folder later, hold its name on the front page.') : null, bad.length ? h('div', { class: 'lab' }, `${bad.length} could not be opened`) : null, ...bad.slice(0, 50).map(([n, w]) => h('div', { class: 'it' }, n, h('br'), h('small', {}, w))), messyBtn, h('button', { class: 'btn', style: 'width:100%;margin-top:14px', onclick: closeSheet }, 'Done'));
     if (addedIds.length) (async () => {
       const N = await getNamer();
       const cand = addedIds.filter((id) => { const b = S.books.get(id); return b && !b.nameKeep && !b.web && N.isMessy(b.drive?.title, b.title); });
@@ -787,6 +804,7 @@ async function importMany(list, opts = {}) {
       };
     })();
   }
+  if (pendingLists.length && !importing) { setTimeout(() => { const l = pendingLists.shift(); if (l) importMany(l); }, 1200); }
   while (pendingLinks.length && !importing) { const u = pendingLinks.shift(); await openLink(u); }
   return { bad: badList, same: sameUris };
 }
@@ -843,7 +861,7 @@ window.__signedIn = (bad) => { if (bad) return sheet('Google Drive', h('p', {}, 
 /* syncing: the library file, notes waiting to be saved, and what changed in Drive meanwhile */
 let sT2, looked = 0;
 const syncSoon = () => { clearTimeout(sT2); sT2 = setTimeout(() => syncNow(), 6000); }; S.ontouch = syncSoon;
-async function syncNow(all, quietBg) { clearTimeout(sT2); if (!File.cloud.connected() || navigator.onLine === false) return false; let gotNews = 0; const job = Cloud.sync(() => R.id, (n) => { gotNews = n; if (n) window.__learnRefresh?.(); if (n) window.__newsSynced?.(); if (!R.id) { if (n) library(true); else syncBar(); } else if (n) S.onchange('marks'); }); if (!R.id && !quietBg) $('#sync').textContent = 'Syncing…'; const ok = await job; if (ok && (!quietBg || gotNews > 0)) look(all); return ok; }
+async function syncNow(all, quietBg) { clearTimeout(sT2); if (!File.cloud.connected() || navigator.onLine === false) return false; let gotNews = 0; const job = Cloud.sync(() => R.id, (n) => { gotNews = n; if (n) window.__learnRefresh?.(); if (n) window.__newsSynced?.(); if (!R.id) { if (n) library(true); else syncBar(); } else if (n) S.onchange('marks'); }); if (!R.id && !quietBg && !impNow) $('#sync').textContent = 'Syncing…'; const ok = await job; if (ok && (!quietBg || gotNews > 0)) look(all); return ok; }
 async function look(now) { // changed and new files in Drive, at most every ten minutes
   if (!File.cloud.connected() || (!now && Date.now() - looked < 6e5)) return; looked = Date.now(); let changed = false;
   for (const [id, b] of [...S.books].filter(([, x]) => File.isDrive(x.drive?.uri)).sort((x, y) => (y[1].opened || 0) - (x[1].opened || 0)).slice(0, 15)) {
@@ -851,17 +869,16 @@ async function look(now) { // changed and new files in Drive, at most every ten 
     try { const r = await refresh(id, b.drive.uri, have); if (r) changed = true; // no file yet: fetched now, so it opens without internet later
       if (b.missing) { delete b.missing; await S.save0('books', id, b, true); changed = true; } } catch (e) { if (e?.code === 'gone' && !b.missing) { b.missing = true; await S.save0('books', id, b, true); changed = true; } else if (e?.code === 'auth' || e?.code === 'offline') return; }
   }
-  const l = []; const F = await getFsync().catch(() => null); for (const f of folders()) if (File.isDrive(f.uri)) try { l.push(...await (F ? F.listFolderRecursive(File, f.uri, { name: f.name, maxFiles: 500 }) : File.list(f.uri))); } catch { /* next time */ } const seen = new Set(); const nextFeed = l.filter((f) => f.kind !== 'make' && !seen.has(f.uri) && seen.add(f.uri)).sort((x, y) => y.mod - x.mod);
+  const l = []; for (const f of folders()) if (File.isDrive(f.uri)) try { l.push(...await listDir(f, 500)); } catch { /* next time */ } const seen = new Set(); const nextFeed = l.filter((f) => f.kind !== 'make' && !seen.has(f.uri) && seen.add(f.uri)).sort((x, y) => y.mod - x.mod);
   if (nextFeed.length !== feed.length || nextFeed.some((f, i) => f.uri !== feed[i]?.uri)) { feed = nextFeed; changed = true; }
   if (!R.id && changed) library(true);
   autoSync().catch(() => {});
 }
 async function autoSync() {
-  const autoFolders = () => folders().filter((f) => f.auto);
-  if (!autoFolders().length) return { found: 0, imported: 0 };
+  if (!folders().length) return { found: 0, imported: 0 };
   const m = await getFsync().catch(() => null);
   if (!m) return { found: 0, imported: 0 };
-  return m.watchedAutoSync({ File, S, folders: autoFolders, idFor, moved, importMany, toast, isBusy: () => importing || !!R.id || !!scanning || !!pushJob || saving.size > 0 });
+  return m.watchedAutoSync({ File, S, folders, idFor, moved, importMany, place: (f, d) => folders().some((x) => x.uri === d.uri) ? Dirs.place(f, { k: idFor(d.uri), name: d.name, uri: d.uri }) : null, onList: claimDir, toast, isBusy: () => importing || !!R.id || !!scanning || !!pushJob || saving.size > 0 });
 }
 // brings a file in (or refreshes it): cleans out marks saved inside it and merges them with the ones held here
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms)), mem = (k, v) => { try { localStorage.setItem(k, v); } catch { /* fine */ } };
@@ -998,17 +1015,17 @@ async function sortOld() { // R6: re-sort once per rule version for auto-sorted 
 async function openFile(f, quiet) {
   if (f.kind === 'make') return makeSheet(f);
   if (f.load || (/\.zip$/i.test(f.name) && !File.isDrive(f.uri))) try {
-    const z = f.load ? await f.load() : (await File.read(f.uri)).blob, more = /\.zip$/i.test(f.name) ? await booksIn(z) : null; if (more && !more.length) throw { code: 'empty' }; if (more) return quiet ? { more } : importMany(more); f = f.load || File.isLocal(f.uri) ? { ...await File.hold(z, f.name), folder: f.folder } : f;
+    const z = f.load ? await f.load() : (await File.read(f.uri)).blob, more = /\.zip$/i.test(f.name) ? await booksIn(z) : null; if (more && !more.length) throw { code: 'empty' }; if (more) { for (const x of more) if (f.dir) x.dir = f.dir; return quiet ? { more } : importMany(more); } f = f.load || File.isLocal(f.uri) ? { ...await File.hold(z, f.name), folder: f.folder, dir: f.dir } : f;
   } catch (e) { if (quiet === 'many') throw e; return sheet('Could not open this file', h('p', {}, File.why(e)), h('button', { class: 'btn', onclick: () => fileSheet() }, 'Choose another')); }
-  const id = idFor(f.uri); if (R.id && quiet !== 'many') closeBook(); const mv = moved()[id]; if (!S.books.has(id) && S.books.has(mv)) return quiet ? null : openBook(mv); if (S.books.has(id)) { const b = S.books.get(id), m = await File.info(f.uri).catch(() => ({})); if (m.write && b.drive.off === 'readonly') { delete b.drive.off; if (S.marksOf(id).length) b.chg = Date.now(); await S.save0('books', id, b, true); } return quiet ? null : openBook(id); }
+  if (Dirs.gone(f.dir)) { if (quiet === 'many') return null; f.dir = undefined; } const id = idFor(f.uri); if (R.id && quiet !== 'many') closeBook(); const mv = moved()[id]; if (!S.books.has(id) && S.books.has(mv)) return quiet ? null : openBook(mv); if (S.books.has(id)) { const b = S.books.get(id), m = await File.info(f.uri).catch(() => ({})); if (m.write && b.drive.off === 'readonly') { delete b.drive.off; if (S.marksOf(id).length) b.chg = Date.now(); await S.save0('books', id, b, true); } return quiet ? null : openBook(id); }
   if (quiet !== 'many') toast('Opening ' + f.name);
   try {
     const m = await File.info(f.uri), r = await refresh(id, f.uri), twin = r.sha && [...S.books].find(([k, o]) => k !== id && o.drive?.sha === r.sha);
-    if (twin && !(m.write && twin[1].drive.off)) { await S.dropFile(id); for (const x of S.marksOf(id)) await S.purge('marks', x.id); return quiet ? null : openBook(twin[0]); } // the same file, already here
+    if (twin && !(m.write && twin[1].drive.off)) { await S.dropFile(id); for (const x of S.marksOf(id)) await S.purge('marks', x.id); if (f.dir && !twin[1].dir) { Object.assign(twin[1], { dir: f.dir, dirAt: Dirs.stamp(twin[1]) }); await S.save0('books', twin[0], twin[1], true); } return quiet ? null : openBook(twin[0]); } // the same file, already here
     const pdf = await openPdf(r.blob, quiet === 'many'); if (pdf.plain && /\.(pdf|epub)$/i.test(f.name)) throw { code: 'notbook' }; /* a web page saved under a book's name */ await makeCover(id, pdf).catch(() => {}); const was = await Cloud.recall(id, r.sha).catch(() => null), old = was?.book || {}, isSlide = await slides(pdf);
     const sorted = old.shelf && old.kind ? { kind: old.kind, shelf: old.shelf, field: old.field, topic: old.topic } : await sortBook(pdf, `${pdf.title || ''} ${f.name}`, f.folder, f.web, { slides: isSlide, knownKind: old.kindBy === 'me' ? old.kind : undefined, knownShelf: old.shelf || undefined, knownField: old.field || undefined });
     const title = old.title || pdf.title || f.name.replace(/\.(pdf|epub|txt|md)$/i, '');
-    await S.save0('books', id, { title, pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, doneAt: old.doneAt, kind: old.kind || sorted.kind, shelf: old.shelf || sorted.shelf || undefined, field: old.field || sorted.field || undefined, topic: old.topic || sorted.topic || undefined, shelfBy: old.shelfBy, kindBy: old.kindBy, auto: SORT_VER, nameKeep: old.nameKeep, metaAt: old.metaAt || Date.now(), opened: old.opened, mode: isSlide ? 'page' : 'book', ...(f.web ? { web: f.web, site: f.site } : {}), drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), w: r.marks?.w || 1, ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: File.isLocal(f.uri) ? 'app' : 'readonly' }) } });
+    await S.save0('books', id, { title, pages: pdf.numPages, size: r.blob.size, added: Date.now(), pct: old.pct ?? r.marks?.pct ?? 0, pos: old.pos || r.marks?.pos || { p: 1, o: 0 }, posAt: old.posAt, done: old.done, doneAt: old.doneAt, kind: old.kind || sorted.kind, shelf: old.shelf || sorted.shelf || undefined, field: old.field || sorted.field || undefined, topic: old.topic || sorted.topic || undefined, shelfBy: old.shelfBy, kindBy: old.kindBy, auto: SORT_VER, nameKeep: old.nameKeep, metaAt: old.metaAt || Date.now(), opened: old.opened, ...(f.dir ? { dir: f.dir, dirAt: Dirs.stamp(old) } : old.dir && !Dirs.gone(old.dir) ? { dir: old.dir, dirAt: old.dirAt } : old.dirAt ? { dirAt: old.dir ? Dirs.stamp(old) : old.dirAt } : {}), mode: isSlide ? 'page' : 'book', ...(f.web ? { web: f.web, site: f.site } : {}), drive: { uri: f.uri, title: f.name, place: m.place, sha: r.sha, mod: m.mod, saved: Date.now(), w: r.marks?.w || 1, ...(pdf.plain ? { off: 'text' } : m.write ? {} : { off: File.isLocal(f.uri) ? 'app' : 'readonly' }) } });
     let back = 0; for (const [k, x] of was?.marks || []) { const o = S.marks.get(k); if (!o || (o.updated || 0) < (x.updated || 0)) { await S.save0('marks', k, x, true); back++; } } if (back) { const b = S.books.get(id); b.chg = Date.now() + 1; await S.save0('books', id, b, true); }
     pdf.destroy(); if (twin) await adopt(twin[0], id); if (onPhone(S.books.get(id) || {}) && phoneSync() && File.cloud.connected() && navigator.onLine !== false && quiet !== 'many') copyToDrive(id, true); /* into Drive right away, while it is being read */
     if (Object.keys(Cloud.wish()).length) getDisc().then((D) => D.matchWishOnImport(S.books.get(id), Cloud)).then((hit) => { if (hit) { if (!R.id) library(true); syncSoon(); } }).catch(() => {});
@@ -1059,8 +1076,8 @@ async function copyToDrive(id, quiet) {
     if (!S.books.has(id) || (quiet && (R.id === id || saving.has(id)))) { if (S.books.has(id) && !b.drive.sent) { b.drive.sent = 1; await S.save0('books', id, b, true); toast('Added to your Google Drive'); } return null; } // opened or removed meanwhile: later, with the same copy
     swap.add(id);
     await S.putFile(to, f); const c = await S.getFile('cover:' + id); if (c) await S.putFile('cover:' + to, c);
-    if (!S.books.has(to)) await S.save0('books', to, { title: b.title, pages: b.pages, size: b.size, added: Date.now(), web: b.web, site: b.site, kind: b.kind, shelf: b.shelf, field: b.field, topic: b.topic, shelfBy: b.shelfBy, kindBy: b.kindBy, auto: b.auto, nameKeep: b.nameKeep, drive: { uri: n.uri, title: n.name, place: 'Google Drive', sha: n.sha, mod: n.mod, saved: Date.now(), ...(['readonly', 'app'].includes(b.drive.off) || !b.drive.off ? {} : { off: b.drive.off }) } });
-    mem('ns-moved', JSON.stringify({ ...moved(), [id]: to })); await adopt(id, to); swap.delete(id); if (!R.id) library(true);
+    const fresh = !S.books.has(to); if (fresh) await S.save0('books', to, { title: b.title, pages: b.pages, size: b.size, added: Date.now(), web: b.web, site: b.site, kind: b.kind, shelf: b.shelf, field: b.field, topic: b.topic, shelfBy: b.shelfBy, kindBy: b.kindBy, auto: b.auto, nameKeep: b.nameKeep, ...(b.dirAt ? { dir: b.dir, dirAt: b.dirAt } : {}), drive: { uri: n.uri, title: n.name, place: 'Google Drive', sha: n.sha, mod: n.mod, saved: Date.now(), ...(['readonly', 'app'].includes(b.drive.off) || !b.drive.off ? {} : { off: b.drive.off }) } });
+    if (!S.books.has(id)) { if (fresh) await S.removeBook(to); return null; } /* removed in this very moment; a book that was in Drive before stays */ mem('ns-moved', JSON.stringify({ ...moved(), [id]: to })); await adopt(id, to); swap.delete(id); if (!R.id) library(true);
     if (quiet) { if (unsaved(S.books.get(to))) await saveDrive(to); return null; }
     toast('Saved in the Nightstand folder in your Drive'); openBook(to); return null;
   } catch (e) { if (!quiet) sheet('Could not copy it', h('p', {}, File.why(e))); return e?.code || 'offline'; } finally { moving.delete(id); swap.delete(id); }
@@ -1069,9 +1086,10 @@ async function copyToDrive(id, quiet) {
 async function adopt(from, to) {
   const o = S.books.get(from), n = S.books.get(to); if (!o || !n) return;
   for (const { id: k, ...m } of S.marksOf(from)) await S.save0('marks', k.includes(from) ? k.replace(from, to) : `${k}~${to.slice(-5)}`, { ...m, book: to });
-  Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, done: o.done, doneAt: o.doneAt, posAt: Date.now(), kind: o.kind, shelf: o.shelf, field: o.field, topic: o.topic, shelfBy: o.shelfBy, kindBy: o.kindBy, nameKeep: o.nameKeep, metaAt: Date.now(), opened: o.opened, mode: o.mode }); Cloud.moveRead(from, to); Pages.move(from, to); Cloud.moveRating(from, to);
+  Object.assign(n, { title: o.title, pos: o.pos, pct: o.pct, done: o.done, doneAt: o.doneAt, posAt: Date.now(), kind: o.kind, shelf: o.shelf, field: o.field, topic: o.topic, shelfBy: o.shelfBy, kindBy: o.kindBy, nameKeep: o.nameKeep, metaAt: Date.now(), opened: o.opened, mode: o.mode }); if ((o.dirAt || 0) > (n.dirAt || 0)) { if (o.dir && !Dirs.gone(o.dir)) n.dir = o.dir; else delete n.dir; n.dirAt = o.dirAt; } Cloud.moveRead(from, to); Pages.move(from, to); Cloud.moveRating(from, to);
   const ql = S.marks.get('cfg-queue')?.list; if (ql?.includes(from)) await setQueue(ql.map((x) => x === from ? to : x));
   await Col.moveBook(from, to);
+  if (!S.books.has(from) || !S.books.has(to)) { if (!S.books.has(to)) for (const m of S.marksOf(to)) await S.purge('marks', m.id); return; } // removed while it was moving: it stays removed
   if (S.marksOf(to).length) n.chg = Date.now() + 1; await S.save0('books', to, n);
   for (const k of ['ocr:', 'baks:']) { const v = await S.getFile(k + from); if (v && !await S.getFile(k + to)) await S.putFile(k + to, k === 'baks:' ? v.map((x) => ({ ...x, list: x.list.map((m) => ({ ...m, id: m.id.replace(from, to) })) })) : v); }
   await S.removeBook(from);
@@ -1082,12 +1100,21 @@ function readOnlySheet(id) {
     File.web || File.isDrive(b.drive.uri) ? null : h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: async () => { const l = await File.pick(false).catch(() => []); if (l.length) { closeSheet(); openFile(l[0]); } } }, 'Choose it from its folder'), h('button', { class: 'btn q', style: 'width:100%;margin-top:10px', onclick: closeSheet }, 'Keep reading'));
 }
 window.__view = (f) => { f.gone ? toast('That file could not be read. Share it again, or open it from inside Nightstand.') : openFile(f); };
+const kept = (id, b, all, at) => ({ v: 1, w: 2, at, pos: b.pos, pct: b.pct, list: all.map(({ book, ...m }) => ({ ...m, id: m.id.replace(id, '@') })) });
+async function inked(id, base, pdf, all, keep) { // the file with everything you marked inside it
+  if (pdf.plain) throw { code: 'text' }; if (pdf.epub) return withNotes(base, keep); const x = extractor(pdf); await loadScans(id, x); return (await getAnn()).annotated(base, pdf, x, all.filter((m) => m.t === 'hl' || m.t === 'note' || (m.t === 'ink' && m.s?.length)), keep);
+}
+async function bake(id) { // for the export: { blob, bare }, bare when the notes could not go into the file
+  const b = S.books.get(id); let base = await S.getFile(id); if (!base && b.drive?.uri && !File.isLocal(b.drive.uri)) { await refresh(id, b.drive.uri); base = await S.getFile(id); } if (!base) throw { code: 'read' };
+  const all = S.marksOf(id); if (!all.length) return { blob: base }; let pdf = null;
+  try { pdf = await openPdf(base, true); return { blob: await inked(id, base, pdf, all, kept(id, b, all, Date.now())) }; } catch (e) { console.warn(e); return { blob: base, bare: all.some((m) => m.t !== 'bm') }; } finally { pdf?.destroy?.(); }
+}
 async function saveDrive(id, loud, again) {
   const b = S.books.get(id); if (!b?.drive || (saving.has(id) && !again)) return; if (b.drive.off === 'text') return; if (b.drive.off === 'readonly') { if (loud) readOnlySheet(id); return; } saving.add(id); if (!R.id) library(true); const at = Date.now(); let pdf = null;
   try {
     const all = S.marksOf(id), base = await S.file(id); pdf = await openPdf(base);
-    const keep = { v: 1, w: 2, at, pos: b.pos, pct: b.pct, list: all.map(({ book, ...m }) => ({ ...m, id: m.id.replace(id, '@') })) };
-    await S.backup(id, snap(id)); let out; if (pdf.plain) throw { code: 'text' }; if (pdf.epub) out = await withNotes(base, keep); else { const x = extractor(pdf); await loadScans(id, x); out = await (await getAnn()).annotated(base, pdf, x, all.filter((m) => m.t === 'hl' || m.t === 'note' || (m.t === 'ink' && m.s?.length)), keep); }
+    const keep = kept(id, b, all, at);
+    await S.backup(id, snap(id)); const out = await inked(id, base, pdf, all, keep);
     const r = await File.write(b.drive.uri, out, b.drive.sha), n = S.books.get(id); if (n) { const { off, ...d } = n.drive; n.drive = { ...d, sha: r.sha, mod: r.mod, saved: at, w: 2 }; await S.save0('books', id, n, true); }
     if (!document.hidden && loud !== null) toast(File.isDrive(b.drive.uri) ? 'Saved in Google Drive' : (b.drive.place === 'this phone' || b.drive.place === 'this device') ? 'Saved in the file' : `Handed to the ${b.drive.place} app, which uploads it`);
   } catch (e) {
@@ -1216,11 +1243,12 @@ function closeBook(next = false) { // next: another book follows at once
   hideDef(); R.id = R.pdf = R.x = R.sec = null; Pages.shown(); splMod?.closeSplit(); plainSync(); $('#rd').hidden = true; $('#lib').hidden = false; tint(); wait(''); flow.replaceChildren(); library(true);
   const toEl = document.querySelector(`#grid .bk[data-bid="${CSS.escape(was)}"] .cv`) || $('#now .cv');
   if (toEl) closeBookAnim({ toEl, paperBg: PAPERS[P.paper][1], stillScreen });
-  if (location.hash === '#reading' && next !== true) history.back();
+  if (location.hash === '#reading' && next !== true && Date.now() - goingBack >= 2000) { goingBack = Date.now(); /* one step back at a time */ history.back(); }
   if (S.books.get(was) && unsaved(S.books.get(was)) && !S.books.get(was).drive.off) saveDrive(was); else if (S.books.get(was)?.drive?.off && S.marksOf(was).length) S.backup(was, snap(was)); syncSoon(); if (phoneSync()) setTimeout(pushAll, 1500);
   if (newer.delete(was)) setTimeout(() => { const b = S.books.get(was); if (b && R.id !== was && !saving.has(was)) refresh(was, b.drive.uri, true).catch(() => { /* next time */ }); }, 400);
 }
-addEventListener('hashchange', () => { if (location.hash !== '#reading' && R.id) closeBook(); });
+let goingBack = 0; // the step back that closing a book makes arrives a moment later: it must not close the book that was opened meanwhile
+addEventListener('hashchange', () => { if (location.hash === '#reading') return; const own = Date.now() - goingBack < 2000; goingBack = 0; if (!R.id) return; if (own) location.hash = 'reading'; else closeBook(); });
 async function outline(id) {
   if (R.x.epub) { R.toc = R.x.toc; return status(); }
   const o = await R.pdf.getOutline().catch(() => null); if (!o) return; const out = [], pdf = R.pdf;
@@ -2302,7 +2330,7 @@ S.boot().then(() => {
 let touched = Date.now(); /* the volume buttons, while the page is locked */  for (const t of ['pointerdown', 'keydown', 'wheel']) addEventListener(t, () => { touched = Date.now(); }, true);
 setInterval(() => { const onNews = !R.id && window.__newsActive?.(); if ((R.id || window.__learnActive?.() || onNews) && !document.hidden && (R.speak || podInst?.isActive() || Date.now() - touched < 18e4)) { const b = S.books.get(R.id), id = R.id || (onNews ? 'news' : 'course'); Cloud.noteRead(id, (e) => { e.m++; labelRead(id, e, b, onNews); }); } }, 6e4);
 setInterval(() => { if (!document.hidden) { syncNow(); checkNews(); } }, 6e4); // about once a minute while visible
-window.__ns = { More, more, Col, brighten, R, S, File, Cloud, openFile, syncNow, look, autoSync, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, openNews, openAsk, openXray, openRecall, openTableAi, openRecap, openBookMap, openConcepts, toggleSplit, togglePodcast, ensurePod, stopListen, setMode, getLens, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf, plainTap, plains, colCtx };
+window.__ns = { Dirs, dirCtx, folders, addFolder, fileSheet, bake, importMany, idFor, More, more, Col, brighten, R, S, File, Cloud, openFile, syncNow, look, autoSync, saveDrive, scanPages, sentences, pushAll, copyToDrive, openBook, openLink, openNews, openAsk, openXray, openRecall, openTableAi, openRecap, openBookMap, openConcepts, toggleSplit, togglePodcast, ensurePod, stopListen, setMode, getLens, statsSheet, renameBook, findRightName, suggestName, citeText, setColMap, setQueue, turn, sortOld, sortOnline, openDiscoverSheet, discCtx, driveSheet, bookSheet, getCov, covCtx, understandSheet, isBook, kindOf, categoryOf, plainTap, plains, colCtx };
 // what a book, the course or the news is called and where it belongs, kept with its pages
 function labelRead(id, e, b, onNews) { if (!R.id) { e.k = onNews ? 'n' : 'c'; e.t = onNews ? 'Finance news' : 'Course'; e.shelf = onNews ? 'Finance news' : 'Course'; } if (b) { e.k = b.web ? 'a' : 'b'; e.kind = kindOf(b); const sh = categoryOf(b); if (sh) e.shelf = sh; if (b.title) e.t = b.title; } }
 Pages.setup({ listening: () => !!(R.speak || podInst?.isActive()), read: (id) => Cloud.noteRead(id, (e) => labelRead(id, e, S.books.get(id), id === 'news')),

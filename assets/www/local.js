@@ -12,7 +12,7 @@ export async function hold(blob, name) {
 export const pick = (folder) => new Promise((ok) => {
   const i = document.createElement('input'); i.type = 'file'; i.multiple = true; if (folder) i.webkitdirectory = true; else i.accept = '.pdf,.epub,.txt,.md,.zip,application/pdf,application/epub+zip,text/plain,application/zip'; i.style.display = 'none'; document.body.append(i);
   i.oncancel = () => { i.remove(); ok([]); };
-  i.onchange = () => { const can = (f) => /\.(pdf|epub|txt|md|zip)$/i.test(f.name), l = [...i.files].filter((f) => (!folder || can(f)) && !/(^|\/)\./.test(f.webkitRelativePath || '')); i.remove(); ok(l.map((f) => ({ name: f.name, folder: (f.webkitRelativePath || '').split('/').at(-2) || '', size: f.size, load: async () => { if (!can(f)) throw { code: 'notbook' }; return f; } }))); };
+  i.onchange = () => { const can = (f) => /\.(pdf|epub|txt|md|zip)$/i.test(f.name), l = [...i.files].filter((f) => (!folder || can(f)) && !/(^|\/)\./.test(f.webkitRelativePath || '')); i.remove(); ok(l.map((f) => ({ name: f.name, folder: (f.webkitRelativePath || '').split('/').at(-2) || '', root: (f.webkitRelativePath || '').split('/')[0] || '', size: f.size, load: async () => { if (!can(f)) throw { code: 'notbook' }; return f; } }))); };
   i.click();
 });
 export const info = async (uri) => { const { name, size } = parts(uri); return { uri, name, size, mod: 1, write: false, place: 'this device' }; };

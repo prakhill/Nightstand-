@@ -2,7 +2,6 @@
 // Kept as list 'col' in more.js: { name, books: [ids], goal, at }, so it travels to the other devices with the word list and the rest.
 import { S } from './store.js';
 import * as More from './more.js';
-import { categoryOf, kindOf } from './kinds.js';
 
 if (!More.LISTS.includes('col')) More.LISTS.push('col'); // cloud.js carries only the lists named there
 
@@ -34,11 +33,6 @@ export async function moveBook(from, to) { // a book gets a new id when it moves
 
 /* ---------- how far a shelf is read ---------- */
 export function progressOf(entries) { let total = 0, done = 0; for (const [, b] of entries) { total++; if (b.done) done++; } return { total, done, pct: total ? Math.round(done / total * 100) : 0 }; }
-// The same names as the headings in the library. kind: the kind the library is narrowed to ('' for all)
-export function shelfProgress(shelfName, booksMap = S.books, kind = '') {
-  const want = shelfName === 'General reading' ? '' : shelfName || '', at = (b) => { const k = kindOf(b); return kind ? categoryOf(b) : k === 'paper' ? 'Research papers' : k === 'document' ? 'Documents' : categoryOf(b); };
-  return progressOf([...booksMap].filter(([, b]) => (!kind || kindOf(b) === kind) && at(b) === want));
-}
 export function collectionProgress(colId, booksMap = S.books) { // with a goal: books finished against the goal
   const p = progressOf(booksInCollection(colId, booksMap)), goal = goalOf(get(colId)?.goal), of = goal || p.total; return { ...p, goal, of, pct: of ? Math.min(100, Math.round(p.done / of * 100)) : 0 };
 }

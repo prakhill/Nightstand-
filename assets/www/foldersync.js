@@ -68,22 +68,24 @@ export function watchedAutoSync(o) {
   return running ||= run(o).catch((e) => { console.warn('folder sync', e); return { found: 0, imported: 0 }; }).finally(() => { running = null; });
 }
 
-async function run({ File, S, folders, idFor, moved, importMany, isBusy = () => false, toast = () => {}, maxImport = 50 }) {
+async function run({ File, S, folders, idFor, moved, importMany, place = null, onList = null, isBusy = () => false, toast = () => {}, maxImport = 50 }) {
   const none = { found: 0, imported: 0 };
   // before the library is loaded (or when it cannot be) everything would look new, even removed books
-  if (!isAutoSyncEnabled() || S.booted === false || S.lost) return none;
+  if (S.booted === false || S.lost) return none;
   const offline = () => globalThis.navigator?.onLine === false;
   const all = [], seen = new Set();
   for (const d of (typeof folders === 'function' ? folders() : folders) || []) {
     if (isDrive(File, d.uri) && (offline() || !File.cloud?.connected?.())) continue;
-    try { for (const f of await listFolderRecursive(File, d.uri, { maxFiles: 3000, name: d.name })) if (!seen.has(f.uri)) { seen.add(f.uri); all.push(f); } } catch { /* this folder next time */ }
+    try { const l = await listFolderRecursive(File, d.uri, { maxFiles: 3000, name: d.name }); await onList?.(l, d); if (d.auto) for (const f of l) if (!seen.has(f.uri)) { seen.add(f.uri); all.push({ ...f, from: d }); } } catch { /* this folder next time */ }
   }
+  if (!isAutoSyncEnabled()) return none;
 
   const skip = skips(), had = skip.size, mv = (typeof moved === 'function' ? moved() : moved) || {};
   const ids = (uri) => { const l = [idFor(uri)]; while (mv[l.at(-1)] && !l.includes(mv[l.at(-1)])) l.push(mv[l.at(-1)]); return l; }; // a book copied into Drive carries on under a new id
   const here = (f) => ids(f.uri).some((id) => S.books.has(id));
   const saveSkips = () => { if (skip.size !== had) put(SKIP, JSON.stringify([...skip])); };
   const fresh = all.filter((f) => {
+    if (place && !(f.dir = place(f, f.from))) return false; // the folder was removed, perhaps while it was being read
     if (here(f)) return false;
     if (ids(f.uri).some((id) => S.gone.has('books/' + id))) { skip.add(idFor(f.uri)); return false; }
     // a zip has no entry of its own, so nobody can tell whether its books were removed: only imported by hand

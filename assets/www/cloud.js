@@ -1,6 +1,6 @@
 // The library itself (books from Drive, your place, bookmarks, notes, shelves, reading days, devices) in one private file in your own Google Drive.
 // Every device merges that file with what it holds: for each thing the newest change wins, and a deletion counts as a change.
-import { joinList, joinNews, LISTS } from './more.js';
+import { joinItems, joinList, joinNews, LISTS } from './more.js';
 import { S } from './store.js';
 import { cloud as G, isDrive } from './device.js';
 const ls = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, put = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* not kept */ } };
@@ -11,7 +11,7 @@ export const stamp = (b) => Math.max(b.added || 0, b.posAt || 0, b.metaAt || 0);
 const finAt = (b) => b?.doneAt || (b?.done ? b.posAt || 1 : 0); // finished or Read again: the last press counts, whatever page was opened since
 const PLACE = ['pos', 'pct', 'done', 'doneAt', 'opened', 'posAt'], META = ['title', 'shelf', 'topic', 'field', 'kind', 'shelfBy', 'kindBy', 'metaAt', 'nameKeep'], pickKeys = (o, ks) => Object.fromEntries(ks.filter((k) => o[k] !== undefined).map((k) => [k, o[k]]));
 const SEEN_MS = 15 * 60 * 1000;
-let known = null; const cache = async () => { if (known) return known; known = await S.getFile('library') || { books: {}, marks: {}, devices: {} }; for (const k of ['lists', 'news', 'pages']) if (known.extra?.[k]) { delete known.extra[k]; known.text = null; } /* kept by an older version that did not know them: read Drive once more */ return known; };
+let known = null; const cache = async () => { if (known) return known; known = await S.getFile('library') || { books: {}, marks: {}, devices: {} }; for (const k of ['lists', 'news', 'pages', 'dirs']) if (known.extra?.[k]) { delete known.extra[k]; known.text = null; } /* kept by an older version that did not know them: read Drive once more */ return known; };
 export function deviceInfo() {
   let d = {}; try { d = JSON.parse(window.Native?.deviceInfo?.() || '{}'); } catch { d = {}; }
   return { name: d.name || 'This device', model: d.model || '', ver: d.ver || '', ram: d.ram || navigator.deviceMemory || 0 };
@@ -83,7 +83,7 @@ export const ratings = () => ls('ns-ratings', {});
 export function setRating(bookId, data) { const r = ratings(); r[bookId] = { ...data, at: Date.now() }; put('ns-ratings', r); S.ontouch(); }
 export function moveRating(from, to) { const r = ratings(); if (!r[from]) return; if (!r[to] || (r[from].at || 0) > (r[to].at || 0)) r[to] = r[from]; delete r[from]; put('ns-ratings', r); }
 
-const KNOWN_TOP = new Set(['v', 'books', 'marks', 'gone', 'days', 'read', 'hours', 'sess', 'pace', 'pages', 'devices', 'folders', 'colors', 'queue', 'learn', 'goal', 'wish', 'dismissed', 'ratings', 'lists', 'news']);
+const KNOWN_TOP = new Set(['v', 'books', 'marks', 'gone', 'days', 'read', 'hours', 'sess', 'pace', 'pages', 'devices', 'folders', 'colors', 'queue', 'learn', 'goal', 'wish', 'dismissed', 'ratings', 'lists', 'news', 'dirs']);
 const cleanLearn = (x) => {
   if (!x || typeof x !== 'object') return null;
   const done = x.done && typeof x.done === 'object' ? { ...x.done } : {}, ts = x.ts && typeof x.ts === 'object' ? { ...x.ts } : {}, pos = x.pos && typeof x.pos === 'object' ? { ...x.pos } : {};
@@ -105,6 +105,8 @@ const mergeLearn = (a, b) => {
   let updated = 0; for (const v of Object.values(ts)) if (v > updated) updated = v; for (const v of Object.values(pos)) if (v?.[1] > updated) updated = v[1];
   return { ...(at ? { at } : {}), done, ts, pos, updated };
 };
+// the note that a folder (or this subfolder) was removed, if it was: a book never carries such a folder
+const dirGone = (d, f) => { const g = d?.k && Object.hasOwn(f || {}, d.k) ? f[d.k] : null; return g && (g.rm || (d.s && g.skip?.includes(d.s))) ? g : null; };
 function build(outNow) {
   const o = { ...(known.extra || {}), v: 1, books: {}, marks: {}, gone: Object.fromEntries(S.gone), days: days(), read: readLog(), devices: {} }, dead = (k, at) => (S.gone.get(k) || 0) >= at;
   const hrs = hours(); if (Object.keys(hrs).length) { o.hours = {}; for (const [v, a] of Object.entries(hrs)) o.hours[v] = normHours(a); }
@@ -125,6 +127,9 @@ function build(outNow) {
   const qu = S.marks.get('cfg-queue'); if (qu || known.queue) o.queue = qu ? { at: qu.updated || 0, list: qu.list || [] } : known.queue;
   const gl = S.marks.get('cfg-goal'); if (gl || known.goal) o.goal = gl && (gl.updated || 0) >= (known.goal?.at || 0) ? { at: gl.updated || 0, week: gl.week || 0, month: gl.month || 0, year: gl.year || 0 } : known.goal;
   for (const n of LISTS) { const m = joinList(n, known.lists?.[n], S.marks.get('cfg-' + n)?.items); if (Object.keys(m).length) (o.lists ||= {})[n] = m; }
+  // imported folders: what was removed (f) and where each book came from (b). A part of its own, because versions up to 1.57 hand on a part they do not know, but drop unknown words inside a book
+  const df = joinItems(known.dirs?.f, S.marks.get('cfg-dirs')?.items), db = {}; for (const id of Object.keys(o.books)) { const l = S.books.get(id), k = known.dirs?.b?.[id], x = (l?.dirAt || 0) > (k?.at || 0) ? { ...(l.dir ? { dir: l.dir } : {}), at: l.dirAt } : k, g = dirGone(x?.dir, df); if (x) db[id] = g ? { at: Math.max(x.at || 0, g.at || 0) } : x; }
+  if (Object.keys(df).length || Object.keys(db).length) o.dirs = { f: df, b: db };
   const nw = joinNews(known.news, S.marks.get('cfg-news')); if (nw.at || Object.keys(nw.tabs).length) o.news = nw;
   const ln = S.marks.get('cfg-learn'); if (ln || known.learn) { const m = mergeLearn(known.learn, ln); if (m) o.learn = m; }
   const mw = {}; for (const [id, x] of Object.entries({ ...(known.wish || {}), ...wish() })) if (x && !dead('wish/' + id, x.updated || 0)) { const a = known.wish?.[id], b = wish()[id]; mw[id] = a && b ? ((b.updated || 0) >= (a.updated || 0) ? b : a) : (b || a); }
@@ -161,6 +166,12 @@ async function merge(r, reading) {
   for (const [id, m] of Object.entries(r.marks || {})) {
     if (gone('marks/' + id, m.updated || 0)) continue; if (!S.books.has(m.book)) { if (r.books?.[m.book] && !gone('books/' + m.book, stamp(r.books[m.book]))) { if ((known.marks[id]?.updated || 0) <= (m.updated || 0)) known.marks[id] = m; } continue; }
     const l = S.marks.get(id); if (!l || (l.updated || 0) < (m.updated || 0)) { await S.save0('marks', id, m, true); news++; }
+  }
+  if (r.dirs) {
+    const c = S.marks.get('cfg-dirs')?.items || {}, m = joinItems(c, r.dirs.f); if (same(m) !== same(c)) { await S.save0('marks', 'cfg-dirs', { t: 'cfg', book: '-', items: m }, true); news++; }
+    known.dirs = { f: joinItems(known.dirs?.f, r.dirs.f), b: joinItems(known.dirs?.b, r.dirs.b) };
+    for (const [id, x] of Object.entries(r.dirs.b || {})) { const l = S.books.get(id); if (!l || !x || (x.at || 0) <= (l.dirAt || 0)) continue; if (x.dir?.k) l.dir = x.dir; else delete l.dir; l.dirAt = x.at; await S.save0('books', id, l, true); news++; }
+    for (const [id, l] of [...S.books]) { const g = dirGone(l.dir, m); if (g && S.books.get(id) === l) { delete l.dir; l.dirAt = Math.max(l.dirAt || 0, g.at || 0); await S.save0('books', id, l, true); news++; } } // a book that stayed although its folder went
   }
   if (r.days) { const d = days(); for (const [v, m] of Object.entries(r.days)) for (const [k, n] of Object.entries(m)) (d[v] ||= {})[k] = Math.max(d[v][k] || 0, n); put('ns-days', d); }
   if (r.hours) { const h = hours(); for (const [v, a] of Object.entries(r.hours)) if (Array.isArray(a)) { const cur = normHours(h[v]); for (let i = 0; i < 24; i++) cur[i] = Math.max(cur[i], Math.max(0, Number(a[i]) || 0)); h[v] = cur; } put('ns-hours', h); }
@@ -250,7 +261,7 @@ function start(reading, changed, outNow = false) {
           const now = await G.shelf.find(); if (now.map((f) => f.md5Checksum).join() !== sum) continue; // another device wrote meanwhile: take that in first
           const w = await G.shelf.write(files[0]?.id, mine); for (const f of files.slice(1)) await G.shelf.drop(f.id); put('ns-shelf', w.sha);
         } else put('ns-shelf', sum);
-        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, learn: o.learn, goal: o.goal, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, lists: o.lists, news: o.news, ...(known.extra ? { extra: known.extra } : {}), text: mine };
+        known = { books: o.books, marks: o.marks, folders: o.folders, colors: o.colors, queue: o.queue, learn: o.learn, goal: o.goal, devices: o.devices, wish: o.wish, dismissed: o.dismissed, ratings: o.ratings, lists: o.lists, news: o.news, dirs: o.dirs, ...(known.extra ? { extra: known.extra } : {}), text: mine };
         put('ns-devices', o.devices); await S.putFile('library', known); if (!again || outNow) break;
       }
       state.at = Date.now(); put('ns-synced', state.at); state.err = null; if (!outNow) setTimeout(() => backupDaily().catch(() => {}), 3000); return true;
@@ -281,10 +292,11 @@ async function bringBack(id) {
   await backup(); // the state of this moment, so that this can be undone too
   const now = Math.max(Date.now(), newest(known), newest(build(false)), newest(Object.fromEntries(S.gone)), newest([...S.marks.values()])) + 1; // later than everything there is, also after a device whose clock runs ahead
   const at = (o) => o && { ...o, at: now }, each = (o, f) => o && Object.fromEntries(Object.entries(o).map(([k, v]) => [k, f(v)])), ln = r.learn;
+  const dirs = Object.fromEntries(Object.keys(S.marks.get('cfg-dirs')?.items || {}).map((k) => [k, {}])); // a folder removed after this backup was made counts as there again
   const x = { v: 1, days: r.days, hours: r.hours, sess: r.sess, pace: r.pace, pages: r.pages, read: r.read, gone: {},
     books: each(r.books, (b) => ({ ...b, posAt: now, metaAt: now, done: !!b.done, doneAt: now })), marks: each(r.marks, (m) => ({ ...m, updated: now })),
     folders: at(r.folders), colors: at(r.colors), queue: at(r.queue), goal: at(r.goal), wish: each(r.wish, (w) => ({ ...w, updated: now })), ratings: each(r.ratings, at),
-    lists: each(r.lists, (l) => each(l, at)), learn: ln && { ...ln, ts: { ...each({ ...(ln.done || {}), ...(ln.ts || {}) }, () => now), ...(ln.at ? { '@': now } : {}) }, pos: each(ln.pos || {}, (p) => [p[0], now]) } };
+    lists: each(r.lists, (l) => each(l, at)), dirs: { f: each({ ...dirs, ...(r.dirs?.f || {}) }, at), b: each(r.dirs?.b || {}, at) }, learn: ln && { ...ln, ts: { ...each({ ...(ln.done || {}), ...(ln.ts || {}) }, () => now), ...(ln.at ? { '@': now } : {}) }, pos: each(ln.pos || {}, (p) => [p[0], now]) } };
   await merge(x); await S.putFile('library', known); // kept here at once: should Drive not answer now, the next sync takes it there
   const synced = await start(); return { synced, books: Object.keys(r.books).length, marks: Object.keys(r.marks).length };
 }
@@ -304,6 +316,6 @@ export async function removeDevice(id) {
 // a book seen on another device or before a reinstall: its place and notes come back when the same file is opened here
 export async function recall(id, sha) {
   await cache(); const k = known.books[id] ? id : Object.keys(known.books).find((x) => sha && known.books[x].sha === sha && !S.books.has(x)); if (!k) return null;
-  return { book: known.books[k], marks: Object.entries(known.marks).filter(([, m]) => m.book === k).map(([mid, m]) => [mid.replace(k, id), { ...m, book: id }]) };
+  const d = known.dirs?.b?.[k]; return { book: { ...known.books[k], ...(d ? { dir: d.dir, dirAt: d.at } : {}) }, marks: Object.entries(known.marks).filter(([, m]) => m.book === k).map(([mid, m]) => [mid.replace(k, id), { ...m, book: id }]) };
 }
 export function forget() { known = null; S.dropFile('library'); for (const k of ['ns-shelf', 'ns-synced', 'ns-devices']) try { localStorage.removeItem(k); } catch { /* fine */ } state.at = 0; state.err = null; }

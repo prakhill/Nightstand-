@@ -36,7 +36,7 @@ def tap(text, tries=5, exact=False):
             if not b: break
             was = b; time.sleep(.5); b = find(text, exact, nodes())
             if b == was: break
-        if b and text.startswith('Options for') and (b[1] + b[3]) // 2 > H * 3 // 4: # the round Open button floats over the lower part of the shelf: scroll the book up from under it
+        if b and text.startswith('Options for') and (b[1] + b[3]) // 2 > H * 3 // 4: # the round Import button floats over the lower part of the shelf: scroll the book up from under it
             sh(f'input swipe {W // 2} {H * 7 // 10} {W // 2} {H * 4 // 10} 600'); time.sleep(1.5); b = find(text, exact, nodes())
             if not b: continue
         if b and (b[1] + b[3]) // 2 > H - H // 10 and 'in.prateek.nightstand' in sh('dumpsys window | grep mCurrentFocus'): wait(bars_hidden, 20) # Android's app strip at the bottom would catch the tap and open another app
@@ -93,7 +93,7 @@ if 'Notes from every book' not in texts('Notes from every book', 90): # not in f
 shot('library')
 check('full screen on start (status and nav bars hidden)', wait(bars_hidden))
 
-found = steps('one.pdf', ('Open', True), ('This device or another app', False)); shot('picker')
+found = steps('one.pdf', ('Import', True), ('Files from this device', False)); shot('picker')
 check('pdf listed in Downloads', found and tap('one.pdf', 5, exact=True)); t = texts('Working capital', 60); shot('book'); check('book text shown', 'Working capital' in t)
 check('full screen after file picker', wait(bars_hidden))
 
@@ -129,7 +129,7 @@ sh('cmd connectivity airplane-mode enable'); ok = steps('of 14', ('Continue read
 # an article shared from the browser, a whole folder with a folder and a zip in it, rename a real file in the chosen folder, and the reading page
 wait(lambda: re.search(r'Active default network: \d', sh('dumpsys connectivity')), 40); library(); sh(f"am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT 'Working capital https://en.wikipedia.org/wiki/Working_capital' -n {A}"); t = texts('current assets', 90); shot('article'); check('a shared article opens in the reader', 'current assets' in t)
 raw = open('test/one.pdf', 'rb').read(); os.makedirs('up/Books/Finance', exist_ok=True); open('up/Books/Finance/Two.pdf', 'wb').write(raw + b'\n%2\n'); z = zipfile.ZipFile('up/Books/More.zip', 'w', zipfile.ZIP_DEFLATED); z.writestr('Three.pdf', raw + b'\n%3\n'); z.writestr('in/Lamp.epub', open('test/book.epub', 'rb').read()); z.close(); adb('push', 'up/Books', '/sdcard/Download/')
-steps('Books', ('Open', True), ('A whole folder', False)); shot('folder-picker'); tap('Books', exact=True); tap('Use this folder'); tap('Allow', exact=True); texts('Import all', 60); shot('folder-found'); tap('Import all'); t = texts('Import finished', 120); shot('imported'); check('a whole folder is imported, zip and all', '3 books added' in t); tap('Done', exact=True); shot('shelves')
+steps('Books', ('Import', True), ('A whole folder', False)); shot('folder-picker'); tap('Books', exact=True); tap('Use this folder'); tap('Allow', exact=True); t = texts('Import finished', 120); shot('imported'); check('a whole folder is imported, zip and all', '3 books added' in t); tap('Done', exact=True); shot('shelves')
 
 # rename a real file in the chosen folder (Two.pdf -> Find the right name -> Rename) and verify after restart
 check('the badly named book is there', steps('Find the right name', ('Options for Two', False))); check('it offers to find the name', tap('Find the right name', 6)); wait(lambda: find('Rename', True, nodes()), 60); shot('rename-offer')
@@ -210,5 +210,5 @@ if int(sh('getprop ro.build.version.sdk').strip() or 0) >= 28:
     check('it works while the app is closed and ends by itself', bool(wait(lambda: 'active' not in sh('cmd jobscheduler get-job-state ' + J), 110, 5)))
 log = adb('logcat', '-d'); open('shots/log.txt', 'w').write('\n'.join(l for l in log.splitlines() if re.search(r'chromium|AndroidRuntime|[Nn]ightstand', l))[-60000:])
 check('no crash', 'FATAL EXCEPTION' not in log or 'in.prateek' not in log[log.find('FATAL EXCEPTION'):][:600])
-check('Drive button leads somewhere', steps('Connect once', ('Open', True), ('Connect Google Drive', False))); shot('drive')
+check('Drive button leads somewhere', steps('Connect once', ('Import', True), ('Connect Google Drive', False))); shot('drive')
 print('RESULT', 'PASS' if not fails else 'FAIL ' + ', '.join(fails)); sys.exit(1 if fails else 0)

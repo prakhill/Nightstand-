@@ -42,7 +42,7 @@ export const S = {
   async save(c, id, d, keep) { if (!keep || !d.updated) d.updated = Math.max(Date.now(), (this[c].get(id)?.updated || 0) + 1); /* also after a device whose clock runs ahead */ const k = c + '/' + id; this[c].set(id, d); if (this.gone.delete(k)) drop('docs', 'gone/' + k); if (!keep) this.ontouch(); await put('docs', k, { d }); },
   async remove(c, id, at) { const k = c + '/' + id; this[c]?.delete(id); this.gone.set(k, at || Date.now()); if (!at) this.ontouch(); await put('docs', 'gone/' + k, { at: at || Date.now() }); await drop('docs', k); },
   async purge(c, id) { this[c]?.delete(id); await drop('docs', c + '/' + id); }, // gone from this device only, not a deletion to pass on
-  async file(id) { const f = await this.getFile(id); if (f) return f; throw new Error('This book is no longer on this device. Open it again with the Open button.'); },
+  async file(id) { const f = await this.getFile(id); if (f) return f; throw new Error('This book is no longer on this device. Open it again with the Import button.'); },
   marksOf(b, t) { return [...this.marks].filter(([, m]) => m.book === b && (!t || m.t === t)).map(([id, m]) => ({ id, ...m })).sort((x, y) => x.p - y.p || (x.o || 0) - (y.o || 0)); },
   // the notes as they stood at each save, so an earlier state can be put back
   async backup(id, list) { const l = await get('files', 'baks:' + id) || [], z = l[l.length - 1]; if (z && JSON.stringify(z.list) === JSON.stringify(list)) return; l.push({ at: Date.now(), list }); await put('files', 'baks:' + id, l.slice(-KEEP)); },
