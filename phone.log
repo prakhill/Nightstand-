@@ -1,0 +1,122 @@
+Performing Streamed Install
+Success
+
+Starting: Intent { cmp=in.prateek.nightstand/.MainActivity }
+Status: ok
+LaunchState: COLD
+Activity: in.prateek.nightstand/.MainActivity
+TotalTime: 4817
+WaitTime: 4834
+Complete
+
+put away a message of Android: ["Pixel Launcher isn't responding", 'Close app', 'Wait']
+CHECK full screen on start (status and nav bars hidden) ok
+tap Import
+tap Files from this device
+tap one.pdf
+CHECK pdf listed in Downloads ok
+CHECK book text shown ok
+BAR statusBars ['InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null', 'InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null']
+BAR navigationBars ['InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null', 'InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null']
+CHECK full screen after file picker ok
+CHECK meaning shown with no internet ok
+CHECK no Android copy bar over it ok
+tap Underline
+CHECK underline button ok
+CHECK underline saved inside the PDF ok
+CHECK search box in the library ok
+CHECK typing finds the book ok
+BAR navigationBars ['InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null', 'InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null']
+CHECK full screen after keyboard ok
+tap Continue reading
+CHECK returns to the book after being killed ok
+tap Highlight Yellow
+CHECK saved when leaving the app ok
+BAR statusBars ['InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null', 'InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null']
+BAR navigationBars ['InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null', 'InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null']
+BAR statusBars ['InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null', 'InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null']
+BAR navigationBars ['InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null', 'InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null']
+BAR statusBars ['InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null', 'InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null']
+BAR navigationBars ['InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null', 'InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null']
+BAR statusBars ['InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null', 'InsetsSource id=ec280000 type=statusBars frame=[0,0][1080,136] visible=true flags= sideHint=TOP boundingRects=null']
+BAR navigationBars ['InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null', 'InsetsSource id=99db0001 type=navigationBars frame=[0,2334][1080,2400] visible=true flags=SUPPRESS_SCRIM|ANIMATE_RESIZING sideHint=BOTTOM boundingRects=null']
+CHECK full screen after the home button ok
+tap Done
+CHECK tapping a mark opens it ok
+tap Original page
+CHECK menu opens ok
+S Pen bar True
+tap Stop drawing
+tap Page
+CHECK full screen in landscape ok
+tap Display settings
+tap Night
+tap Continue reading
+CHECK opens with no internet ok
+CHECK a shared article opens in the reader ok
+tap Import
+tap A whole folder
+tap Books
+tap Use this folder
+tap Allow
+CHECK a whole folder is imported, zip and all ok
+tap Done
+tap Options for Two
+CHECK the badly named book is there ok
+tap Find the right name
+CHECK it offers to find the name ok
+tap Rename
+CHECK the real file has a new name ok
+NAME Reading the Statements.pdf
+no picture of the screen yet no element found: line 1, column 0
+CHECK the book is still there under its new name ok
+CHECK no made-up author in the name ok
+tap Your reading
+tap All books and articles
+CHECK the reading page shows what is left ok
+tap All books and articles
+tap Set a reading goal
+tap A year: more
+tap Save
+CHECK a goal can be set ok
+tap Connect Drive
+tap Keep running in the background
+CHECK background sync switch shown ok
+CHECK SyncService is running after turning switch on ok
+CHECK SyncService stayed running and delivered a sync tick while hidden ok
+tap Connect Drive
+tap Keep running in the background
+CHECK SyncService stopped after turning switch off ok
+tap Discover
+tap Books
+CHECK Discover has a search box ok
+tap Search
+CHECK Discover finds a book online ok
+tap Reading
+CHECK a found book can be marked ok
+tap My books
+CHECK it is on the Reading list ok
+tap Course
+CHECK the course opens with no internet ok
+tap Open lesson
+CHECK a lesson opens ok
+CHECK the lesson has its words ok
+CHECK a long press in a lesson offers Explain ok
+LESSON BAR True Android bar False
+tap Explain
+CHECK Explain asks before sending ok
+CHECK Back leads from the lesson to the library ok
+tap Shelf
+tap Covers
+tap Continue reading
+CHECK a sliding finger selects instead of turning the page ok
+CHECK a finger turns the page ok
+tap This page in simple words
+CHECK the bulb asks once before anything is sent ok
+CHECK the news round is planned ok
+CHECK it works while the app is closed and ends by itself ok
+CHECK no crash ok
+tap Import
+tap Connect Google Drive
+CHECK Drive button leads somewhere ok
+RESULT PASS
